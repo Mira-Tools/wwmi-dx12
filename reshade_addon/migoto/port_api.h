@@ -167,6 +167,8 @@ enum class ShaderRegexState { Unknown, No, Off, Yes }; // Off: groups are loaded
 // Absent setting: allow only a draw-local texture mask, without enabling global A29.
 void EnableShaderRegex(bool on, bool auto_masks = false);
 unsigned ShaderRegexMaskSlot();
+// Scope the two-atlas rule to the namespace which actually registered it.
+bool StarCoverageFor(const wchar_t* ns);
 bool ShaderRegexStageWanted(char stage);
 bool ShaderRegexEnabled();
 ShaderRegexState ShaderRegexWanted(unsigned* serial);
@@ -189,6 +191,7 @@ struct ShaderRegexPatch {
     RegexInsert insert;
     std::string why; // not empty: the patch has no place the translator knows (RegexInsertFromPatch)
 };
+bool StarCoveragePlan(unsigned serial, ShaderRegexPatch& patch);
 // Every pixel shader's patches, group by group in 3DMigoto's order, each on the view the previous one patched.
 // Nothing is linked: a group's command lists wait for its patch to be drawn. False when the mods were parsed again
 // since `serial`.

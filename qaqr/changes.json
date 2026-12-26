@@ -9,7 +9,8 @@
     "Process input and transitions before configuration reload, restore persisted values before cleanup saves and refresh shader parameters on generated frames",
     "Reload shader pairs on F10, cache matching decisions and release old override and shape key indexes",
     "Translate texture-gated pixel discards on demand and match only shader stages used by the loaded rules",
-    "Publish menu detection from the verified backdrop and follow the full HideUI v37 UID preset when A5 is unset"
+    "Publish menu detection from the verified backdrop and follow the full HideUI v37 UID preset when A5 is unset",
+    "Gate Denia star intensity from the two bound skin atlases by following the animated RGB and power instructions in DXIL"
   ],
   "validation": "Release build with offline shader, draw and WARP regression tests in qaqr/tests. Game loading and rendering are unverified."
 }

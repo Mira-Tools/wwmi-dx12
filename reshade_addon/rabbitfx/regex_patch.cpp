@@ -14,7 +14,8 @@
 #include <cstring>
 
 RegexPatchStore g_regex_patch;
-RegexPatchStore g_mask_patch;
+RegexPatchStore g_mask_patch{ RegexPatchStore::Kind::Mask };
+RegexPatchStore g_star_patch{ RegexPatchStore::Kind::StarCoverage };
 
 namespace {
 
@@ -110,7 +111,9 @@ CodeBlob RegexPatchStore::Patched(
 {
     unsigned serial = 0;
     const auto state = PortApi::ShaderRegexWanted(&serial);
-    if (mask_slot ? mask_slot != PortApi::ShaderRegexMaskSlot() : state != PortApi::ShaderRegexState::Yes) return {};
+    if (kind_ == Kind::Global && (mask_slot || state != PortApi::ShaderRegexState::Yes)) return {};
+    if (kind_ == Kind::Mask && (!mask_slot || mask_slot != PortApi::ShaderRegexMaskSlot())) return {};
+    if (kind_ == Kind::StarCoverage && mask_slot != kStarBaseSlot) return {};
     std::lock_guard<std::mutex> l(mutex_);
     if (stop_) return {};
     if (serial != serial_) {
@@ -283,13 +286,24 @@ void RegexPatchStore::BuildMask(Job& job)
 {
     std::string text, why;
     RegexView view;
-    if (!RfxDxilInit((g_addon.cso_dir + L"\\dxc").c_str(), why) ||
-        !RfxDxilDisassemble(job.code->data(), job.code->size(), text, why) || !RegexViewBuild(text, view, why)) {
-        logger::write("SHADERREGEX-DX12: mask ps %016llx declined: %s", (unsigned long long)job.hash, why.c_str());
+    if (!RfxDxilInit((g_addon.cso_dir + L"\\dxc").c_str(), why)) {
+        logger::write("SHADERREGEX-DX12: DXC unavailable: %s", why.c_str());
         return;
     }
-    const PortApi::ShaderRegexInput input{ job.hash, 'p', &view.text, &view.body };
-    if (!PortApi::ShaderRegexPlan(&input, 1, job.serial, job.patches, job.mask_slot) || job.patches.empty()) return;
+    if (kind_ == Kind::StarCoverage) {
+        // Match the real DXIL body in RegexDxilApply, not the declaration-only DX11 view.
+        PortApi::ShaderRegexPatch patch;
+        if (!PortApi::StarCoveragePlan(job.serial, patch)) return;
+        patch.hash = job.hash;
+        job.patches.push_back(std::move(patch));
+    } else {
+        if (!RfxDxilDisassemble(job.code->data(), job.code->size(), text, why) || !RegexViewBuild(text, view, why)) {
+            logger::write("SHADERREGEX-DX12: mask ps %016llx declined: %s", (unsigned long long)job.hash, why.c_str());
+            return;
+        }
+        const PortApi::ShaderRegexInput input{ job.hash, 'p', &view.text, &view.body };
+        if (!PortApi::ShaderRegexPlan(&input, 1, job.serial, job.patches, job.mask_slot) || job.patches.empty()) return;
+    }
     {
         std::lock_guard<std::mutex> l(mutex_);
         if (stop_ || serial_ != job.serial) return;

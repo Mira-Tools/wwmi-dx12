@@ -129,6 +129,7 @@ exit /b 0</Command>
     <ClCompile Include="reshade_addon\rabbitfx\dxil_text.cpp" />
     <ClCompile Include="reshade_addon\rabbitfx\rfx_dxil.cpp" />
     <ClCompile Include="reshade_addon\rabbitfx\regex_dxil.cpp" />
+    <ClCompile Include="reshade_addon\rabbitfx\star_coverage.cpp" />
     <ClCompile Include="reshade_addon\rabbitfx\mod_pso_worker.cpp" />
     <ClCompile Include="reshade_addon\rabbitfx\regex_patch.cpp" />
     <ClCompile Include="reshade_addon\rabbitfx\regex_shaders.cpp" />
@@ -334,6 +335,8 @@ string[] rfxFiles =
     @"reshade_addon\rabbitfx\rfx_dxil.h",
     @"reshade_addon\rabbitfx\regex_dxil.cpp",
     @"reshade_addon\rabbitfx\regex_dxil.h",
+    @"reshade_addon\rabbitfx\star_coverage.cpp",
+    @"reshade_addon\rabbitfx\star_coverage.h",
     @"reshade_addon\migoto\regex_insert.cpp",
     @"reshade_addon\migoto\regex_insert.h",
     @"reshade_addon\migoto\dx11_text.h",

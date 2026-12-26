@@ -4,7 +4,7 @@
 #include <chrono>
 #include <thread>
 
-void TestMaskQueue(const void* data, size_t size)
+static void TestQueue(const void* data, size_t size, bool star)
 {
     using namespace reshade::api;
     constexpr uint64_t pso = 0x123;
@@ -18,16 +18,28 @@ void TestMaskQueue(const void* data, size_t size)
     g_pso_clones.Store(pso, {}, 2, subs);
     std::vector<RegexDxilSrv> srvs;
     uint64_t patched_hash = 0;
-    assert(!g_mask_patch.Patched(hash, false, &srvs, &patched_hash, 118, pso));
-    assert(!g_mask_patch.Planned(hash));
-    assert(!g_mask_patch.Patched(hash, false, &srvs, &patched_hash, 119, pso));
-    assert(g_mask_patch.Planned(hash));
+    auto& store = star ? g_star_patch : g_mask_patch;
+    const unsigned slot = star ? kStarBaseSlot : 119;
+    assert(!store.Patched(hash, false, &srvs, &patched_hash, 118, pso));
+    assert(!store.Planned(hash));
+    assert(!store.Patched(hash, false, &srvs, &patched_hash, slot, pso));
+    assert(store.Planned(hash));
     CodeBlob patched;
     for (int i = 0; i < 500 && !patched; ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        patched = g_mask_patch.Patched(hash, false, &srvs, &patched_hash, 119, pso);
+        patched = store.Patched(hash, false, &srvs, &patched_hash, slot, pso);
     }
-    g_mask_patch.Stop();
-    assert(patched && patched_hash && srvs.size() == 1 && srvs[0].declared == 119 && srvs[0].placed == 1);
+    store.Stop();
+    if (!patched) fprintf(stderr, "%s\n", store.Report().c_str());
+    assert(patched && patched_hash && srvs.size() == (star ? 2u : 1u) && srvs[0].declared == slot);
+    if (star) {
+        assert(srvs[1].declared == kStarBlueSlot && srvs[0].placed + 1 == srvs[1].placed);
+        printf("Loaded star rule, background patch t116/t117 -> t%u/t%u\n", srvs[0].placed, srvs[1].placed);
+    } else {
+        assert(srvs[0].placed == 1);
+    }
     assert(!g_regex_patch.Planned(hash));
 }
+
+void TestMaskQueue(const void* data, size_t size) { TestQueue(data, size, false); }
+void TestStarQueue(const void* data, size_t size) { TestQueue(data, size, true); }

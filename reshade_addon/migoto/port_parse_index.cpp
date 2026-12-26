@@ -566,6 +566,38 @@ static unsigned MaskSlot(const ShaderRegexGroup& group)
     return slot;
 }
 
+// Run the loaded pattern and replacement on a small DX11 power curve. Only adopt the
+// native implementation when the rule really inserts this dual-texture operation and
+// preserves the surrounding code. This runs once per parse, never on a character draw.
+static bool StarRule(ShaderRegexGroup& group)
+{
+    if (group.declarations.size() != 2 || group.patterns.size() != 1 || !group.shader_models.count("ps_5_0") ||
+        Linkable(group) || Dx11Trim(group.declarations[0]) != "dcl_resource_texture2d (float,float,float,float) t116" ||
+        Dx11Trim(group.declarations[1]) != "dcl_resource_texture2d (float,float,float,float) t117") return false;
+    auto& pattern = group.patterns.begin()->second;
+    if (!pattern.regex || !pattern.do_replace) return false;
+    const std::string prefix = "dcl_input_ps linear v2.xy\nmul r5.x, r5.x, l(600.000000)\n"
+        "sample_b_indexable(texture2d)(float,float,float,float) r6.w, r4.xyxx, t2.xyzw, s3, cb0[149].y\n";
+    const std::string gate = "ge r5.x, l(0.000000), r6.w\nlog r6.w, r6.w\nmul r6.w, r6.w, cb4[9].y\n"
+        "exp r6.w, r6.w\nmovc r6.w, r5.x, l(0), r6.w\nmul r7.xyz, r7.xyzx, r6.wwww\n"
+        "mad r7.xyz, v3.yyyy, cb4[2].xyzx, r7.xyzx\n";
+    // With dcl_temps = 8, the engine assigns Delta, Gate, Normal and UV in lexical order.
+    std::string probe = prefix + gate;
+    if (!pattern.patch(&probe, &group.temp_regs, 8)) return false;
+    const auto compact = [](std::string text) {
+        std::erase_if(text, [](char c) { return c == ' ' || c == '\n' || c == '\r' || c == '\t'; });
+        return text;
+    };
+    return compact(probe) == compact(prefix +
+        "resinfo_indexable(texture2d)(float,float,float,float) r9.xy, l(0), t116.xyzw\n"
+        "if_nz r9.x\nmov r11.xy, v2.xyxx\n"
+        "sample_indexable(texture2d)(float,float,float,float) r10.xyz, r11.xyxx, t116.xyzw, s1\n"
+        "sample_indexable(texture2d)(float,float,float,float) r8.xyz, r11.xyxx, t117.xyzw, s1\n"
+        "add r8.xyz, r8.xyzx, -r10.xyzx\nmax r9.x, |r8.x|, |r8.y|\nmax r9.x, r9.x, |r8.z|\n"
+        "add r9.y, r8.z, -r8.x\nmin r9.x, r9.x, r9.y\nmad_sat r9.x, r9.x, l(12.500000), l(-0.500000)\n"
+        "mul r6.w, r6.w, r9.x\nendif\n" + gate);
+}
+
 struct RegexSnapGroup {
     unsigned mask_slot = 0;
     std::wstring key;
@@ -584,6 +616,8 @@ struct RegexSnapGroup {
 struct RegexSnap {
     unsigned serial = 0;
     std::vector<RegexSnapGroup> groups;
+    std::vector<std::wstring> star_namespaces;
+    ShaderRegexPatch star;
     bool selects = false;
     RegexSnap() = default;
     RegexSnap(const RegexSnap&) = delete;
@@ -715,6 +749,25 @@ void UnlinkSelected()
 
 } // namespace
 
+bool StarCoverageFor(const wchar_t* ns)
+{
+    if (!ns || !*ns || !g_mask_enabled.load(std::memory_order_acquire)) return false;
+    const auto snap = RegexSnapNow();
+    if (!snap) return false;
+    for (const auto& name : snap->star_namespaces)
+        if (!_wcsicmp(ns, name.c_str())) return true;
+    return false;
+}
+
+bool StarCoveragePlan(unsigned serial, ShaderRegexPatch& patch)
+{
+    if (!g_mask_enabled.load(std::memory_order_acquire)) return false;
+    const auto snap = RegexSnapNow();
+    if (!snap || snap->serial != serial || snap->star_namespaces.empty()) return false;
+    patch = snap->star;
+    return true;
+}
+
 unsigned ShaderRegexMaskSlot()
 {
     return g_mask_enabled.load(std::memory_order_relaxed) ? g_mask_slot.load(std::memory_order_acquire) : 0;
@@ -760,6 +813,19 @@ void ShaderRegexParsed()
         for (const std::string& model : kv.second.shader_models)
             if (model.size() > 1 && model[1] == 's' && g.stages.find(model[0]) == std::string::npos)
                 g.stages += model[0];
+        if (StarRule(kv.second)) {
+            std::wstring ns;
+            if (get_section_namespace(kv.second.ini_section.c_str(), &ns) && !ns.empty()) {
+                snap->star_namespaces.push_back(ns);
+                snap->star.group = kv.second.ini_section;
+                snap->star.key_text = "star-coverage-v1";
+                snap->star.insert.at = RegexInsertAt::StarCoverage;
+                snap->star.insert.decls = kv.second.declarations;
+                logger::write("SHADERREGEX-DX12 [%ls]: draw-local star coverage on t116 and t117",
+                    kv.second.ini_section.c_str());
+                continue;
+            }
+        }
         // When global matching is disabled, only the draw-local path needs compiled patterns.
         // The overlay rebuilds the complete snapshot on enable.
         if (!global && (Linkable(kv.second) || !MaskSlot(kv.second))) continue;

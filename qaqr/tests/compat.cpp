@@ -174,13 +174,25 @@ static void Readback()
 }
 
 // Load an isolated include tree through the actual XXMI parser, without a game or any user INIs.
-static void MenuAndUid()
+static void MenuAndUid(const wchar_t* starIni)
 {
     namespace fs = std::filesystem;
     const auto root = fs::absolute("build_addon/compat-ini");
     fs::create_directories(root);
     std::ofstream(root / "d3dx.ini") << "[System]\nskip_early_includes_load = 0\n"
         "[Include]\ninclude = core.ini\ninclude = scale.ini\ninclude = ui.ini\n";
+    if (starIni) {
+        // Copy only the four regex sections into an isolated include, not the mod assets or commands.
+        std::ifstream in(starIni);
+        std::ofstream rule(root / "star.ini");
+        assert(in && rule);
+        bool keep = false;
+        for (std::string line; std::getline(in, line);) {
+            if (line.starts_with("[")) keep = line.starts_with("[ShaderRegexDeniaStarCoverage");
+            if (keep) rule << line << '\n';
+        }
+        std::ofstream(root / "d3dx.ini", std::ios::app) << "include = star.ini\n";
+    }
     std::ofstream(root / "core.ini") << "namespace = WWMIv1\n[Constants]\n"
         "global $in_character_menu = 0\nglobal $enable_mods = 1\n";
     std::ofstream(root / "scale.ini") << "namespace = Small\n[Constants]\nglobal $scale_preview_ui_seen = 0\n"
@@ -232,11 +244,25 @@ draw = from_caller
 
 void TestRegexMask();
 
-int main()
+void TestStarQueue(const void* data, size_t size);
+
+int wmain(int argc, wchar_t** argv)
 {
     TestRegexMask();
     Draws();
     Readback();
-    MenuAndUid();
+    MenuAndUid(argc == 3 ? argv[1] : nullptr);
+    if (argc == 3) {
+        assert(PortApi::StarCoverageFor(L"star.ini"));
+        assert(!PortApi::StarCoverageFor(L"ui.ini"));
+        std::ifstream stream(argv[2], std::ios::binary);
+        std::vector<char> ps((std::istreambuf_iterator<char>(stream)), {});
+        assert(!ps.empty());
+        TestStarQueue(ps.data(), ps.size());
+        PortApi::EnableShaderRegex(false);
+        assert(!PortApi::StarCoverageFor(L"star.ini"));
+        PortApi::EnableShaderRegex(true);
+        assert(PortApi::StarCoverageFor(L"star.ini"));
+    }
     puts("Preview and UID markers, DXIL mask, DX12 draw commands and WARP buffer readback, copy and update passed.");
 }

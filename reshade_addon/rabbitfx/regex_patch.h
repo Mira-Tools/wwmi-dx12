@@ -18,7 +18,9 @@
 
 class RegexPatchStore {
 public:
-    // `patches`: one shader's, in order, for the parse `serial`.
+    enum class Kind { Global, Mask, StarCoverage };
+    explicit RegexPatchStore(Kind kind = Kind::Global) : kind_(kind) {}
+    // Patches for one shader, in order, for this parse.
     void Queue(uint64_t ps_hash, CodeBlob code, std::vector<PortApi::ShaderRegexPatch> patches, unsigned serial);
     // The patched pixel shader, or empty while pending, failed or not planned; `srvs` the t registers it added,
     // `code_hash` its FNV-1a. `decensor`: the same decensored too (A4), built when first asked for; empty when it
@@ -61,6 +63,7 @@ private:
     void Build(Job& job);
     void Decensor(Job& job);
 
+    const Kind kind_;
     std::mutex mutex_; // everything below
     std::condition_variable wake_;
     std::deque<Job> queue_;
@@ -74,3 +77,4 @@ private:
 extern RegexPatchStore g_regex_patch;
 // A separate cache, on demand only. A mask never displaces a global patch on another draw of the same PS.
 extern RegexPatchStore g_mask_patch;
+extern RegexPatchStore g_star_patch;

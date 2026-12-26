@@ -115,12 +115,18 @@ static SectionMatcap SectionMatcapMaps(int dm, int comp, uint32_t srv_gen0)
     return m;
 }
 
+struct LocalMask {
+    unsigned slot = 0;
+    bool star = false;
+};
+
 // The original game pipeline with a patched pixel shader and optional [CustomShader] blend. `binds`: the textures the patch added, read
 // from the section's ps-t registers, at the registers the patched shader reads them. Null (drawn with the game's
 // shader) when no patch is built, or the draw's first SRV table does not reach those registers.
 static ID3D12PipelineState* RegexPatchedPso(reshade::api::command_list* cmd_list, ID3D12GraphicsCommandList* cl,
-    uint64_t src_pso, const D3D11_BLEND_DESC* blend, std::vector<WclSlotOvr>& binds, unsigned mask_slot)
+    uint64_t src_pso, const D3D11_BLEND_DESC* blend, std::vector<WclSlotOvr>& binds, LocalMask mask)
 {
+    const unsigned mask_slot = mask.slot;
     if (!mask_slot && !PortApi::ShaderRegexEnabled()) return nullptr;
     uint64_t vs = 0;
     uint64_t ps = 0;
@@ -129,10 +135,11 @@ static ID3D12PipelineState* RegexPatchedPso(reshade::api::command_list* cmd_list
     std::vector<RegexDxilSrv> srvs;
     uint64_t code_hash = 0;
     const bool decensor = DecensorOn() && g_patched_ps.Decensored(src_pso);
-    RegexPatchStore& store = mask_slot ? g_mask_patch : g_regex_patch;
+    RegexPatchStore& store = mask.star ? g_star_patch : mask_slot ? g_mask_patch : g_regex_patch;
     const CodeBlob code = ps ? store.Patched(ps, decensor, &srvs, &code_hash, mask_slot, src_pso) : CodeBlob();
-    if (mask_slot && (srvs.size() != 1 || srvs[0].declared != mask_slot)) return nullptr;
     if (!code) return nullptr;
+    if (mask_slot && (srvs.size() != (mask.star ? 2u : 1u) || srvs[0].declared != mask_slot)) return nullptr;
+    if (mask.star && (srvs[1].declared != kStarBlueSlot || srvs[0].placed == srvs[1].placed)) return nullptr;
     const int key = (int)((ps ^ (ps >> 32)) & 0x7fffffff);
     D3D12_CPU_DESCRIPTOR_HANDLE null_tex{ 0 };
     D3D12_CPU_DESCRIPTOR_HANDLE null_buf{ 0 };
@@ -173,9 +180,8 @@ static ID3D12PipelineState* RegexPatchedPso(reshade::api::command_list* cmd_list
 }
 
 // Never carry a mask from the previous component or a restored game texture into this draw.
-static unsigned BoundMaskSlot(uint32_t since)
+static unsigned BoundMaskSlot(uint32_t since, unsigned slot)
 {
-    const unsigned slot = PortApi::ShaderRegexMaskSlot();
     if (!slot) return 0;
     const auto& st = MigotoPort::State();
     const int si = MigotoPort::StageIndex('p');
@@ -189,6 +195,20 @@ static unsigned BoundMaskSlot(uint32_t since)
     // A null SRV description selects the whole texture.
     const auto desc = v->wres->dx12->GetDesc();
     return desc.DepthOrArraySize == 1 && desc.SampleDesc.Count == 1 ? slot : 0;
+}
+
+static LocalMask SectionMask(const ComponentRun& run)
+{
+    const auto since = run.hk.srv_gen0;
+    const unsigned single = BoundMaskSlot(since, PortApi::ShaderRegexMaskSlot());
+    if (BoundMaskSlot(since, kStarBaseSlot) && BoundMaskSlot(since, kStarBlueSlot) &&
+        PortApi::StarCoverageFor(run.ns.c_str())) {
+        // Identical maps deliberately give zero coverage on ordinary skin. A missing map
+        // or a conflict with another mask must not select the dual-atlas shader.
+        if (single) return {};
+        return { kStarBaseSlot, true };
+    }
+    return { single, false };
 }
 
 void SectionDraw(ComponentRun& run, const PortApi::ModDraw& draw)
@@ -234,9 +254,9 @@ void SectionDraw(ComponentRun& run, const PortApi::ModDraw& draw)
         d3d12_cl->OMSetBlendFactor(fac);
     };
     uint64_t restore_pso = 0;
-    const unsigned mask_slot = (layout_ovr.count || dc.full_shadow || g_tex_toggles.disable ||
+    const LocalMask mask = (layout_ovr.count || dc.full_shadow || g_tex_toggles.disable ||
         !draw_rt.rtv_count || rfx_glow.fxmap.ptr || rfx_glow.active || matcap.armed)
-        ? 0 : BoundMaskSlot(run.hk.srv_gen0);
+        ? LocalMask{} : SectionMask(run);
     MigotoPort::StateDesc* cs_blend = MigotoPort::AsStateDesc(MigotoPort::State().blend);
     if (cs_blend) {
         if (!g_draw_toggles.custom_subdraw) return;
@@ -247,7 +267,7 @@ void SectionDraw(ComponentRun& run, const PortApi::ModDraw& draw)
             }
             blend_pso = g_pso_variants.BlendFromDesc(cmd_list->get_device(), restore_pso, &cs_blend->blend,
                 MigotoPort::State().blend_factor, DecensorOn());
-            regex_pso = RegexPatchedPso(cmd_list, d3d12_cl, restore_pso, &cs_blend->blend, regex_binds, mask_slot);
+            regex_pso = RegexPatchedPso(cmd_list, d3d12_cl, restore_pso, &cs_blend->blend, regex_binds, mask);
             if (blend_pso) {
                 d3d12_cl->SetPipelineState(blend_pso);
                 set_blend_factor();
@@ -266,9 +286,9 @@ void SectionDraw(ComponentRun& run, const PortApi::ModDraw& draw)
             }
         }
     }
-    if (!cs_blend && mask_slot) {
+    if (!cs_blend && mask.slot) {
         restore_pso = g_command_lists.Gfx(cmd_list).gfx_pso;
-        regex_pso = RegexPatchedPso(cmd_list, d3d12_cl, restore_pso, nullptr, regex_binds, mask_slot);
+        regex_pso = RegexPatchedPso(cmd_list, d3d12_cl, restore_pso, nullptr, regex_binds, mask);
     }
     ID3D12PipelineState* layout_pso = nullptr;
     if (layout_ovr.count) {

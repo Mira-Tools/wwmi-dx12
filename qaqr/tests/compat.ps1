@@ -1,5 +1,10 @@
 # Run after the Release build in an x64 Developer PowerShell.
+param([string]$StarIni, [string]$StarPS)
 $ErrorActionPreference = 'Stop'
+if ($StarIni -or $StarPS) {
+    $StarIni = (Resolve-Path -LiteralPath $StarIni).Path
+    $StarPS = (Resolve-Path -LiteralPath $StarPS).Path
+}
 Push-Location (Join-Path $PSScriptRoot '../..')
 try {
     $deps = 'third_party/3Dmigoto/vcpkg-installed/x64-windows-static'
@@ -13,7 +18,7 @@ try {
         user32.lib gdi32.lib ole32.lib advapi32.lib d3d12.lib d3d11.lib d3dcompiler.lib dxgi.lib xinput.lib dbghelp.lib `
         shlwapi.lib psapi.lib shell32.lib uuid.lib "$deps/lib/pcre2-8.lib" "$deps/lib/DirectXTK.lib" "$deps/lib/DirectXTex.lib"
     if ($LASTEXITCODE) { throw 'Could not build the compatibility test' }
-    & ./build_addon/compat.exe
+    if ($StarIni) { & ./build_addon/compat.exe $StarIni $StarPS } else { & ./build_addon/compat.exe }
     if ($LASTEXITCODE) { throw "Compatibility test failed ($LASTEXITCODE)" }
     & cl.exe /nologo /std:c++20 /EHsc /O2 /DNOMINMAX /Ireshade_addon/sdk/include /Ireshade_addon/sdk/deps/imgui `
         /Ibuild_addon/3dm_src /Fobuild_addon/pairs.obj /Febuild_addon/pairs.exe qaqr/tests/pairs.cpp

@@ -80,6 +80,7 @@ static void StopWorkers()
     g_regex_shaders.Stop();
     g_regex_patch.Stop();
     g_mask_patch.Stop();
+    g_star_patch.Stop();
     g_outline_hide.Stop();
     g_descriptors.UnwatchAll(); // a live heap's release must not call into this DLL once it is unmapped
     g_tex_look_worker.Stop();

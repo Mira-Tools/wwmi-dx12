@@ -20,6 +20,7 @@ struct RegexDxilSrv {
 };
 
 struct RegexDxilResult {
+    unsigned star_sites = 0; // complete dual-atlas gates changed in the validated module
     std::vector<uint8_t> code; // patched, validated, signed
     std::string why; // failure: the step and the instruction; success: what was inserted
     std::vector<RegexDxilSrv> srvs; // the t registers the patch added

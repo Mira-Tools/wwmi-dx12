@@ -5,7 +5,11 @@
 #include <string>
 #include <vector>
 
-enum class RegexInsertAt { Entry, BeforeRet };
+enum class RegexInsertAt { Entry, BeforeRet, StarCoverage };
+
+// DX11 source slots used by the dual-atlas coverage contract. DX12 slots are assigned per shader.
+inline constexpr unsigned kStarBaseSlot = 116;
+inline constexpr unsigned kStarBlueSlot = 117;
 
 struct RegexInsert {
     RegexInsertAt at = RegexInsertAt::BeforeRet;

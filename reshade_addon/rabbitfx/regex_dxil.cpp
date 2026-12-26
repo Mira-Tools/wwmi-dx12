@@ -2,6 +2,7 @@
 #include "regex_dxil.h"
 
 #include "dxil_text.h"
+#include "star_coverage.h"
 #include "../migoto/dx11_text.h"
 
 #include <algorithm>
@@ -753,7 +754,16 @@ bool Translate(Module& m, const RegexInsert& ins, const std::vector<RegexDxilSrv
         return false;
     }
     std::vector<size_t> sites;
-    if (ins.at == RegexInsertAt::Entry)
+    unsigned star_sites = 0;
+    if (ins.at == RegexInsertAt::StarCoverage) {
+        if (sigs.empty() || srvs.size() != 2 || !tex2d.contains(kStarBaseSlot) || !tex2d.contains(kStarBlueSlot)) {
+            why = "star coverage requires both local Texture2D inputs";
+            return false;
+        }
+        star_sites = ApplyStarCoverage(m, brace + 2, end, NodeRef(sigs[0]), NodeRef(rops[3]),
+            srvs.at(kStarBaseSlot).handle, srvs.at(kStarBlueSlot).handle, why);
+        if (!star_sites) return false;
+    } else if (ins.at == RegexInsertAt::Entry)
         sites.push_back(brace + 2);
     else
         sites = rets;
@@ -803,6 +813,11 @@ bool Translate(Module& m, const RegexInsert& ins, const std::vector<RegexDxilSrv
         need_decl("textureLoad.f32",
             "declare %dx.types.ResRet.f32 @dx.op.textureLoad.f32(i32, %dx.types.Handle, i32, i32, i32, i32, i32, i32, i32) nounwind readonly");
     }
+    if (star_sites) {
+        need_decl("sample.f32", "declare %dx.types.ResRet.f32 @dx.op.sample.f32(i32, %dx.types.Handle, "
+            "%dx.types.Handle, float, float, float, float, i32, i32, i32, float) nounwind readonly");
+        need_decl("binary.f32", "declare float @dx.op.binary.f32(i32, float, float) nounwind readnone");
+    }
     need_decl("loadInput.f32", "declare float @dx.op.loadInput.f32(i32, i32, i32, i8, i32) nounwind readnone");
     need_decl("discard", "declare void @dx.op.discard(i32, i1) nounwind");
     need_decl("unary.f32", "declare float @dx.op.unary.f32(i32, float) nounwind readnone");
@@ -811,8 +826,10 @@ bool Translate(Module& m, const RegexInsert& ins, const std::vector<RegexDxilSrv
     need_decl("storeOutput.f32", "declare void @dx.op.storeOutput.f32(i32, i32, i32, i8, float) nounwind");
     m.t.insert(def + 1, pre);
 
-    why = std::to_string(ins.code.size()) + " instructions at " + std::to_string(sites.size()) + " site(s) " +
-        (ins.at == RegexInsertAt::Entry ? "at the entry" : "before ret");
+    out.star_sites = star_sites;
+    why = star_sites ? "star coverage on " + std::to_string(star_sites) + " scalar gate(s)"
+        : std::to_string(ins.code.size()) + " instructions at " + std::to_string(sites.size()) + " site(s) " +
+            (ins.at == RegexInsertAt::Entry ? "at the entry" : "before ret");
     for (const auto& [r, s] : srvs)
         why +=
             ", t" + std::to_string(r) + " read at t" + std::to_string(s.reg) + " (SRV id " + std::to_string(s.id) + ")";
@@ -856,6 +873,7 @@ bool RegexDxilApply(
     out.ll_after = m.t;
     if (!AssembleSigned(lib.p, as.p, val.p, m.t, out.code, out.why)) {
         out.srvs.clear();
+        out.star_sites = 0;
         return false;
     }
     out.why = inserted;
