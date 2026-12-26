@@ -57,7 +57,7 @@ function qaqrVersion() {
   spawnSync('git', ['-c', 'credential.helper=', 'fetch', '--quiet', '--no-tags', '--no-recurse-submodules', `https://github.com/${changes.upstream}.git`, '+refs/heads/main:refs/remotes/upstream/main'], { cwd: root, windowsHide: true });
   let base = `v${upstream}`;
   try { base = git(['merge-base', 'HEAD', 'refs/remotes/upstream/main']); } catch { /* never fetched */ }
-  return `${upstream}.${git(['rev-list', '--count', '--no-merges', '--author=qaq-revival-publisher', `${base}..HEAD`])}`;
+  return `${upstream}.${git(['rev-list', '--count', '--no-merges', '--author=qaq-revival-publisher', '--author=mira-publisher', `${base}..HEAD`])}`;
 }
 function build({ output = path.join(root, 'build_addon/component'), verifyOnly = false } = {}) {
   const version = qaqrVersion();
@@ -78,7 +78,7 @@ function build({ output = path.join(root, 'build_addon/component'), verifyOnly =
   }
   const changes = JSON.parse(fs.readFileSync(path.join(__dirname, 'changes.json'), 'utf8'));
   fs.writeFileSync(path.join(output, 'component.json'), JSON.stringify({
-    source: 'https://github.com/QAQ-Revival/wwmi-dx12', sourceCommit: git(['rev-parse', 'HEAD']), version, upstream: changes.upstream,
+    source: 'https://github.com/Mira-Tools/wwmi-dx12', sourceCommit: git(['rev-parse', 'HEAD']), version, upstream: changes.upstream,
     validation: changes.validation, gameRuntimeValidated: false, files
   }, null, 2));
   return output;

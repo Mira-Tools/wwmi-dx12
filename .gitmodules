@@ -1,6 +1,6 @@
 [submodule "third_party/3Dmigoto"]
 	path = third_party/3Dmigoto
-	url = https://github.com/QAQ-Revival/XXMI-Libs-Package.git
+	url = https://github.com/Mira-Tools/XXMI-Libs-Package.git
 	branch = master
 [submodule "reshade_addon/sdk"]
 	path = reshade_addon/sdk
