@@ -13,8 +13,10 @@
 #include "dx12_context.h"
 #include "dx12_context_impl.h"
 #include "dx12_pipeline.h"
+#include "port_api.h"
 #include "dx12_present_snap.h"
 #include "dx12_wrap.h"
+#include "dx12_buffer_range.h"
 #include "command_observer.h"
 #include "shim_unmet.h"
 #include "globals.h" // G->track_texture_updates -- their gate on hash propagation
@@ -100,12 +102,7 @@ static bool VaAndSize(ID3D11Buffer* b, UINT offset, D3D12_GPU_VIRTUAL_ADDRESS* v
         }
         return false; // the view starts past the replacement: refuse, never guess
     }
-    const D3D12_RESOURCE_DESC rd = wr->dx12->GetDesc();
-    if (rd.Width <= offset) return false;
-    const D3D12_GPU_VIRTUAL_ADDRESS base = wr->gpu_va ? wr->gpu_va : wr->dx12->GetGPUVirtualAddress();
-    *va = base + offset;
-    *size = (UINT)(rd.Width - offset);
-    return true;
+    return BufferView(wr, offset, *va, *size);
 }
 
 void SetCbs(char stage, UINT start, UINT num, ID3D11Buffer* const* bufs)
@@ -719,52 +716,40 @@ void STDMETHODCALLTYPE Dx12Context::RSGetScissorRects(UINT* pNumRects, D3D11_REC
     }
 }
 
-static bool DispatchToAddon(bool indexed, UINT count, UINT start, INT base, UINT instances, UINT start_instance)
+static void IssueDrawSnapped(ID3D11DeviceContext* ctx, const PortApi::ModDraw& draw)
 {
     void* user = nullptr;
-    ModDrawFn fn = ModDrawCallback(&user);
-    if (!fn || AsShaderCode(State().shader[0])) return false;
-    PayGameState();
-    fn(count, start, base, instances, start_instance, indexed, user);
-    return true;
-}
-
-static void IssueDrawSnapped(
-    ID3D11DeviceContext* ctx, bool indexed, UINT count, UINT start, INT base, UINT instances, UINT start_instance)
-{
+    if (ModDrawFn fn = ModDrawCallback(&user); fn && !AsShaderCode(State().shader[0])) {
+        PayGameState();
+        fn(draw, user);
+        return;
+    }
     g_present_snapshots.BeforeDraw(ctx, State());
-    IssueDraw(indexed, count, start, base, instances, start_instance);
+    if (!IssueDraw(draw)) BridgeNoteUndrawn();
     g_present_snapshots.AfterDraw(State());
 }
 
 void STDMETHODCALLTYPE Dx12Context::DrawIndexed(UINT IndexCount, UINT StartIndexLocation, INT BaseVertexLocation)
 {
-    if (DispatchToAddon(true, IndexCount, StartIndexLocation, BaseVertexLocation, 1, 0)) return;
-    IssueDrawSnapped(this, true, IndexCount, StartIndexLocation, BaseVertexLocation, 1, 0);
+    IssueDrawSnapped(this, { true, IndexCount, StartIndexLocation, BaseVertexLocation });
 }
 
 void STDMETHODCALLTYPE Dx12Context::Draw(UINT VertexCount, UINT StartVertexLocation)
 {
-    if (DispatchToAddon(false, VertexCount, StartVertexLocation, 0, 1, 0)) return;
-    IssueDrawSnapped(this, false, VertexCount, StartVertexLocation, 0, 1, 0);
+    IssueDrawSnapped(this, { false, VertexCount, StartVertexLocation });
 }
 
 void STDMETHODCALLTYPE Dx12Context::DrawIndexedInstanced(UINT IndexCountPerInstance, UINT InstanceCount,
     UINT StartIndexLocation, INT BaseVertexLocation, UINT StartInstanceLocation)
 {
-    if (DispatchToAddon(
-            true, IndexCountPerInstance, StartIndexLocation, BaseVertexLocation, InstanceCount, StartInstanceLocation))
-        return;
-    IssueDrawSnapped(this, true, IndexCountPerInstance, StartIndexLocation, BaseVertexLocation, InstanceCount,
-        StartInstanceLocation);
+    IssueDrawSnapped(this,
+        { true, IndexCountPerInstance, StartIndexLocation, BaseVertexLocation, InstanceCount, StartInstanceLocation, true });
 }
 
 void STDMETHODCALLTYPE Dx12Context::DrawInstanced(
     UINT VertexCountPerInstance, UINT InstanceCount, UINT StartVertexLocation, UINT StartInstanceLocation)
 {
-    if (DispatchToAddon(false, VertexCountPerInstance, StartVertexLocation, 0, InstanceCount, StartInstanceLocation))
-        return;
-    IssueDrawSnapped(this, false, VertexCountPerInstance, StartVertexLocation, 0, InstanceCount, StartInstanceLocation);
+    IssueDrawSnapped(this, { false, VertexCountPerInstance, StartVertexLocation, 0, InstanceCount, StartInstanceLocation, true });
 }
 
 void STDMETHODCALLTYPE Dx12Context::Dispatch(UINT ThreadGroupCountX, UINT ThreadGroupCountY, UINT ThreadGroupCountZ)
@@ -790,8 +775,7 @@ HRESULT STDMETHODCALLTYPE Dx12Context::Map(ID3D11Resource* pResource, UINT Subre
             UINT64 bytes = 0;
             UINT64 row = 0;
             if (rd.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER) {
-                bytes = rd.Width;
-                row = rd.Width;
+                bytes = row = BufferBytes(wr).size;
             } else {
                 UINT bpp = 0;
                 switch (rd.Format) {
@@ -811,7 +795,7 @@ HRESULT STDMETHODCALLTYPE Dx12Context::Map(ID3D11Resource* pResource, UINT Subre
                 }
             }
             if (bytes) {
-                if (wr->shadow.size() < (size_t)bytes) wr->shadow.resize((size_t)bytes);
+                if (wr->shadow.size() != (size_t)bytes) wr->shadow.resize((size_t)bytes);
                 pMappedResource->pData = wr->shadow.data();
                 pMappedResource->RowPitch = (UINT)row;
                 pMappedResource->DepthPitch = (UINT)bytes;
@@ -822,6 +806,13 @@ HRESULT STDMETHODCALLTYPE Dx12Context::Map(ID3D11Resource* pResource, UINT Subre
 
     if (pMappedResource && MapType == D3D11_MAP_READ) {
         WrapResource* wr = AsWrapResource(pResource);
+        if (wr && !wr->dx12 && wr->heap_type == D3D12_HEAP_TYPE_READBACK) {
+            // GetReadbackBuffer's CPU staging area is filled synchronously by CopySubresourceRegion.
+            if (wr->shadow.empty()) return E_FAIL;
+            pMappedResource->pData = wr->shadow.data();
+            pMappedResource->RowPitch = pMappedResource->DepthPitch = (UINT)wr->shadow.size();
+            return S_OK;
+        }
         if (wr && wr->dx12 && wr->heap_type == D3D12_HEAP_TYPE_READBACK) {
             DumpStage("Map(READ): flush", (unsigned long long)wr->dx12);
             if (!DumpReadbackFlush()) {
@@ -855,6 +846,11 @@ HRESULT STDMETHODCALLTYPE Dx12Context::Map(ID3D11Resource* pResource, UINT Subre
 void STDMETHODCALLTYPE Dx12Context::Unmap(ID3D11Resource* pResource, UINT)
 {
     WrapResource* wr = AsWrapResource(pResource);
+    if (wr && wr->heap_type == D3D12_HEAP_TYPE_READBACK) {
+        const D3D12_RANGE none{ 0, 0 };
+        if (wr->dx12) wr->dx12->Unmap(0, &none);
+        return;
+    }
     if (wr && wr->dx12 && !wr->shadow.empty()) {
         if (wr->uploaded.size() == wr->shadow.size() &&
             memcmp(wr->uploaded.data(), wr->shadow.data(), wr->shadow.size()) == 0 &&
@@ -865,7 +861,7 @@ void STDMETHODCALLTYPE Dx12Context::Unmap(ID3D11Resource* pResource, UINT)
 
         const D3D12_RESOURCE_DESC rd = wr->dx12->GetDesc();
         if (rd.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER) {
-            QueueUpload(pResource, wr->shadow.data(), wr->shadow.size(), wr->uploaded_seq);
+            QueueUpload(pResource, wr->shadow.data(), wr->shadow.size(), wr->uploaded_seq, BufferBytes(wr).offset);
         } else {
             D3D11_SUBRESOURCE_DATA sd{};
             sd.pSysMem = wr->shadow.data();
@@ -875,6 +871,68 @@ void STDMETHODCALLTYPE Dx12Context::Unmap(ID3D11Resource* pResource, UINT)
         return;
     }
 }
+
+namespace {
+
+struct BufferCopy {
+    UINT64 dst;
+    UINT64 src;
+    UINT64 bytes;
+
+    bool CanDispatch() const
+    {
+        // BufCopy.hlsl uses byte addresses in uints and 1024 bytes per group.
+        return bytes && !((dst | src | bytes) & 3) && bytes <= D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION * 1024u &&
+            dst <= UINT_MAX - (bytes - 1) && src <= UINT_MAX - (bytes - 1);
+    }
+};
+
+bool PlanBufferCopy(WrapResource* d, WrapResource* s, UINT x, const D3D11_BOX* box, BufferCopy& copy)
+{
+    const BufferRange dst = BufferBytes(d);
+    const BufferRange src = BufferBytes(s);
+    const UINT64 left = box ? box->left : 0;
+    const UINT64 right = box ? box->right : src.size;
+    if (left >= right || right > src.size || x >= dst.size || right - left > dst.size - x) return false;
+    copy = { dst.offset + x, src.offset + left, right - left };
+    return true;
+}
+
+void ReadStoreBuffer(WrapResource* d, WrapResource* s, const BufferCopy& copy)
+{
+    // Only host-visible uploads have a current value here. Waiting for a GPU write
+    // on the still-recording game list would deadlock. Map fails on an empty shadow,
+    // giving StoreCommand its usual 0 on failure.
+    if (copy.dst || copy.bytes != static_cast<WrapBuffer*>(d)->desc.ByteWidth) return;
+    D3D12_HEAP_PROPERTIES hp{};
+    if (FAILED(s->dx12->GetHeapProperties(&hp, nullptr)) || hp.Type != D3D12_HEAP_TYPE_UPLOAD) return;
+    const D3D12_RANGE read{ (SIZE_T)copy.src, (SIZE_T)(copy.src + copy.bytes) };
+    void* data = nullptr;
+    if (FAILED(s->dx12->Map(0, &read, &data))) return;
+    if (data) {
+        const auto* p = static_cast<const unsigned char*>(data);
+        d->shadow.assign(p + read.Begin, p + read.End);
+    }
+    const D3D12_RANGE none{ 0, 0 };
+    s->dx12->Unmap(0, &none);
+}
+
+void RecordBufferCopy(ID3D12GraphicsCommandList* cl, WrapResource* d, WrapResource* s, const BufferCopy& copy)
+{
+    if (copy.CanDispatch()) {
+        GpuBracket _gt(cl, GT_ShimCopyCs);
+        if (CopyBufferCs(cl, d, copy.dst, s, copy.src, copy.bytes)) return;
+    }
+    {
+        GpuBracket _gt(cl, GT_ShimCopyXit);
+        TransitionResource(cl, static_cast<WrapBuffer*>(s), D3D12_RESOURCE_STATE_COPY_SOURCE);
+        TransitionResource(cl, static_cast<WrapBuffer*>(d), D3D12_RESOURCE_STATE_COPY_DEST);
+    }
+    GpuBracket _gt(cl, GT_ShimCopy);
+    cl->CopyBufferRegion(d->dx12, copy.dst, s->dx12, copy.src, copy.bytes);
+}
+
+} // namespace
 
 void STDMETHODCALLTYPE Dx12Context::CopyResource(ID3D11Resource* pDst, ID3D11Resource* pSrc)
 {
@@ -949,22 +1007,16 @@ void STDMETHODCALLTYPE Dx12Context::CopyResource(ID3D11Resource* pDst, ID3D11Res
         return;
     }
 
-    if (d->heap_type == D3D12_HEAP_TYPE_READBACK && d->dim == D3D11_RESOURCE_DIMENSION_BUFFER) {
+    const bool buffer = d->dim == D3D11_RESOURCE_DIMENSION_BUFFER;
+    BufferCopy copy{};
+    if (buffer != (s->dim == D3D11_RESOURCE_DIMENSION_BUFFER) ||
+        (buffer && !PlanBufferCopy(d, s, 0, nullptr, copy))) {
+        NotImplOnce("CopyResource: incompatible buffer ranges");
+        return;
+    }
+    if (d->heap_type == D3D12_HEAP_TYPE_READBACK && buffer) {
         if (ID3D12GraphicsCommandList* dl = DumpReadbackList()) {
-            const UINT64 dw = d->dx12->GetDesc().Width;
-            const UINT64 sw = s->dx12->GetDesc().Width;
-            UINT64 src_off = 0;
-            if (s->gpu_va) {
-                const D3D12_GPU_VIRTUAL_ADDRESS sb = s->dx12->GetGPUVirtualAddress();
-                if (s->gpu_va > sb) src_off = s->gpu_va - sb;
-            }
-            if (src_off || dw != sw) {
-                const UINT64 avail = (src_off < sw) ? (sw - src_off) : 0;
-                const UINT64 n = (dw < avail) ? dw : avail;
-                if (n) dl->CopyBufferRegion(d->dx12, 0, s->dx12, src_off, n);
-                return;
-            }
-            dl->CopyResource(d->dx12, s->dx12);
+            dl->CopyBufferRegion(d->dx12, copy.dst, s->dx12, copy.src, copy.bytes);
             return;
         }
         NotImplOnce("CopyResource to a staging buffer with no dump queue -- frame analysis readback "
@@ -997,14 +1049,9 @@ void STDMETHODCALLTYPE Dx12Context::CopyResource(ID3D11Resource* pDst, ID3D11Res
                 s_copy_nocl.load(std::memory_order_relaxed));
     }
     FlushPendingUploads(b.cl);
-    bool cs = false;
-    if (d->dim == D3D11_RESOURCE_DIMENSION_BUFFER && s->dim == D3D11_RESOURCE_DIMENSION_BUFFER) {
-        GpuBracket _gt(b.cl, GT_ShimCopyCs);
-        const UINT64 dw = d->dx12->GetDesc().Width;
-        const UINT64 sw = s->dx12->GetDesc().Width;
-        cs = CopyBufferCs(b.cl, d, 0, s, 0, dw < sw ? dw : sw);
-    }
-    if (!cs) {
+    if (buffer) {
+        RecordBufferCopy(b.cl, d, s, copy);
+    } else {
         {
             GpuBracket _gt(b.cl, GT_ShimCopyXit);
             TransitionResource(b.cl, pSrc, D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -1025,9 +1072,9 @@ void STDMETHODCALLTYPE Dx12Context::CopyResource(ID3D11Resource* pDst, ID3D11Res
             (unsigned)dd.MipLevels, (unsigned)dd.Flags, (void*)s->dx12, (int)sd.Dimension, (unsigned long long)sd.Width,
             sd.Height, (int)sd.Format, (int)b.own_list, line ? line : L"(none)");
     }
-    if (g_prof_enabled) { // the GetDesc is a COM call; only pay it while measuring
-        if (s->dim == D3D11_RESOURCE_DIMENSION_BUFFER)
-            ProfGpuWork(PGW_ShimCopy, s->dx12->GetDesc().Width);
+    if (g_prof_enabled) {
+        if (buffer)
+            ProfGpuWork(PGW_ShimCopy, copy.bytes);
         else
             ProfGpuWork(PGW_ShimCopyTex, 0);
     }
@@ -1071,45 +1118,48 @@ void STDMETHODCALLTYPE Dx12Context::CopySubresourceRegion(ID3D11Resource* pDst, 
     UINT DstY, UINT DstZ, ID3D11Resource* pSrc, UINT SrcSubresource, const D3D11_BOX* pSrcBox)
 {
     if (g_present_redraw) return;
-    g_present_snapshots.NoteWrite(pDst);
+    WrapResource* d = AsWrapResource(pDst);
+    WrapResource* s = AsWrapResource(pSrc);
+    if (!d || !s || !s->dx12 || (!d->dx12 && d->heap_type != D3D12_HEAP_TYPE_READBACK)) {
+        NotImplOnce("CopySubresourceRegion with a resource that is not one of our wrappers");
+        return;
+    }
+    const bool buffer = d->dim == D3D11_RESOURCE_DIMENSION_BUFFER;
+    BufferCopy copy{};
+    if (buffer != (s->dim == D3D11_RESOURCE_DIMENSION_BUFFER) ||
+        (buffer && !PlanBufferCopy(d, s, DstX, pSrcBox, copy))) {
+        NotImplOnce("CopySubresourceRegion: incompatible buffer ranges");
+        return;
+    }
+    if (buffer && d->heap_type == D3D12_HEAP_TYPE_READBACK) {
+        if (!d->dx12)
+            ReadStoreBuffer(d, s, copy);
+        else if (ID3D12GraphicsCommandList* dl = DumpReadbackList())
+            dl->CopyBufferRegion(d->dx12, copy.dst, s->dx12, copy.src, copy.bytes);
+        return;
+    }
     const Dx12Bridge& b = GetDx12Bridge();
     if (!b.cl) {
         NotImplOnce("CopySubresourceRegion (no DX12 command list bound)");
         return;
     }
-    WrapResource* d = AsWrapResource(pDst);
-    WrapResource* s = AsWrapResource(pSrc);
-    if (!d || !s || !d->dx12 || !s->dx12) {
-        NotImplOnce("CopySubresourceRegion with a resource that is not one of our wrappers");
+    g_present_snapshots.NoteWrite(pDst);
+    FlushPendingUploads(b.cl);
+    if (buffer) {
+        RecordBufferCopy(b.cl, d, s, copy);
+        ProfGpuWork(PGW_ShimCopy, copy.bytes);
+        RemovalPin::Ours(b.cl, "port-copy");
         return;
     }
-    FlushPendingUploads(b.cl);
+
     TransitionResource(b.cl, pSrc, D3D12_RESOURCE_STATE_COPY_SOURCE);
     TransitionResource(b.cl, pDst, D3D12_RESOURCE_STATE_COPY_DEST);
-
     // HackerContext::CopySubresourceRegion substitutes BOTH the box and DstX before the copy.
     D3D11_BOX replaceSrcBox;
     UINT replaceDstX = DstX;
     if (PortExpandRegionCopy(pDst, pSrc, pSrcBox, &replaceDstX, &replaceSrcBox)) {
         pSrcBox = &replaceSrcBox;
         DstX = replaceDstX;
-    }
-
-    if (d->dim == D3D11_RESOURCE_DIMENSION_BUFFER && s->dim == D3D11_RESOURCE_DIMENSION_BUFFER) {
-        const UINT64 src_off = pSrcBox ? pSrcBox->left : 0;
-        const UINT64 bytes = pSrcBox ? (UINT64)(pSrcBox->right - pSrcBox->left) : s->dx12->GetDesc().Width;
-        bool cs = false;
-        {
-            GpuBracket _gt(b.cl, GT_ShimCopyCs);
-            cs = CopyBufferCs(b.cl, d, DstX, s, src_off, bytes);
-        }
-        if (!cs) {
-            GpuBracket _gt(b.cl, GT_ShimCopy);
-            b.cl->CopyBufferRegion(d->dx12, DstX, s->dx12, src_off, bytes);
-        }
-        ProfGpuWork(PGW_ShimCopy, bytes);
-        RemovalPin::Ours(b.cl, "port-copy");
-        return;
     }
 
     D3D12_TEXTURE_COPY_LOCATION dl{};
@@ -1142,12 +1192,11 @@ void STDMETHODCALLTYPE Dx12Context::UpdateSubresource(ID3D11Resource* pDst, UINT
         return;
     }
     if (d->dim == D3D11_RESOURCE_DIMENSION_BUFFER) {
-        const UINT64 bytes = pDstBox ? (UINT64)(pDstBox->right - pDstBox->left) : d->dx12->GetDesc().Width;
-        if (pDstBox && pDstBox->left != 0) {
-            NotImplOnce("UpdateSubresource into a buffer at a non-zero offset");
-            return;
-        }
-        QueueUpload(pDst, pSrcData, (size_t)bytes);
+        const BufferRange dst = BufferBytes(d);
+        const UINT64 left = pDstBox ? pDstBox->left : 0;
+        const UINT64 right = pDstBox ? pDstBox->right : dst.size;
+        if (DstSubresource || left >= right || right > dst.size) return;
+        QueueUpload(pDst, pSrcData, (size_t)(right - left), 0, dst.offset + left);
         return;
     }
     if (DstSubresource != 0 || pDstBox) {

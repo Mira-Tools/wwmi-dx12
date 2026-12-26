@@ -45,7 +45,12 @@ DrawCallInfo ToCallInfo(const DrawInfo* d)
         ci.ThreadGroupCountZ = d->thread_group_z;
         return ci;
     }
-    ci.type = d->indexed ? DrawCall::DrawIndexed : DrawCall::Draw;
+    // DX12 uses the instanced API for both. Preserve the DX11 plain type for a single instance at zero.
+    const bool instanced = d->instance_count != 1 || d->first_instance != 0;
+    if (d->indexed)
+        ci.type = instanced ? DrawCall::DrawIndexedInstanced : DrawCall::DrawIndexed;
+    else
+        ci.type = instanced ? DrawCall::DrawInstanced : DrawCall::Draw;
     ci.VertexCount = d->vertex_count;
     ci.IndexCount = d->index_count;
     ci.InstanceCount = d->instance_count;
@@ -492,25 +497,6 @@ bool RunSectionThenPost(const wchar_t* fq_section, DrawInfo* draw)
 }
 
 namespace {
-thread_local void (*g_draw_cb)(const ModDraw&, void*) = nullptr;
-thread_local void* g_draw_cb_user = nullptr;
-
-void DrawTrampoline(unsigned count, unsigned start, int base, unsigned instances, unsigned start_instance, bool indexed,
-    void* /*unused*/)
-{
-    if (!g_draw_cb) return;
-    ModDraw d;
-    d.index_count = count;
-    d.start_index = start;
-    d.base_vertex = base;
-    d.instance_count = instances;
-    d.start_instance = start_instance;
-    d.indexed = indexed;
-    g_draw_cb(d, g_draw_cb_user);
-}
-} // namespace
-
-namespace {
 thread_local void (*g_cmd_cb)(const wchar_t*, void*) = nullptr;
 thread_local void* g_cmd_cb_user = nullptr;
 
@@ -583,9 +569,7 @@ void SetTypedObserver(void (*fn)(const ObservedCommand&, void* user), void* user
 
 void SetDrawCallback(void (*fn)(const ModDraw&, void* user), void* user)
 {
-    g_draw_cb = fn;
-    g_draw_cb_user = user;
-    MigotoPort::SetModDrawCallback(fn ? &DrawTrampoline : nullptr, nullptr);
+    MigotoPort::SetModDrawCallback(fn, user);
 }
 
 int DispatchTextureOverride(uint32_t texture_hash, DrawInfo* draw)

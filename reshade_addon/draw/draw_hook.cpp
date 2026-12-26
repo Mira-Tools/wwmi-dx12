@@ -140,6 +140,24 @@ private:
     ID3D12GraphicsCommandList* cl_;
 };
 
+// No index buffer to claim. Full-screen passes and UI draws can still have shader overrides.
+bool on_draw_body(command_list* cmd_list, uint32_t vertex_count, uint32_t instance_count, uint32_t first_vertex,
+    uint32_t first_instance)
+{
+    if (g_addon.disabled || g_addon.faulted || !g_addon.is_dx12) return false;
+    uint64_t vs_hash = 0;
+    cmd_list->get_private_data(s_iid_vs_hash, &vs_hash);
+    auto* cl = reinterpret_cast<ID3D12GraphicsCommandList*>(cmd_list->get_native());
+    if (!cl) return false;
+
+    MigotoPort::FrameAnalysisDrawScope fa_scope;
+    const GameComputeScope game_compute(cmd_list, cl);
+    PortApi::DrawCallScope draw_call;
+    DrawOverrideScope overrides;
+    const PortApi::ModDraw draw{ false, vertex_count, first_vertex, 0, instance_count, first_instance, true };
+    return overrides.Run(cmd_list, cl, vs_hash, draw.Info());
+}
+
 bool on_draw_indexed_body(command_list* cmd_list, uint32_t index_count, uint32_t instance_count, uint32_t first_index,
     int32_t vertex_offset, uint32_t first_instance)
 {
@@ -191,11 +209,8 @@ bool on_draw_indexed_body(command_list* cmd_list, uint32_t index_count, uint32_t
         }
     }
 
-    std::optional<PortApi::EngineScope> override_hold;
-    struct PostAfterDraw {
-        ~PostAfterDraw() { PortApi::RunPendingPost(); }
-    } post_after_draw;
-    if (RunDrawShaderOverrides(args, override_hold)) return true;
+    DrawOverrideScope overrides;
+    if (overrides.Run(cmd_list, d3d12_cl, vs_hash, args.Info())) return true;
     if (RunSmallMeshOverrides(args)) return true;
 
     if (const std::optional<bool> r = ClaimDraw(ctx)) return *r;

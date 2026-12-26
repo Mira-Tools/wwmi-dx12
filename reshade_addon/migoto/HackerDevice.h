@@ -7,6 +7,7 @@ DEFINE_GUID(IID_HackerDevice,
     0x83ffd841, 0xa5c9, 0x46f4, 0x81, 0x9, 0xbc, 0x25, 0x95, 0x58, 0xfe, 0xf4);
 #include "globals.h"
 #include "Overlay.h"
+#include "dx12_context.h"
 #include "dx12_device.h" // MigotoPort::Device(): the device-side DX11->DX12 transitions
 #include "dx12_wrap.h"   // MigotoPort::BackBufferAsD3D11(): `bb` as a resource their engine can bind
 
@@ -104,7 +105,8 @@ public:
 
     ID3D11Device1*        GetPassThroughOrigDevice1() { return (ID3D11Device1*)MigotoPort::Device(); }
     ID3D11Device1*        GetPossiblyHookedOrigDevice1() { return (ID3D11Device1*)MigotoPort::Device(); }
-    ID3D11DeviceContext1* GetPassThroughOrigContext1() { return nullptr; }
+    // Override.cpp maps the IniParams texture through the device when a key or preset changes x/y/z/w.
+    ID3D11DeviceContext1* GetPassThroughOrigContext1() { return MigotoPort::Context(); }
     HackerSwapChain*      GetHackerSwapChain() { return &mSwapChainShim; }
     // theirs: HackerDevice.h:131. Override.cpp runs command lists through it.
     class HackerContext* GetHackerContext() { return mHackerContext; }

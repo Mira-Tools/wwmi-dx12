@@ -26,6 +26,8 @@
 #include <d3d12.h>
 #include <cstdint>
 
+namespace PortApi { struct ModDraw; }
+
 namespace MigotoPort {
 
 extern bool (*g_query_reloc)(unsigned long long res, unsigned long long* new_va, unsigned long long* new_bytes);
@@ -132,12 +134,11 @@ inline bool SetSince(uint32_t gen, uint32_t since)
     return (int32_t)(gen - since) > 0;
 }
 
-typedef void (*ModDrawFn)(unsigned count, unsigned start, int base_vertex, unsigned instances, unsigned start_instance,
-    bool indexed, void* user);
+using ModDrawFn = void (*)(const PortApi::ModDraw&, void* user);
 void SetModDrawCallback(ModDrawFn fn, void* user);
 ModDrawFn ModDrawCallback(void** out_user);
 
-bool IssueDraw(bool indexed, UINT count, UINT start, INT base_vertex, UINT instances, UINT start_instance);
+bool IssueDraw(const PortApi::ModDraw& draw);
 bool IssueDispatch(UINT x, UINT y, UINT z);
 
 void ArmPresentDrawProbe(int frames);
@@ -179,7 +180,7 @@ void SetBufCopyShader(const void* dxil, size_t bytes);
 bool CopyBufferCs(ID3D12GraphicsCommandList* cl, struct WrapResource* dst, UINT64 dst_off, struct WrapResource* src,
     UINT64 src_off, UINT64 bytes);
 
-void QueueUpload(ID3D11Resource* dst, const void* data, size_t bytes, uint64_t seq = 0);
+void QueueUpload(ID3D11Resource* dst, const void* data, size_t bytes, uint64_t seq = 0, UINT64 dst_offset = 0);
 void QueueTextureUpload(ID3D11Resource* dst, const D3D11_SUBRESOURCE_DATA* data, UINT subresources, uint64_t seq = 0);
 void FlushPendingUploads(ID3D12GraphicsCommandList* cl);
 bool UploadPendingFor(ID3D11Resource* res); // its copy is not recorded on a command list yet

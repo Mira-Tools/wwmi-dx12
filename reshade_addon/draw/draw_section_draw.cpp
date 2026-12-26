@@ -1,4 +1,4 @@
-// draw_section_draw.cpp -- a component section's `drawindexed`: the game's PSO and tables bent the way
+// draw_section_draw.cpp -- a component section's draw: the game's PSO and tables bent the way
 // the section asks (blend variant, its ps-tN, RabbitFX maps and shader patch), the draw issued, and put
 // back. See draw_inject.h.
 #include "../addon_common.h"
@@ -169,8 +169,10 @@ static ID3D12PipelineState* RegexPatchedPso(reshade::api::command_list* cmd_list
     return pso;
 }
 
-void SectionDrawIndexed(ComponentRun& run, uint32_t c, uint32_t s2, uint32_t b2)
+void SectionDraw(ComponentRun& run, const PortApi::ModDraw& draw)
 {
+    const uint32_t c = draw.count;
+    const uint32_t s2 = draw.start;
     DrawContext& ctx = run.ctx;
     const DrawArgs& da = ctx.args;
     DrawClaim& dc = ctx.claim;
@@ -187,20 +189,16 @@ void SectionDrawIndexed(ComponentRun& run, uint32_t c, uint32_t s2, uint32_t b2)
     const uint32_t index_count = da.index_count;
     const uint32_t first_index = da.first_index;
     const int32_t vertex_offset = da.vertex_offset;
-    const uint32_t first_instance = da.first_instance;
     const uint64_t vs_hash = da.vs_hash;
     const CmdRT& draw_rt = da.draw_rt;
     MergedComp* const mc = dc.mc;
     PROF(PROF_DI_PsDraw);
-    (void)b2;
-    if (c == 0xFFFFFFFFu) {
-        c = index_count;
-        s2 = first_index;
-    } // drawindexed=auto
     if (mc && mc->hide) return;
     MigotoPort::FlushUavBarriers(d3d12_cl);
-    const VfRestore vf_restore = g_rt_draw.SkinDraw(cmd_list, d3d12_cl, dm, wc, c, s2, first_index, index_count, vertex_offset,
-        vs_hash, dc.b4_va, dc.b4_root, run.rtpal_no_merge);
+    const VfRestore vf_restore = draw.indexed
+        ? g_rt_draw.SkinDraw(cmd_list, d3d12_cl, dm, wc, c, s2, first_index, index_count, vertex_offset, vs_hash,
+              dc.b4_va, dc.b4_root, run.rtpal_no_merge)
+        : VfRestore{};
     const MigotoPort::LayoutOverride layout_ovr = MigotoPort::State().layout_override;
     ID3D12PipelineState* blend_pso = nullptr;
     ID3D12PipelineState* regex_pso = nullptr;
@@ -508,11 +506,14 @@ void SectionDrawIndexed(ComponentRun& run, uint32_t c, uint32_t s2, uint32_t b2)
                 (void*)dc.b4_cb.res, dc.b4_root, (unsigned long long)dc.b4_va, dc.b3_root, (unsigned long long)dc.b3_va,
                 (int)ctx.cb_ok);
             DrawCallInfo fci{};
-            fci.type = DrawCall::DrawIndexedInstanced;
-            fci.IndexCount = c;
-            fci.InstanceCount = 1;
-            fci.FirstIndex = s2;
-            fci.FirstInstance = first_instance;
+            const auto info = draw.Info();
+            fci.type = draw.indexed ? DrawCall::DrawIndexedInstanced : DrawCall::DrawInstanced;
+            fci.VertexCount = info.vertex_count;
+            fci.IndexCount = info.index_count;
+            fci.InstanceCount = info.instance_count;
+            fci.FirstIndex = info.first_index;
+            fci.FirstVertex = info.first_vertex;
+            fci.FirstInstance = info.first_instance;
             uint64_t fa_ps = 0;
             cmd_list->get_private_data(s_iid_ps_hash, &fa_ps);
             PublishGameDrawForDump(
@@ -572,7 +573,7 @@ void SectionDrawIndexed(ComponentRun& run, uint32_t c, uint32_t s2, uint32_t b2)
             RemovalPin::Mark(d3d12_cl, mark);
         }
 #endif
-        d3d12_cl->DrawIndexedInstanced(c, 1, s2, 0, first_instance);
+        draw.Issue(d3d12_cl);
         ++t_x23_injected;
         HotPath::GpuBracketEnd(d3d12_cl, hp);
         g_gpu_timer.End(d3d12_cl, gt);

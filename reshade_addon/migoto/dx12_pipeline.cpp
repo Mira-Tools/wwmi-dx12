@@ -9,6 +9,7 @@
 #include "dx12_pipeline.h"
 #include "../instrumentation/tex_timing.h"
 #include "dx12_wrap.h"
+#include "dx12_buffer_range.h"
 #include "dx12_context.h"
 #include "port_toggles.h" // g_blend_write_all_rt, g_inherit_game_viewport, g_uav_barrier, g_upload_footprint_cache
 #include "../core/ab_meter.h"
@@ -677,7 +678,8 @@ struct PendingUpload {
     bool from_ring = false; // source is the upload ring: nothing to retire or release
     UINT subresources = 1;
     std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> layouts; // ABSOLUTE offsets into `staging`
-    UINT64 src_offset = 0; // buffer uploads: where in `staging` the bytes start
+    UINT64 src_offset = 0; // first byte in the staging buffer
+    UINT64 dst_offset = 0; // first byte in the destination allocation
     UINT64 bytes = 0;
     uint64_t queued_stamp = 0;
     uint64_t seq = 0;
@@ -1102,12 +1104,13 @@ const UploadFootprint* CachedFootprint(ID3D12Device* dev, WrapResource* wr)
 
 } // namespace
 
-void QueueUpload(ID3D11Resource* dst, const void* data, size_t bytes, uint64_t seq)
+void QueueUpload(ID3D11Resource* dst, const void* data, size_t bytes, uint64_t seq, UINT64 dst_offset)
 {
     WrapResource* wr = AsWrapResource(dst);
     if (!wr || !wr->dx12 || !data || !bytes) return;
     PROF(PL_UploadQueue);
     PendingUpload u;
+    u.dst_offset = dst_offset;
     u.bytes = bytes;
     UINT64 off = 0;
     bool ring = false;
@@ -1321,7 +1324,7 @@ void FlushPendingUploads(ID3D12GraphicsCommandList* cl)
                 RemovalPin::Ours(cl, "port-upload-tex");
                 TexTiming::NoteFlushed(wr->dx12, u.bytes);
             } else {
-                cl->CopyBufferRegion(wr->dx12, 0, u.staging, u.src_offset, u.bytes);
+                cl->CopyBufferRegion(wr->dx12, u.dst_offset, u.staging, u.src_offset, u.bytes);
                 ProfGpuWork(PGW_Upload, u.bytes);
                 RemovalPin::Ours(cl, "port-upload");
             }
@@ -2252,8 +2255,12 @@ static bool GeometryUnmet(bool indexed, uint32_t ia_gen)
     return wr && !wr->dx12 && SetSince(st.ib_gen, ia_gen);
 }
 
-bool IssueDraw(bool indexed, UINT count, UINT start, INT base_vertex, UINT instances, UINT start_instance)
+bool IssueDraw(const PortApi::ModDraw& draw)
 {
+    const bool indexed = draw.indexed;
+    const UINT count = draw.count, start = draw.start;
+    const INT base_vertex = draw.base_vertex;
+    const UINT instances = draw.instance_count, start_instance = draw.start_instance;
     PROF(PL_IssueDraw);
     Dx12Bridge b = GetDx12Bridge(); // by value -- the same window as IssueDispatch below
     const void* vs_dbg = (const void*)State().shader[0];
@@ -2307,11 +2314,8 @@ bool IssueDraw(bool indexed, UINT count, UINT start, INT base_vertex, UINT insta
             logger::write("PRESENTDRAW ps=%p drawn on the game's own %s and bindings: %s count=%u start=%u "
                           "base=%d inst=%u first_inst=%u",
                 (void*)st.shader[4], mode == GameVsDrawMode::GameRootSig ? "root signature, our pipeline," : "pipeline",
-                indexed ? "indexed" : "plain", count, start, base_vertex, instances ? instances : 1, start_instance);
-        if (indexed)
-            b.cl->DrawIndexedInstanced(count, instances ? instances : 1, start, base_vertex, start_instance);
-        else
-            b.cl->DrawInstanced(count, instances ? instances : 1, start, start_instance);
+                indexed ? "indexed" : "plain", count, start, base_vertex, instances, start_instance);
+        draw.Issue(b.cl);
         return true;
     }
 #endif
@@ -2362,7 +2366,6 @@ bool IssueDraw(bool indexed, UINT count, UINT start, INT base_vertex, UINT insta
     UINT n_res = 0;
     UINT n_samp = 0;
     const auto bail = [&](const char* gate) {
-        if (game_vs) BridgeNoteUndrawn();
         return IssueBail(true, gate, vs_dbg, count, start, instances);
     };
     if (!CollectBinds(false, want, n_res, n_samp)) return bail("CollectBinds");
@@ -2438,9 +2441,8 @@ bool IssueDraw(bool indexed, UINT count, UINT start, INT base_vertex, UINT insta
             }
             WrapResource* wr = AsWrapResource(st.vb[i]);
             if (!wr || !wr->dx12) continue; // a null view: the slot reads zeros, as an unbound DX11 slot does
+            if (!BufferView(wr, st.vb_offset[i], vbv[i].BufferLocation, vbv[i].SizeInBytes)) continue;
             Transition(b.cl, wr, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
-            vbv[i].BufferLocation = wr->dx12->GetGPUVirtualAddress() + st.vb_offset[i];
-            vbv[i].SizeInBytes = (UINT)(wr->dx12->GetDesc().Width - st.vb_offset[i]);
             vbv[i].StrideInBytes = st.vb_stride[i];
         }
         if (!vb_kept) {
@@ -2457,11 +2459,13 @@ bool IssueDraw(bool indexed, UINT count, UINT start, INT base_vertex, UINT insta
     const bool ib_kept = indexed && in_game_state && st.ib && !SetSince(st.ib_gen, b.game.ia_gen);
     if (indexed && !ib_kept) {
         WrapResource* wr = AsWrapResource(st.ib);
+        D3D12_INDEX_BUFFER_VIEW ibv{};
         if (wr && wr->dx12) {
+            if (!BufferView(wr, st.ib_offset, ibv.BufferLocation, ibv.SizeInBytes)) {
+                if (b.restore_game_state) b.restore_game_state(b.restore_user);
+                return bail("index-buffer-range");
+            }
             Transition(b.cl, wr, D3D12_RESOURCE_STATE_INDEX_BUFFER);
-            D3D12_INDEX_BUFFER_VIEW ibv{};
-            ibv.BufferLocation = wr->dx12->GetGPUVirtualAddress() + st.ib_offset;
-            ibv.SizeInBytes = (UINT)(wr->dx12->GetDesc().Width - st.ib_offset);
             ibv.Format = (st.ib_format == DXGI_FORMAT_UNKNOWN) ? DXGI_FORMAT_R32_UINT : st.ib_format;
             b.cl->IASetIndexBuffer(&ibv);
             g_touched_ia = true;
@@ -2475,16 +2479,13 @@ bool IssueDraw(bool indexed, UINT count, UINT start, INT base_vertex, UINT insta
             vb_kept, ib_kept ? " and the index buffer" : "");
 #endif
     if (PresentDrawProbeArmed() && logger::enabled(1))
-        TracePresentDraw(b, *rse, indexed, count, start, base_vertex, instances ? instances : 1, start_instance,
+        TracePresentDraw(b, *rse, indexed, count, start, base_vertex, instances, start_instance,
             num_rt, rt_fmt[0], probe_rt0, probe_rt0_state, st.num_rtv, ds_fmt, probe_vp_mode, probe_vp, probe_sc);
 
     g_owed_uav.Flush(b.cl);
     const int gt = g_gpu_timer.Begin(b.cl, b.own_list ? GT_PresentDraw : GT_IssueDraw);
     void* const hp = HotPath::GpuBracketBegin(b.cl, b.own_list ? GT_PresentDraw : GT_IssueDraw);
-    if (indexed)
-        b.cl->DrawIndexedInstanced(count, instances ? instances : 1, start, base_vertex, start_instance);
-    else
-        b.cl->DrawInstanced(count, instances ? instances : 1, start, start_instance);
+    draw.Issue(b.cl);
     HotPath::GpuBracketEnd(b.cl, hp);
     g_gpu_timer.End(b.cl, gt);
     if (b.own_list) g_own_list_draws.fetch_add(1, std::memory_order_relaxed);

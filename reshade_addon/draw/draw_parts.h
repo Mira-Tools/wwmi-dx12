@@ -10,14 +10,16 @@
 #include "../instrumentation/diag_gate.h"
 
 struct ResInfo;
-namespace PortApi {
-class DrawListScope;
-class EngineScope;
-}
+// Keep the engine lock and game command list alive through the shader post lists.
+// Indexed draws may also run mesh sections between the pre and post lists.
+struct DrawOverrideScope {
+    std::optional<PortApi::EngineScope> hold;
+    std::optional<PortApi::DrawListScope> on_list;
+    ~DrawOverrideScope() { PortApi::RunPendingPost(); }
 
-// [ShaderOverride*] by VS / PS / GS hash, and the post lists; true = the ini's handling=skip (draw_claim.cpp). A
-// matched override takes the engine lock into `hold`: the caller keeps it through the draw's section and post lists.
-bool RunDrawShaderOverrides(const DrawArgs& da, std::optional<PortApi::EngineScope>& hold);
+    bool Run(reshade::api::command_list* cmd_list, ID3D12GraphicsCommandList* cl, uint64_t vs_hash,
+        const PortApi::DrawInfo& ddi);
+};
 // A small unskinned draw whose vertex buffer hashes to a variable-only section runs it, as DX11's
 // `checktextureoverride = vb0` would; true = the section skips the draw (draw_claim.cpp).
 bool RunSmallMeshOverrides(const DrawArgs& da);

@@ -71,8 +71,7 @@ const std::wstring& PortComponentSection(int mod_id, int comp_index, const std::
     return it->second;
 }
 
-bool PortRunSection(const std::wstring& fq_section, PortHooks& hk, uint32_t index_count, uint32_t first_index,
-    uint32_t first_instance, uint64_t pso, bool& skip_orig)
+bool PortRunSection(const std::wstring& fq_section, PortHooks& hk, PortApi::DrawInfo di, bool& skip_orig)
 {
 #define PORT_STAGE(n, msg) \
     do { \
@@ -86,7 +85,7 @@ bool PortRunSection(const std::wstring& fq_section, PortHooks& hk, uint32_t inde
     struct Ctx {
         const std::wstring& fq; // the section being executed, for the K8 trace
         PortHooks* hk;
-        const PortApi::DrawInfo* di = nullptr; // srv_gen_at_entry, set by RunSectionByName under its lock
+        const PortApi::DrawInfo& di; // srv_gen_at_entry, set by RunSectionByName under its lock
         bool vb0_unmet = false; // positions or indices bound from a [Resource*] with no DX12 object yet
         bool ib_unmet = false;
         std::wstring unmet_res; // the last such resource, for the log
@@ -108,7 +107,7 @@ bool PortRunSection(const std::wstring& fq_section, PortHooks& hk, uint32_t inde
                 if (st.srv_gen[si][r] != this_pre[r]) hk->this_gen[r] = st.srv_gen[si][r];
             this_pre.clear();
         }
-    } ctx{ fq_section, &hk };
+    } ctx{ fq_section, &hk, di };
 
     const bool chain_lines =
         logger::enabled(1) && (g_chain_budget.load(std::memory_order_relaxed) > 0 || t_trace_binds);
@@ -187,24 +186,16 @@ bool PortRunSection(const std::wstring& fq_section, PortHooks& hk, uint32_t inde
         [](const PortApi::ModDraw& d, void* user) {
             Ctx* c = (Ctx*)user;
             c->CloseThis();
-            if (c->di) c->hk->srv_gen0 = c->di->srv_gen_at_entry;
-            if (c->vb0_unmet || c->ib_unmet)
+            c->hk->srv_gen0 = c->di.srv_gen_at_entry;
+            if (c->vb0_unmet || (d.indexed && c->ib_unmet))
                 ++c->suppressed;
-            else if (c->hk->drawindexed)
-                c->hk->drawindexed(d.index_count, d.start_index, (uint32_t)d.base_vertex);
+            else if (c->hk->draw)
+                c->hk->draw(d.ForSection(c->di));
         },
         &ctx);
 
-    PortApi::DrawInfo di;
-    di.index_count = index_count;
-    di.first_index = first_index;
-    di.first_instance = first_instance;
-    di.indexed = true;
-    di.pso = pso;
-
     PORT_STAGE(2, "callbacks installed, about to run their section");
     CrashHandler::ScopedContext crumb(fq_section.c_str());
-    ctx.di = &di;
     const bool ran = PortApi::RunSectionThenPost(fq_section.c_str(), &di);
     PORT_STAGE(3, "their section returned");
 

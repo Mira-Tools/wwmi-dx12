@@ -6,6 +6,11 @@
 #include <mutex>
 #include <functional>
 
+namespace PortApi {
+struct DrawInfo;
+struct ModDraw;
+}
+
 struct CsTrig {
     std::wstring ns; // the section's namespace (the middle of fq)
     std::wstring fq; // their fq section name
@@ -20,8 +25,8 @@ struct PortHooks {
     std::function<void(const std::wstring&, const std::wstring&)> cs_enter;
     std::function<void(const std::wstring&, const std::wstring&)> resource_ref;
     std::function<void(const std::wstring&, const std::wstring&)> run_cmd;
-    std::function<void(uint32_t, uint32_t, uint32_t)> drawindexed;
-    // Filled by PortRunSection before each drawindexed: DrawInfo::srv_gen_at_entry of this section run.
+    std::function<void(const PortApi::ModDraw&)> draw;
+    // Filled by PortRunSection before each draw: DrawInfo::srv_gen_at_entry of this section run.
     uint32_t srv_gen0 = 0;
     // Per ps-tN: the write generation a texture section's `this =` left there; 0 = none wrote it.
     std::vector<uint32_t> this_gen;
@@ -34,8 +39,7 @@ extern std::shared_ptr<const std::vector<CsTrig>> g_cs_trigs_snap;
 
 bool SectionReadsPipelineState(const wchar_t* fq);
 const std::wstring& PortComponentSection(int mod_id, int comp_index, const std::wstring& tail, const std::wstring& ns);
-bool PortRunSection(const std::wstring& fq_section, PortHooks& hk, uint32_t index_count, uint32_t first_index,
-    uint32_t first_instance, uint64_t pso, bool& skip_orig);
+bool PortRunSection(const std::wstring& fq_section, PortHooks& hk, PortApi::DrawInfo di, bool& skip_orig);
 bool LogBudget(const char* tag, const std::wstring& ns, int limit);
 
 inline thread_local bool t_trace_binds = false; // PortRunSection logs every command past its session budget

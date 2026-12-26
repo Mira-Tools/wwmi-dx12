@@ -18,7 +18,7 @@
 #include "ResourceHash.h"
 #include "DrawCallInfo.h"
 #include "Input.h"
-#include "Override.h" // CurrentTransition -- the commit half of a keypress, see TickInput
+#include "Override.h" // CurrentTransition -- the commit half of a keypress
 #include "Overlay.h"
 #include "HackerDevice.h"
 #include "HackerContext.h"
@@ -65,8 +65,8 @@ namespace PortApi {
 HackerDevice g_dev;
 FrameAnalysisContext g_ctx{ nullptr, nullptr };
 bool g_loaded = false;
-static unsigned g_constants_generation = ~0u;
 unsigned g_generation = 0;
+static unsigned g_present_generation = ~0u; // the pre list that owns this step's snapshots
 static EngineValues g_step_inputs; // what the step's [Present] started from: a redraw runs from the same
 static bool g_step_inputs_taken = false; // ...for this load of the inis
 static std::atomic<bool> g_redraw_inputs_wanted{ false };
@@ -175,12 +175,12 @@ void SaveSettingsOnExit()
                       "was never parsed and every variable is still at its declared default");
         return;
     }
-    if (g_constants_generation == ~0u) {
+    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    if (!G->constants_run) {
         logger::write("PORT-EXIT: no settings save -- [Constants] never applied, so d3dx_user.ini was "
                       "never read back into the variables it would be written from");
         return;
     }
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
     logger::write("PORT-EXIT: saving persistent settings (dirty=%d)", G->user_config_dirty);
     SavePersistentSettings(); // the full save carries unknown settings in the same transaction
 }
@@ -316,22 +316,32 @@ void SetAfterConstants(void (*fn)())
     g_after_constants.store(fn, std::memory_order_release);
 }
 
-static void RunConstantsOnce()
+void UploadIniParams()
 {
-    if (g_constants_generation == g_generation) return;
-    g_constants_generation = g_generation;
+    if (!g_dev.mIniTexture || G->iniParams.empty()) return;
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    auto* ctx = g_dev.GetPassThroughOrigContext1();
+    if (FAILED(ctx->Map(g_dev.mIniTexture, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+        logger::write("PORT: IniParams map failed");
+        return;
+    }
+    memcpy(mapped.pData, G->iniParams.data(), G->iniParams.size() * sizeof(DirectX::XMFLOAT4));
+    ctx->Unmap(g_dev.mIniTexture, 0);
+    Profiling::iniparams_updates++;
+}
 
+void RunConstants()
+{
     MigotoPort::CommandObserverInstance().SetLoadCopiesNow(true);
     RunCommandList(&g_dev, &g_ctx, &G->constants_command_list, nullptr, false);
     ResetPersistentTracking();
     RunCommandList(&g_dev, &g_ctx, &G->post_constants_command_list, nullptr, true);
     MigotoPort::CommandObserverInstance().SetLoadCopiesNow(false);
     InitializeActivityChannel();
+    G->constants_run = true;
     if (void (*fn)() = g_after_constants.load(std::memory_order_acquire)) fn();
 
-    logger::write("PORT: [Constants] applied (generation %u) -- persisted globals from d3dx_user.ini "
-                  "are now live; hotkey toggles have a value to hold",
-        g_generation);
+    logger::write("PORT: [Constants] applied -- persisted globals from d3dx_user.ini are now live");
 }
 
 static void FrameDriverClock()
@@ -355,32 +365,29 @@ static void BumpGeneration()
 
 static void FrameDriverConfig()
 {
-    if (G->gReloadConfigPending && (!g_reload_gate_fn || g_reload_gate_fn(g_reload_gate_user))) {
+    const bool init_due = !G->gConfigInitialized && G->gTime > G->gConfigInitializationDelay;
+    if ((init_due || G->gReloadConfigPending) && (!g_reload_gate_fn || g_reload_gate_fn(g_reload_gate_user))) {
+        // A key and the deferred startup load can coincide. Parse the include tree only once.
+        if (init_due) {
+            G->gConfigInitialized = true;
+            logger::write("PORT-FRAME: deferred config reload at gTime=%.3f (delay=%d)",
+                G->gTime, G->gConfigInitializationDelay);
+        }
+        RunPendingPost(); // the queued lists and watched slots belong to the old parse
+        MigotoPort::g_selection_watch.Clear();
+        g_step_inputs_taken = false;
         const auto parse_start = std::chrono::steady_clock::now();
         BumpGeneration();
-        ReloadConfig(&g_dev);
+        G->constants_run = false;
+        ReloadConfig(&g_dev); // calls InitIniParams, including both [Constants] lists, before any cleanup save
         RebuildParseSnapshots(); // MANDATORY after every parse
         BumpGeneration();
-        g_step_inputs_taken = false;
-        MigotoPort::g_selection_watch.Clear();
         NotifyParse(parse_start);
     }
 
     if (G->gConfigInitialized) {
         if (G->gTime - G->gSettingsSaveTime > G->gSettingsAutoSaveInterval)
             SavePersistentSettings(false, true); // appends net changes, and updates gSettingsSaveTime itself
-    } else if (G->gTime > G->gConfigInitializationDelay) {
-        G->gConfigInitialized = true;
-        logger::write("PORT-FRAME: deferred config reload firing at gTime=%.3f (delay=%d) -- this is what "
-                      "loads the [Include] tree when skip_early_includes_load=1",
-            G->gTime, G->gConfigInitializationDelay);
-        const auto parse_start = std::chrono::steady_clock::now();
-        BumpGeneration();
-        ReloadConfig(&g_dev);
-        RebuildParseSnapshots(); // THE PARSE THAT ACTUALLY LOADS THE MODS.
-        BumpGeneration();
-        MigotoPort::g_selection_watch.Clear();
-        NotifyParse(parse_start);
     }
 }
 
@@ -390,18 +397,16 @@ void PresentPre()
         std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
         if (g_loaded) FrameDriverClock();
     }
-    if (!HaveCommandList("[Present] pre")) {
-        std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
-        if (g_loaded) FrameDriverConfig();
-        return;
-    }
+    // Even reloads can dispatch GPU work through [Constants]. Keep a pending reload until a valid list.
+    if (!HaveCommandList("[Present] pre")) return;
     MigotoPort::UploadFrameTick(); // releases retired resources the GPU has passed (src/gpu_progress.h)
     std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
     if (!g_loaded) return;
     // Before the first [Present]: their load order is [Constants] then everything else.
-    RunConstantsOnce();
+    if (!G->constants_run) g_ctx.InitIniParams();
     G->frame_no++;
     MigotoPort::g_selection_watch.SweepVars();
+    g_present_generation = g_generation;
     g_step_inputs_taken = g_redraw_inputs_wanted.load(std::memory_order_relaxed);
     if (g_step_inputs_taken) g_step_inputs.Take();
     {
@@ -414,6 +419,12 @@ void PresentPre()
     PublishActivityChannel();
     MigotoPort::g_present_snapshots.End();
     RunSkelCopyUpdates();
+    // Input.cpp applies check_foreground_window and additional_foreground_window itself.
+    // Presets and in-flight transitions still advance when keyboard input is suppressed.
+    DispatchInputEvents(&g_dev);
+    CurrentTransition.UpdatePresets(&g_dev);
+    CurrentTransition.UpdateTransitions(&g_dev);
+    MigotoPort::g_selection_watch.SweepVars();
     FrameDriverConfig();
     g_ctx.ResetCallCounters();
 }
@@ -422,8 +433,8 @@ void PresentPost()
 {
     if (!HaveCommandList("[Present] post")) return;
     std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
-    if (!g_loaded) return;
-    MigotoPort::g_present_snapshots.Resume();
+    if (!g_loaded || !G->constants_run) return;
+    if (g_present_generation == g_generation) MigotoPort::g_present_snapshots.Resume();
     RunCommandList(&g_dev, &g_ctx, &G->post_present_command_list, nullptr, true);
     MigotoPort::g_present_snapshots.End();
 }
@@ -432,14 +443,13 @@ void PresentRedraw()
 {
     if (!HaveCommandList("[Present] redraw")) return;
     std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
-    if (!g_loaded) return;
+    if (!g_loaded || g_present_generation != g_generation) return;
     EngineValues before;
     before.Take();
     if (g_step_inputs_taken) g_step_inputs.PutBack();
     MigotoPort::g_present_redraw = true;
     MigotoPort::g_present_snapshots.Begin(MigotoPort::PresentSnapshots::Mode::Replay, g_generation);
     RunCommandList(&g_dev, &g_ctx, &G->present_command_list, nullptr, false);
-    PublishActivityChannel();
     RunCommandList(&g_dev, &g_ctx, &G->post_present_command_list, nullptr, true);
     MigotoPort::g_present_snapshots.End();
     MigotoPort::g_present_redraw = false;
@@ -455,17 +465,6 @@ void SetRedrawInputs(bool wanted)
 void SetKeyGate(bool (*fn)(const wchar_t* ns, const wchar_t* section))
 {
     MigotoPort::g_key_gate.SetGate(fn);
-}
-
-void TickInput()
-{
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
-    if (!g_loaded) return;
-    DispatchInputEvents(&g_dev);
-
-    CurrentTransition.UpdatePresets(&g_dev);
-    CurrentTransition.UpdateTransitions(&g_dev);
-    MigotoPort::g_selection_watch.SweepVars();
 }
 
 EngineScope::EngineScope()

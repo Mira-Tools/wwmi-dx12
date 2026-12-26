@@ -58,7 +58,7 @@ struct GameBindings {
     uint32_t srv_gen = 0; // the slot write counters when the scope opened (SrvWriteGen, CbWriteGen, IaWriteGen)
     uint32_t cb_gen = 0;
     uint32_t ia_gen = 0;
-    bool undrawn = false; // a draw of the list's pixel shader on the game's vertex shader was not recorded
+    bool undrawn = false; // a replacement draw could not be recorded
 };
 
 // Set by the addon each frame: the DX12 objects a transition writes into.

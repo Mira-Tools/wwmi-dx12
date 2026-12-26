@@ -31,6 +31,20 @@ unsigned HackerContext::GetCallNumber() const
     return PortApi::CallNumber();
 }
 
+ID3D11Buffer* HackerContext::GetReadbackBuffer(UINT size)
+{
+    // StoreCommand borrows this until its immediate Map/Unmap. A CPU-only staging
+    // buffer lets an upload-backed game CB answer without submitting the game's list.
+    if (!size) return nullptr;
+    static thread_local MigotoPort::WrapBuffer staging;
+    staging.desc.ByteWidth = size;
+    staging.desc.Usage = D3D11_USAGE_STAGING;
+    staging.desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    staging.heap_type = D3D12_HEAP_TYPE_READBACK;
+    staging.shadow.clear(); // a failed read must never return the previous value
+    return &staging;
+}
+
 HRESULT HackerContext::ComputeDHash(ID3D11Texture2D* texture, UINT mipLevel, DXGI_FORMAT srvFormat, uint64_t& outHash)
 {
     outHash = 0;
@@ -50,6 +64,10 @@ void HackerContext::InitIniParams()
 {
     if (!G->iniParams.empty()) memset(G->iniParams.data(), 0, sizeof(DirectX::XMFLOAT4) * G->iniParams.size());
     Bind3DMigotoResources();
+    PortApi::UploadIniParams();
+    // ReloadConfig can compact d3dx_user.ini immediately after this returns. Restore the user's
+    // values here, before the engine can save the defaults over them or run the new post list.
+    PortApi::RunConstants();
 }
 
 void HackerContext::DeferInputLayoutOverride(HackerInputLayout* pInputLayout)

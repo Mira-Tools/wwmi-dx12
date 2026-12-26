@@ -2,6 +2,7 @@
 // One game draw on its way through the draw path: what the hook was called with, what the claim decided, the
 // game's bindings saved before the mod's geometry goes in their place, and the bone roots of the bound layout.
 #include "../addon_common.h"
+#include "../migoto/port_api.h"
 #include "../mods/layout_registry.h" // LayoutRegistry::BoneRoots
 #include "../mods/component_table.h" // MergedComp
 #include "../mods/game_cb_reader.h"
@@ -17,6 +18,11 @@ struct DrawArgs {
     uint32_t first_instance;
     uint64_t vs_hash;
     CmdRT draw_rt; // stable for this draw: only the game's bind hook writes it
+
+    PortApi::DrawInfo Info() const
+    {
+        return PortApi::ModDraw{ true, index_count, first_index, vertex_offset, instance_count, first_instance, true }.Info();
+    }
 };
 
 // Set by the claim (draw_claim.cpp) and the depth-pass recognition (draw_shadow.cpp); read by the inject path.

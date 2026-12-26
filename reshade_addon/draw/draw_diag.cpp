@@ -69,7 +69,7 @@ void DrawDiagIndexed(DrawContext& ctx)
     }
     if (MigotoPort::FrameAnalysisWantGameDraw(fd_claimed, fd_charband) && index_count >= 3) {
         DrawCallInfo fci{};
-        fci.type = (instance_count > 1) ? DrawCall::DrawIndexedInstanced : DrawCall::DrawIndexed;
+        fci.type = (instance_count != 1 || first_instance) ? DrawCall::DrawIndexedInstanced : DrawCall::DrawIndexed;
         fci.IndexCount = index_count;
         fci.InstanceCount = instance_count;
         fci.FirstIndex = first_index;

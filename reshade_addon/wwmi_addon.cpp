@@ -105,22 +105,29 @@ static device* DeviceOf(device_object* obj)
     return obj->get_device();
 }
 
-#ifdef WWMI_DEBUG
-static bool on_draw_guarded(command_list* cmd_list, uint32_t vertex_count)
+static bool on_draw_guarded(command_list* cmd_list, uint32_t vertex_count, uint32_t instance_count,
+    uint32_t first_vertex, uint32_t first_instance)
 {
     WWMI_GUARD_BEGIN("on_draw")
+#ifdef WWMI_DEBUG
     g_tex_draw_watch.NoteNonIndexed(cmd_list, vertex_count);
     g_section_textures.NoteNamedRefTextures(cmd_list);
-    return HideVsSetDraw(cmd_list);
+    if (HideVsSetDraw(cmd_list)) return true;
+#endif
+    return on_draw_body(cmd_list, vertex_count, instance_count, first_vertex, first_instance);
     WWMI_GUARD_END(false)
 }
 
-static bool on_draw(command_list* cmd_list, uint32_t vertex_count, uint32_t, uint32_t, uint32_t)
+static bool on_draw(command_list* cmd_list, uint32_t vertex_count, uint32_t instance_count, uint32_t first_vertex,
+    uint32_t first_instance)
 {
-    if (g_addon.disabled) return false;
-    return on_draw_guarded(cmd_list, vertex_count);
+    // A full-screen pass alone is not evidence of a new game frame for frame generation.
+    if (g_addon.disabled || g_command_lists.Bypassed(cmd_list)) return false;
+    ModSetScope set_scope(cmd_list);
+    return on_draw_guarded(cmd_list, vertex_count, instance_count, first_vertex, first_instance);
 }
 
+#ifdef WWMI_DEBUG
 static bool on_indirect_guarded(command_list* cmd_list, uint32_t max_commands)
 {
     WWMI_GUARD_BEGIN("on_indirect")
@@ -370,8 +377,8 @@ static void RegisterEvents()
     reshade::register_event<reshade::addon_event::bind_scissor_rects>(OWN_DEVICE(HP(bind_scissor_rects)));
     reshade::register_event<reshade::addon_event::bind_pipeline_states>(OWN_DEVICE(HP(bind_pipeline_states)));
     reshade::register_event<reshade::addon_event::draw_indexed>(OWN_DEVICE(HP(draw_indexed)));
-#ifdef WWMI_DEBUG
     reshade::register_event<reshade::addon_event::draw>(OWN_DEVICE(&on_draw));
+#ifdef WWMI_DEBUG
     reshade::register_event<reshade::addon_event::draw_or_dispatch_indirect>(OWN_DEVICE(&on_indirect));
 #endif
     reshade::register_event<reshade::addon_event::dispatch>(OWN_DEVICE(HP(dispatch)));

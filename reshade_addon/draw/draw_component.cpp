@@ -617,7 +617,7 @@ bool DrawComponent(DrawContext& ctx, int dm, const WwmiMod::Component* wc)
     ComponentRun run(ctx, dm, wc);
     run.hk.handling_skip = [&skip_orig] { skip_orig = true; };
     InstallRfxHooks(run);
-    run.hk.drawindexed = [&run](uint32_t c, uint32_t s2, uint32_t b2) { SectionDrawIndexed(run, c, s2, b2); };
+    run.hk.draw = [&run](const PortApi::ModDraw& draw) { SectionDraw(run, draw); };
     {
         static std::atomic<bool> once{ false };
         if (!once.load(std::memory_order_relaxed) && !once.exchange(true))
@@ -691,8 +691,9 @@ bool DrawComponent(DrawContext& ctx, int dm, const WwmiMod::Component* wc)
             t_trace_binds = true;
         }
 #endif
-        ran = PortRunSection(fq, run.hk, da.index_count, da.first_index, da.first_instance,
-            g_command_lists.Gfx(cmd_list).gfx_pso, skip_orig);
+        auto di = da.Info();
+        di.pso = g_command_lists.Gfx(cmd_list).gfx_pso;
+        ran = PortRunSection(fq, run.hk, di, skip_orig);
         t_trace_binds = false;
     }
     for (unsigned r = 0; r < kSectionTexRegs; ++r)

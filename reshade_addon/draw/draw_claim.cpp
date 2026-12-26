@@ -34,23 +34,10 @@
 
 using namespace reshade::api;
 
-bool RunDrawShaderOverrides(const DrawArgs& da, std::optional<PortApi::EngineScope>& hold)
+bool DrawOverrideScope::Run(reshade::api::command_list* cmd_list, ID3D12GraphicsCommandList* cl, uint64_t vs_hash,
+    const PortApi::DrawInfo& ddi)
 {
-    reshade::api::command_list* const cmd_list = da.cmd_list;
-    const uint32_t index_count = da.index_count;
-    const uint32_t instance_count = da.instance_count;
-    const uint32_t first_index = da.first_index;
-    const int32_t vertex_offset = da.vertex_offset;
-    const uint32_t first_instance = da.first_instance;
-    const uint64_t vs_hash = da.vs_hash;
     if (g_dispatch_toggles.shader_override_dispatch) {
-        PortApi::DrawInfo ddi;
-        ddi.index_count = index_count;
-        ddi.first_index = first_index;
-        ddi.first_vertex = (unsigned)vertex_offset;
-        ddi.instance_count = instance_count;
-        ddi.first_instance = first_instance;
-        ddi.indexed = true;
         uint64_t draw_ps_h = 0;
         cmd_list->get_private_data(s_iid_ps_hash, &draw_ps_h);
         t_cur_vs_hash = vs_hash;
@@ -61,7 +48,6 @@ bool RunDrawShaderOverrides(const DrawArgs& da, std::optional<PortApi::EngineSco
         const uint64_t vs_ini = AliasShaderHash(vs_hash);
         const uint64_t ps_ini = AliasShaderHash(draw_ps_h);
         const uint64_t gs_ini = AliasShaderHash(draw_gs_h);
-        std::optional<PortApi::DrawListScope> on_list;
         uint32_t srv_gen0 = 0;
         if (g_sk_toggles.publish_shader_state &&
             (PortApi::ShaderOverrideMatches(vs_ini) || PortApi::ShaderOverrideMatches(ps_ini) ||
@@ -75,11 +61,11 @@ bool RunDrawShaderOverrides(const DrawArgs& da, std::optional<PortApi::EngineSco
             }
             PortApi::SetBoundShader('g', gs_ini);
             if (g_draw_toggles.port_draw_list) {
-                on_list.emplace(da.d3d12_cl, RestoreOverrideDraw, cmd_list);
+                on_list.emplace(cl, RestoreOverrideDraw, cmd_list);
                 InheritGameBindings(*on_list, cmd_list);
                 srv_gen0 = MigotoPort::SrvWriteGen();
                 reshade::api::device* const dev = cmd_list->get_device();
-                const CmdRT& rt = da.draw_rt;
+                const CmdRT& rt = g_command_lists.Rt(cmd_list);
                 GameBackBuffer(*on_list, cmd_list, rt);
                 on_list->Targets(rt.valid && rt.rtv_count
                         ? (DXGI_FORMAT)dev->get_resource_view_desc({ rt.rtv[0] }).format
@@ -276,10 +262,7 @@ bool RunSmallMeshOverrides(const DrawArgs& da)
     thread_local std::shared_ptr<const std::unordered_set<uint32_t>> t_hashes;
     if (g_recognition.SmallMeshGen() != t_gen) t_hashes = g_recognition.SmallMeshHashes(&t_gen);
     if (!t_hashes || !t_hashes->count(got)) return false;
-    PortApi::DrawInfo di;
-    di.first_index = da.first_index;
-    di.index_count = da.index_count;
-    di.instance_count = da.instance_count;
+    auto di = da.Info();
     const int ran = PortApi::DispatchTextureOverride(got, &di);
     if (DiagOnce("SMALLMESH-RUN", (int)got))
         logger::write("SMALLMESH-RUN %08x: vs=%016llx first=%u count=%u instances=%u stride=%u -- %d section(s) run%s",
@@ -353,9 +336,7 @@ std::optional<bool> ClaimDraw(DrawContext& ctx)
                             vstride, got,
                             !got ? " (pending)" : (skip_vbhash && skip_vbhash->count(got) ? " IN the skip set" : ""));
                     if (skip_vbhash && skip_vbhash->count(got)) {
-                        PortApi::DrawInfo di;
-                        di.first_index = first_index;
-                        di.index_count = index_count;
+                        auto di = da.Info();
                         PortApi::DispatchTextureOverride(got, &di);
                         if (di.skip) {
                             g_recognition.NoteSkipVbHashDrop();

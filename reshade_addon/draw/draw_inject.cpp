@@ -165,6 +165,7 @@ bool InjectClaimedDraw(DrawContext& ctx)
             fci.IndexCount = count;
             fci.InstanceCount = insts;
             fci.FirstIndex = first;
+            fci.FirstVertex = (UINT)vertex_offset;
             fci.FirstInstance = first_instance;
             uint64_t fa_ps = 0;
             cmd_list->get_private_data(s_iid_ps_hash, &fa_ps);
@@ -172,9 +173,8 @@ bool InjectClaimedDraw(DrawContext& ctx)
             MigotoPort::FrameAnalysisAfterDraw(false, &fci, vs_hash, fa_ps, 0);
             PublishGameDrawForDumpEnd();
         };
-        report_to_dump(index_count, first_index, instance_count ? instance_count : 1);
-        d3d12_cl->DrawIndexedInstanced(
-            index_count, instance_count ? instance_count : 1, first_index, vertex_offset, first_instance);
+        report_to_dump(index_count, first_index, instance_count);
+        d3d12_cl->DrawIndexedInstanced(index_count, instance_count, first_index, vertex_offset, first_instance);
         RemovalPin::Ours(d3d12_cl, "mod-draw");
         g_draw_stats.last_replace_hash = vs_hash;
         g_draw_stats.last_replace_ib_count = index_count;

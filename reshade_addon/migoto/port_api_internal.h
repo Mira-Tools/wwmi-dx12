@@ -23,6 +23,10 @@ extern unsigned g_generation; // bumped on every (re)load
 // Their engine assumes the immediate context's single thread; every call in holds this.
 std::recursive_mutex& EngineLock();
 
+// InitIniParams is called on our [Present] command list, including from inside their ReloadConfig.
+void RunConstants();
+void UploadIniParams();
+
 // Parse-time snapshots and indexes (port_parse_index.cpp). Rebuilt after every parse, read lock-free.
 void RebuildParseSnapshots();
 bool OverrideHashKnown(uint64_t h);

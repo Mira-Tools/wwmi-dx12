@@ -50,8 +50,7 @@ public:
         void (*publish_srv)(void* user, char stage, unsigned slot),
         ID3D12PipelineState* (*pipeline)(void* user, const MigotoPort::ModPipeline& mp),
         bool (*vertex_registers)(void* user, std::vector<MigotoPort::GameRegister>& out), void* user);
-    // A list's pixel shader could not be drawn on the game's vertex shader (still being built, or it cannot be): a
-    // `handling = skip` beside it would leave nothing on screen, so the game's own draw stays.
+    // If the replacement draw could not be recorded, keep the game's draw even with handling = skip.
     bool Undrawn() const;
     DrawListScope(const DrawListScope&) = delete;
     DrawListScope& operator=(const DrawListScope&) = delete;
@@ -60,6 +59,7 @@ private:
     std::unique_ptr<InitialTexturesSnapshot>* previous_textures_;
 };
 
+// Runs [Present] pre, input, transitions and config updates on the same command list, in DX11 order.
 void PresentPre();
 // fn runs right after their [Constants] (each load and reload), before any other list: under the engine lock.
 void SetAfterConstants(void (*fn)());
@@ -70,9 +70,6 @@ void PresentRedraw();
 // Whether redraws can follow the steps (presents from another thread than the game's): only then does a step keep
 // the values its [Present] started from.
 void SetRedrawInputs(bool wanted);
-
-// Their Input.cpp: edge-detects every registered [Key] binding, including the XInput ones.
-void TickInput();
 
 unsigned TakeRefusedNoCl();
 
@@ -326,13 +323,49 @@ void ForEachModIni(
 
 bool ResolveSection(const wchar_t* ns, const wchar_t* ns_hint2, const wchar_t* section, wchar_t* out, size_t out_chars);
 
+// Keep the engine's draw kind and signed base vertex all the way to the command list.
+// A plain draw has no instance-start argument, unlike an explicit Draw*Instanced(..., 1, ..., 0).
 struct ModDraw {
-    unsigned index_count = 0;
-    unsigned start_index = 0;
+    bool indexed;
+    unsigned count;
+    unsigned start;
     int base_vertex = 0;
     unsigned instance_count = 1;
     unsigned start_instance = 0;
-    bool indexed = true;
+    bool instanced = false;
+
+    DrawInfo Info() const
+    {
+        DrawInfo di;
+        di.indexed = indexed;
+        di.index_count = indexed ? count : 0;
+        di.vertex_count = indexed ? 0 : count;
+        di.first_index = indexed ? start : 0;
+        di.first_vertex = indexed ? (unsigned)base_vertex : start;
+        di.instance_count = instance_count;
+        di.first_instance = start_instance;
+        return di;
+    }
+
+    // Plain component draws use the game's instance stream. An explicit instance range always wins.
+    ModDraw ForSection(const DrawInfo& caller) const
+    {
+        ModDraw d = *this;
+        if (!instanced) d.start_instance = caller.first_instance;
+        if (indexed && count == UINT32_MAX) {
+            d.count = caller.index_count;
+            d.start = caller.first_index;
+        }
+        return d;
+    }
+
+    template <typename CommandList> void Issue(CommandList* cl) const
+    {
+        if (indexed)
+            cl->DrawIndexedInstanced(count, instance_count, start, base_vertex, start_instance);
+        else
+            cl->DrawInstanced(count, instance_count, start, start_instance);
+    }
 };
 void SetDrawCallback(void (*fn)(const ModDraw&, void* user), void* user);
 

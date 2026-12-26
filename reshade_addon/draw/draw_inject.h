@@ -64,4 +64,4 @@ struct ComponentRun {
     bool i8_pending = false;
     unsigned long long i8_nulls_before = 0;
 };
-void SectionDrawIndexed(ComponentRun& run, uint32_t c, uint32_t s2, uint32_t b2); // draw_section_draw.cpp
+void SectionDraw(ComponentRun& run, const PortApi::ModDraw& draw); // draw_section_draw.cpp

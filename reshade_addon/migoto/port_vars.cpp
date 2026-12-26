@@ -58,7 +58,13 @@ void EngineValues::PutBack() const
         if (i == vars.size()) break;
         kv.second.fval = vars[i++];
     }
-    G->iniParams = params;
+    // A redraw temporarily replays the step's inputs and then restores the live values. Both
+    // changes must reach t120 even if the command list does not assign any IniParams itself.
+    if (G->iniParams.size() != params.size() ||
+        (!params.empty() && memcmp(G->iniParams.data(), params.data(), params.size() * sizeof(DirectX::XMFLOAT4)))) {
+        G->iniParams = params;
+        UploadIniParams();
+    }
     size_t s = 0;
     for (auto& kv : customShaders) {
         if (s == shader_runs.size()) break;
@@ -204,7 +210,7 @@ bool GetBufferResource(const wchar_t* fq_name, BufferResourceInfo* out)
     if (wr->dim != D3D11_RESOURCE_DIMENSION_BUFFER) return false; // textures go through the SRV walk
 
     out->dx12 = wr->dx12;
-    out->gpu_va = (unsigned long long)wr->dx12->GetGPUVirtualAddress() + wr->gpu_va;
+    out->gpu_va = wr->gpu_va ? wr->gpu_va : wr->dx12->GetGPUVirtualAddress();
 
     if (auto* wb = static_cast<MigotoPort::WrapBuffer*>(wr)) {
         out->byte_width = wb->desc.ByteWidth;
