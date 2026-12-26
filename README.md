@@ -1,3 +1,15 @@
+<p align="center">
+  <img src=".github/mira.svg" alt="wwmi-dx12 图标" width="144" />
+</p>
+
+<h1 align="center">wwmi-dx12</h1>
+
+<p align="center">
+  让《鸣潮》在 DirectX 12 模式下通过 ReShade 加载现有的 WWMI Mod。
+</p>
+
+---
+
 <h1 align="center">wwmi-dx12</h1>
 
 <h4 align="center">WWMI mods for Wuthering Waves in DirectX 12</h4>
