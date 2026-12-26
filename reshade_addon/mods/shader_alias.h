@@ -8,6 +8,9 @@
 extern thread_local uint64_t t_cur_vs_hash;
 extern thread_local uint64_t t_cur_ps_hash;
 
+// After each INI load, before the regex worker rematches its retained shaders.
+void ReloadShaderPairs();
+
 // The hash a stage publishes as bound: the shader's own while any [ShaderOverride] has it, else its DX11 partner.
 uint64_t AliasShaderHash(uint64_t h);
 uint64_t AliasShaderHashAlways(uint64_t h);

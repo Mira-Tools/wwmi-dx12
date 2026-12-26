@@ -10,6 +10,8 @@
 #include "port_ini.h"
 #include "../core/log.h"
 #include "regex_fit.h"
+#include "dx11_text.h"
+#include <charconv>
 #include "regex_replace_fit.h"
 
 #include <algorithm>
@@ -30,22 +32,50 @@
 
 namespace PortApi {
 
-static std::atomic<const std::unordered_set<uint64_t>*> g_override_hashes{ nullptr };
+// A reader pins the current immutable index until it sees another version. Stable draws
+// need only one atomic load. Old parses and per-shader link snapshots can be reclaimed.
+template<class T> class ParseIndex {
+    std::atomic<uint64_t> version_{ 0 };
+    std::atomic<std::shared_ptr<const T>> current_;
+
+public:
+    uint64_t Version() const { return version_.load(std::memory_order_acquire); }
+    void Publish(std::shared_ptr<const T> value)
+    {
+        current_.store(std::move(value), std::memory_order_release);
+        version_.fetch_add(1, std::memory_order_release);
+    }
+    const T* Get() const
+    {
+        // There is one published index of each type. No address is used as a cache key.
+        thread_local uint64_t seen = 0;
+        thread_local std::shared_ptr<const T> pin;
+        const auto version = Version();
+        if (seen != version) {
+            pin = current_.load(std::memory_order_acquire);
+            seen = version;
+        }
+        return pin.get();
+    }
+};
+
+static ParseIndex<std::unordered_set<uint64_t>> g_override_hashes;
 static void RebuildOverrideHashes()
 {
-    auto* s = new std::unordered_set<uint64_t>();
+    auto s = std::make_shared<std::unordered_set<uint64_t>>();
+    s->reserve(G->mShaderOverrideMap.size());
     for (const auto& kv : G->mShaderOverrideMap) s->insert(kv.first);
-    g_override_hashes.store(s, std::memory_order_release);
+    g_override_hashes.Publish(s);
     logger::write("PORT: shader-override hash set rebuilt: %zu entries", s->size());
 }
 bool OverrideHashKnown(uint64_t h)
 {
-    const auto* s = g_override_hashes.load(std::memory_order_acquire);
+    const auto* s = g_override_hashes.Get();
     return s && s->find(h) != s->end();
 }
-const void* OverrideHashesToken()
+uint64_t OverrideHashesVersion()
 {
-    return g_override_hashes.load(std::memory_order_acquire);
+    return g_override_hashes.Version();
 }
 
 enum : uint8_t { kSkOther = 0, kSkLoaderCb, kSkMultiplierCb, kSkOffsets, kSkScale };
@@ -82,7 +112,7 @@ struct SkIndex {
         return id;
     }
 };
-static std::atomic<const SkIndex*> g_sk_index{ nullptr };
+static ParseIndex<SkIndex> g_sk_index;
 
 static uint8_t SkClassifyLeaf(const std::wstring& leaf, std::wstring* rest)
 {
@@ -115,7 +145,7 @@ static void RebuildShapeKeyIndex()
     };
     std::vector<SkNamed> callbacks;
     std::vector<SkNamed> scales;
-    auto* ix = new SkIndex();
+    auto ix = std::make_shared<SkIndex>();
     for (auto& kv : G->mTextureOverrideMap) {
         for (TextureOverride& to : kv.second) {
             SkIndex::Row r;
@@ -151,7 +181,7 @@ static void RebuildShapeKeyIndex()
         sets.push_back({ c.hash, scale });
         ++n_sets;
     }
-    g_sk_index.store(ix, std::memory_order_release);
+    g_sk_index.Publish(ix);
     logger::write("PORT: shapekey section index rebuilt: %zu sections, %zu namespaces, %zu hashes, "
                   "%zu callback hashes, %zu shapekey sets in %zu namespaces",
         ix->rows.size(), ix->ns.size(), ix->by_hash.size(), ix->callback_hashes.size(), n_sets, ix->sets_by_ns.size());
@@ -159,7 +189,7 @@ static void RebuildShapeKeyIndex()
 
 bool TextureOverrideHashKnown(uint32_t h)
 {
-    const SkIndex* ix = g_sk_index.load(std::memory_order_acquire);
+    const SkIndex* ix = g_sk_index.Get();
     return !ix || ix->by_hash.find(h) != ix->by_hash.end();
 }
 
@@ -254,14 +284,14 @@ bool TextureOverrideDeclaresHash(unsigned hash)
 bool ShapeKeyCallbackDeclaresHash(unsigned hash)
 {
     if (!g_loaded || !hash) return false;
-    const SkIndex* ix = g_sk_index.load(std::memory_order_acquire);
+    const SkIndex* ix = g_sk_index.Get();
     return ix && ix->callback_hashes.find(hash) != ix->callback_hashes.end();
 }
 
 std::vector<ShapeKeySet> ModDeclaredShapeKeySets(const wchar_t* ns)
 {
     if (!g_loaded || !ns || !*ns) return {};
-    const SkIndex* ix = g_sk_index.load(std::memory_order_acquire);
+    const SkIndex* ix = g_sk_index.Get();
     if (!ix) return {};
     const uint32_t id = ix->FindNs(ns);
     if (id == SkIndex::kNoNs) return {};
@@ -329,7 +359,7 @@ bool ListNests(const void* outer_section, const void* inner_section)
 bool ModDeclaresHash(const wchar_t* ns, unsigned hash)
 {
     if (!g_loaded || !hash || !ns || !*ns) return false;
-    const SkIndex* ix = g_sk_index.load(std::memory_order_acquire);
+    const SkIndex* ix = g_sk_index.Get();
     if (!ix) return false;
     auto bh = ix->by_hash.find(hash);
     if (bh == ix->by_hash.end()) return false;
@@ -434,8 +464,9 @@ bool LinkShaderRegexGroup(uint64_t ini_hash, const wchar_t* ns, const wchar_t* g
         g_regex_links.ForReload();
         if (!g_regex_links.linked.emplace(ini_hash, found).second) return true;
     }
+    const bool added = !G->mShaderOverrideMap.count(ini_hash);
     found->link_command_lists_and_filter_index(ini_hash);
-    RebuildOverrideHashes();
+    if (added) RebuildOverrideHashes();
     logger::write("SHADERREGEX-LINK %016llx -> [%ls] filter_index=%g: the addon's own patch of this shader stands for "
                   "the group's regex match",
         (unsigned long long)ini_hash, name->c_str(),
@@ -515,7 +546,28 @@ std::vector<RegexReplacement> Replacements(const ShaderRegexGroup& g)
     return out;
 }
 
+// Route only texture-gated discard inserts independently of global A29. Never infer
+// a material from the shader hash or the presence of a particular mod directory.
+static unsigned MaskSlot(const ShaderRegexGroup& group)
+{
+    if (group.declarations.size() != 1 || group.patterns.size() != 1 ||
+        !group.shader_models.count("ps_5_0")) return 0;
+    const std::string decl = Dx11Trim(group.declarations.front());
+    constexpr std::string_view prefix = "dcl_resource_texture2d (float,float,float,float) t";
+    if (!decl.starts_with(prefix)) return 0;
+    unsigned slot = 0;
+    const auto end = decl.data() + decl.size();
+    const auto parsed = std::from_chars(decl.data() + prefix.size(), end, slot);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || slot < 64 || slot >= 128) return 0;
+    const std::string& code = group.patterns.begin()->second.replace;
+    if (code.find("resinfo_indexable(texture2d)") == std::string::npos ||
+        code.find("ld_indexable(texture2d)") == std::string::npos ||
+        code.find("if_nz") == std::string::npos || code.find("discard_nz") == std::string::npos) return 0;
+    return slot;
+}
+
 struct RegexSnapGroup {
+    unsigned mask_slot = 0;
     std::wstring key;
     std::string stages; // 'v', 'p', 'c', ... from shader_model
     std::vector<RegexFitPattern> patterns;
@@ -532,6 +584,7 @@ struct RegexSnapGroup {
 struct RegexSnap {
     unsigned serial = 0;
     std::vector<RegexSnapGroup> groups;
+    bool selects = false;
     RegexSnap() = default;
     RegexSnap(const RegexSnap&) = delete;
     RegexSnap& operator=(const RegexSnap&) = delete;
@@ -550,6 +603,9 @@ std::shared_ptr<RegexSnap> g_regex_snap;
 std::atomic<int> g_regex_state{ (int)ShaderRegexState::Unknown };
 std::atomic<unsigned> g_regex_serial{ 0 };
 std::atomic<bool> g_regex_enabled{ false };
+std::atomic<bool> g_mask_enabled{ false };
+std::atomic<unsigned> g_mask_slot{ 0 };
+std::atomic<unsigned> g_regex_stages{ 0 };
 
 std::shared_ptr<RegexSnap> RegexSnapNow()
 {
@@ -659,9 +715,21 @@ void UnlinkSelected()
 
 } // namespace
 
-void EnableShaderRegex(bool on)
+unsigned ShaderRegexMaskSlot()
+{
+    return g_mask_enabled.load(std::memory_order_relaxed) ? g_mask_slot.load(std::memory_order_acquire) : 0;
+}
+
+bool ShaderRegexStageWanted(char stage)
+{
+    return stage >= 'a' && stage <= 'z' &&
+        (g_regex_stages.load(std::memory_order_acquire) & (1u << (stage - 'a'))) != 0;
+}
+
+void EnableShaderRegex(bool on, bool auto_masks)
 {
     std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    g_mask_enabled.store(on || auto_masks, std::memory_order_release);
     if (g_regex_enabled.exchange(on, std::memory_order_release) == on || !g_loaded) return;
     if (on)
         ShaderRegexParsed();
@@ -680,6 +748,9 @@ void ShaderRegexParsed()
     Applied().taken_out.clear();
     auto snap = std::make_shared<RegexSnap>();
     snap->serial = g_regex_serial.load(std::memory_order_relaxed) + 1;
+    const bool global = ShaderRegexEnabled();
+    unsigned stages = 0;
+    unsigned mask_slot = 0;
     unsigned selecting = 0;
     unsigned patching = 0;
     std::wstring patch_names;
@@ -689,8 +760,17 @@ void ShaderRegexParsed()
         for (const std::string& model : kv.second.shader_models)
             if (model.size() > 1 && model[1] == 's' && g.stages.find(model[0]) == std::string::npos)
                 g.stages += model[0];
-        for (auto& pk : kv.second.patterns) {
+        // When global matching is disabled, only the draw-local path needs compiled patterns.
+        // The overlay rebuilds the complete snapshot on enable.
+        if (!global && (Linkable(kv.second) || !MaskSlot(kv.second))) continue;
+        // Only selection groups use the partial-match probe. A patch runs its own complete
+        // patterns below, so never copy or JIT the same PCRE2 code a second time here.
+        for (const auto& pk : kv.second.patterns) {
             g.patches |= pk.second.do_replace;
+            if (!pk.second.regex) g.usable = false;
+        }
+        for (auto& pk : kv.second.patterns) {
+            if (g.patches || !g.usable) break;
             RegexFitPattern p;
             p.code = pk.second.regex ? pcre2_code_copy(pk.second.regex) : nullptr;
             if (!p.code) {
@@ -735,18 +815,33 @@ void ShaderRegexParsed()
             for (const std::string& t : kv.second.temp_regs) g.key_text += t + " ";
         }
         if (g.usable && g.patches) {
+            if (!Linkable(kv.second)) g.mask_slot = MaskSlot(*g.own);
+            if (g.mask_slot) mask_slot = mask_slot ? UINT_MAX : g.mask_slot;
             ++patching;
             patch_names += (patch_names.empty() ? L"[" : L", [") + kv.second.ini_section + L"]";
         } else if (g.usable)
             ++selecting;
+        if (g.usable)
+            for (char stage : g.stages)
+                if (stage >= 'a' && stage <= 'z') stages |= 1u << (stage - 'a');
         snap->groups.push_back(std::move(g));
     }
+    // If more than one group could own the same draw, retain normal INI composition.
+    if (mask_slot == UINT_MAX) {
+        mask_slot = 0;
+        for (auto& g : snap->groups) g.mask_slot = 0;
+    }
+    snap->selects = selecting != 0;
+    g_mask_slot.store(mask_slot, std::memory_order_release);
+    g_regex_stages.store(stages, std::memory_order_release);
+    if (mask_slot) logger::write("SHADERREGEX-DX12: local mask on ps-t%u, compiled on first bound draw", mask_slot);
     {
         std::lock_guard<std::mutex> l(g_regex_snap_mtx);
         g_regex_snap = snap;
     }
     g_regex_serial.store(snap->serial, std::memory_order_release);
-    g_regex_state.store((int)(selecting || patching ? ShaderRegexState::Yes : ShaderRegexState::No),
+    g_regex_state.store((int)(selecting || patching || (!global && !shader_regex_groups.empty())
+            ? ShaderRegexState::Yes : ShaderRegexState::No),
         std::memory_order_release);
     if (selecting || patching)
         logger::write("SHADERREGEX-DX12: %u group(s) select shaders by their DX11 view; %u change shader code and are "
@@ -765,6 +860,7 @@ bool ShaderRegexSelect(const ShaderRegexInput* shaders, size_t n, unsigned seria
 {
     const std::shared_ptr<RegexSnap> snap = RegexSnapNow();
     if (!snap || snap->serial != serial) return false;
+    if (!snap->selects) return true;
     std::vector<std::pair<size_t, size_t>> hits;
     for (size_t s = 0; s < n; ++s) {
         if (!shaders[s].view) continue;
@@ -826,7 +922,8 @@ bool ShaderRegexSelect(const ShaderRegexInput* shaders, size_t n, unsigned seria
     return true;
 }
 
-bool ShaderRegexPlan(const ShaderRegexInput* shaders, size_t n, unsigned serial, std::vector<ShaderRegexPatch>& out)
+bool ShaderRegexPlan(const ShaderRegexInput* shaders, size_t n, unsigned serial, std::vector<ShaderRegexPatch>& out,
+    unsigned mask_slot)
 {
     const std::shared_ptr<RegexSnap> snap = RegexSnapNow();
     if (!snap || snap->serial != serial) return false;
@@ -836,7 +933,7 @@ bool ShaderRegexPlan(const ShaderRegexInput* shaders, size_t n, unsigned serial,
         const std::string model = view.substr(0, view.find('\n'));
         std::string text = RegexInsertProbe(view);
         for (const RegexSnapGroup& g : snap->groups) {
-            if (!g.own || !g.usable || !g.own->shader_models.count(model)) continue;
+            if (g.mask_slot != mask_slot || !g.own || !g.usable || !g.own->shader_models.count(model)) continue;
             const std::string before = text;
             bool match = false;
             bool patch = false;
@@ -851,6 +948,8 @@ bool ShaderRegexPlan(const ShaderRegexInput* shaders, size_t n, unsigned serial,
             p.group = g.own->ini_section;
             p.key_text = g.key_text;
             if (!RegexInsertFromPatch(before, text, p.insert, p.why)) p.insert = RegexInsert();
+            if (mask_slot && (p.insert.at != RegexInsertAt::Entry || p.insert.decls.size() != 1 ||
+                    p.insert.code.empty())) continue;
             out.push_back(std::move(p));
         }
     }

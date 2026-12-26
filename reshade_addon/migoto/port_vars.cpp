@@ -1,5 +1,6 @@
 // port_api: the engine's variables and custom resources, read and written by the addon.
 #include "port_api_internal.h"
+#include "port_ini.h"
 #include "globals.h"
 #include "IniHandler.h"
 #include "CommandList.h"
@@ -130,6 +131,43 @@ float* VarSlotNs(const wchar_t* ns, const wchar_t* name)
     std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
     auto it = command_list_globals.find(VarKey(JoinNs(ns, name).c_str()));
     return it == command_list_globals.end() ? nullptr : &it->second.fval;
+}
+
+bool HideUiUidEnabled()
+{
+    std::lock_guard<std::recursive_mutex> lk(EngineLock());
+    if (!g_loaded) return false;
+    static unsigned generation = ~0u;
+    static std::vector<const float*> flags;
+    if (generation != g_generation) {
+        generation = g_generation;
+        flags.clear();
+        const auto ns = PortHideUiNamespace();
+        if (!ns.empty()) {
+            flags.push_back(VarSlotNs(L"WWMIv1", L"enable_mods"));
+            for (const auto* name : { L"uid", L"menu", L"friend", L"right", L"wright", L"time" })
+                flags.push_back(VarSlotNs(ns.c_str(), name));
+        }
+    }
+    for (const auto* value : flags)
+        if (!value || *value != 1.f) return false;
+    return !flags.empty();
+}
+
+void NoteCharacterMenu()
+{
+    std::lock_guard<std::recursive_mutex> lk(EngineLock());
+    if (!g_loaded) return;
+    static unsigned generation = ~0u;
+    static std::vector<float*> flags;
+    if (generation != g_generation) {
+        generation = g_generation;
+        flags.clear();
+        if (auto* menu = VarSlotNs(L"WWMIv1", L"in_character_menu")) flags.push_back(menu);
+        for (const auto& ns : PortMenuPreviewObservers())
+            if (auto* flag = VarSlotNs(ns.c_str(), L"scale_preview_ui_seen")) flags.push_back(flag);
+    }
+    for (float* flag : flags) SetVarSlot(flag, generation, 1.f);
 }
 
 void SetVarSlot(float* slot, unsigned gen, float value)

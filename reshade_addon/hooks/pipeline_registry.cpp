@@ -2,7 +2,6 @@
 #include "../addon_common.h"
 #include "pipeline_registry.h"
 #include "command_list_registry.h"
-#include "../mods/shader_alias.h" // AliasShaderHashAlways -- shader identity is registered at creation
 #include "../hud/outline_hide.h"
 #include "../hud/uid_hide.h"
 #include "../core/dxil_cb.h" // DxilCbuffers -- the VS's declared cbuffer sizes, from the DXIL metadata
@@ -395,16 +394,8 @@ void PipelineRegistry::Register(device* dev, pipeline_layout layout, uint32_t su
         BoundHashes(stand_in_for, &vs_hash, &src_ps, &src_gs);
         if (!vs_hash) return;
     }
-    auto register_both = [](uint64_t h) {
-        if (!h) return;
-        PortApi::RegisterShaderHash(h);
-        const uint64_t aliased = AliasShaderHashAlways(h);
-        if (aliased != h) PortApi::RegisterShaderHash(aliased);
-    };
-    register_both(vs_hash);
-    register_both(ps_hash);
-    register_both(gs_hash);
-    register_both(cs_hash);
+    // PortApi::SetBoundShader interns the effective hash on first use. A pipeline may predate
+    // the INI load or survive an alias change, and the engine map belongs to the command thread.
     if (vs_code && !stand_in_for) g_shader_capture.Note(vs_hash, vs_code, vs_size, "vs");
     if (ps_code) g_shader_capture.Note(ps_hash, ps_code, ps_size, "ps");
     if (cs_code) g_shader_capture.Note(cs_hash, cs_code, cs_size, "cs");

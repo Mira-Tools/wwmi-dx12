@@ -60,6 +60,9 @@ InitialTexturesSnapshot& HackerContext::GetInitialTexturesSnapshot()
     return **draw_textures;
 }
 
+// The add-on owns the DX12 to DX11 hash pairs. Refresh before publishing the new regex serial.
+void ReloadShaderPairs();
+
 namespace PortApi {
 
 HackerDevice g_dev;
@@ -92,6 +95,7 @@ static void NotifyParse(std::chrono::steady_clock::time_point parse_start)
 {
     if (!G->gConfigInitialized && G->gSkipEarlyIncludesLoad) return;
     FiltersParsed();
+    ReloadShaderPairs();
     ShaderRegexParsed();
     g_last_parse_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - parse_start).count();

@@ -6,6 +6,7 @@
 #include "../instrumentation/gpu_timer.h"
 #include "dispatch_parts.h"
 #include "dispatch_toggles.h"
+#include <optional>
 #include "../addon/addon.h"
 #include "../shapekeys/sk_toggles.h"
 #include "../hooks/cmd_bind_hooks.h"
@@ -36,13 +37,19 @@ bool on_dispatch(command_list* cmd_list, uint32_t group_count_x, uint32_t group_
     GpuBracket _gt((ID3D12GraphicsCommandList*)cmd_list->get_native(), GT_DispatchHook);
     const DispatchArgs da{ cmd_list, cs_hash, group_count_x, group_count_y, group_count_z };
 
-    if (g_sk_toggles.publish_shader_state) PortApi::SetBoundShader('c', AliasShaderHash(cs_hash));
-
     DispatchDiagShapekey(da);
 
     SkU0Ident ck;
     ck.shapekey = (g_dispatch_toggles.morph_cs_hash &&
         (cs_hash == g_dispatch_toggles.morph_cs_hash || cs_hash == 0xc1a7f1fec51b482fULL));
+
+    // Unrelated compute passes need no engine state. Keep a matched CS and its commands together
+    // so another recording thread cannot change the cs filter between the two.
+    std::optional<PortApi::EngineScope> engine;
+    if (ck.shapekey || !ShaderOverridesNone(cs_hash, 0, 0)) {
+        engine.emplace();
+        if (g_sk_toggles.publish_shader_state) PortApi::SetBoundShader('c', AliasShaderHash(cs_hash));
+    }
 
     DumpGameDispatch(cmd_list, ck.shapekey, cs_hash, group_count_x, group_count_y, group_count_z);
 
@@ -56,14 +63,16 @@ bool on_dispatch(command_list* cmd_list, uint32_t group_count_x, uint32_t group_
         cs_hash); // RTPAL: a character's skin-cache sections' bone palettes (rt/rt_toggles.h palette)
 
     DispatchDiagMorph(da);
-    DispatchVerdict verdict;
+    DispatchVerdict verdict{};
     {
         PROF(PROF_Disp_Ovr);
-        verdict = RunDispatchOverrides(da, ck);
+        if (engine || (g_dispatch_toggles.cancel_game_clear && cs_hash == g_dispatch_toggles.clear_cs_hash))
+            verdict = RunDispatchOverrides(da, ck);
     }
     const bool skip_dispatch = verdict.skip;
     const unsigned md_sections_fired = verdict.sections_fired;
 
+    engine.reset();
     DispatchCapture(da, ck, skip_dispatch, md_sections_fired);
 
     DispatchDiagSkinProbe(da, state);

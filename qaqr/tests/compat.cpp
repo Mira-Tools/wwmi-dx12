@@ -11,6 +11,8 @@
 #include <wrl/client.h>
 #include <cassert>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 
 using Microsoft::WRL::ComPtr;
 using PortApi::ModDraw;
@@ -171,9 +173,70 @@ static void Readback()
     cb.dx12 = nullptr; // borrowed from ring
 }
 
+// Load an isolated include tree through the actual XXMI parser, without a game or any user INIs.
+static void MenuAndUid()
+{
+    namespace fs = std::filesystem;
+    const auto root = fs::absolute("build_addon/compat-ini");
+    fs::create_directories(root);
+    std::ofstream(root / "d3dx.ini") << "[System]\nskip_early_includes_load = 0\n"
+        "[Include]\ninclude = core.ini\ninclude = scale.ini\ninclude = ui.ini\n";
+    std::ofstream(root / "core.ini") << "namespace = WWMIv1\n[Constants]\n"
+        "global $in_character_menu = 0\nglobal $enable_mods = 1\n";
+    std::ofstream(root / "scale.ini") << "namespace = Small\n[Constants]\nglobal $scale_preview_ui_seen = 0\n"
+        "[ShaderOverrideSmallFormResonatorsScaleContext]\nhash = 7654079a282f280f\n"
+        "allow_duplicate_hash = true\n$scale_preview_ui_seen = 1\n";
+    std::ofstream(root / "ui.ini") << R"([Constants]
+global $scale_preview_ui_seen = 0
+global $UID = 1
+global $menu = 1
+global $friend = 1
+global $right = 1
+global $wright = 1
+global $time = 1
+[ShaderOverrideShared]
+hash = 7654079a282f280f
+allow_duplicate_hash = true
+$scale_preview_ui_seen = 1
+handling = skip
+[ShaderOverrideUIDOFF]
+hash = 27c40f8156ed5d63
+if $UID == 1 && $\WWMIv1\enable_mods
+    run = CustomShaderUIDOFF
+endif
+[CustomShaderUIDOFF]
+ps = 225fe38faba0aaa7-ps_replace.txt
+handling = skip
+draw = from_caller
+)";
+    std::ofstream(root / "225fe38faba0aaa7-ps_replace.txt") <<
+        "float4 main(float4 pos:SV_Position):SV_Target{return 0;}";
+    PortApi::EnableShaderRegex(false, true);
+    migoto_handle = GetModuleHandleW(nullptr); // host module for the redirected d3dx.ini
+    assert(PortApi::Load(root.c_str()));
+    PortApi::NoteCharacterMenu();
+    assert(PortApi::GetVarNs(L"WWMIv1", L"in_character_menu", -1.f) == 1.f);
+    assert(PortApi::GetVarNs(L"Small", L"scale_preview_ui_seen", -1.f) == 1.f);
+    assert(PortApi::GetVarNs(L"ui.ini", L"scale_preview_ui_seen", -1.f) == 0.f);
+    assert(PortApi::HideUiUidEnabled());
+    assert(PortApi::SetVarNs(L"ui.ini", L"UID", 0.f) && !PortApi::HideUiUidEnabled());
+    assert(PortApi::SetVarNs(L"ui.ini", L"UID", 1.f));
+    assert(PortApi::SetVarNs(L"WWMIv1", L"enable_mods", 0.f) && !PortApi::HideUiUidEnabled());
+    // A pipeline created while no INIs were loaded must still yield a non-null filter handle.
+    PortApi::EngineScope engine;
+    PortApi::SetBoundShader('p', 0x27c40f8156ed5d63ull);
+    int handle = 0, mapped = 0;
+    PortApi::BoundShaderFilter('p', nullptr, &handle, &mapped);
+    assert(handle && mapped);
+}
+
+void TestRegexMask();
+
 int main()
 {
+    TestRegexMask();
     Draws();
     Readback();
-    puts("DX12 draw commands and WARP buffer readback, copy and update passed.");
+    MenuAndUid();
+    puts("Preview and UID markers, DXIL mask, DX12 draw commands and WARP buffer readback, copy and update passed.");
 }

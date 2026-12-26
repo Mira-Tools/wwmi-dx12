@@ -48,6 +48,7 @@ private:
     std::unordered_set<uint64_t> offered_;
     bool stop_ = false;
     WorkerThread thread_;
+    std::vector<Pending> deferred_; // unmatched stages, disassembled only if a later parse wants them
     std::unordered_map<uint64_t, Kept> views_; // worker thread only
     unsigned matched_serial_ = 0;              // worker thread only
     unsigned failed_ = 0;                      // worker thread only

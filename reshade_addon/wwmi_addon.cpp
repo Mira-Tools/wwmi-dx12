@@ -22,6 +22,7 @@
 #include "rabbitfx/regex_patch.h"
 #include "rabbitfx/regex_shaders.h"
 #include "hud/outline_hide.h"
+#include "hud/uid_hide.h"
 #include "textures/tex_hooks.h"
 #include "textures/tex_look_worker.h"
 #include "textures/tex_look.h"
@@ -78,6 +79,7 @@ static void StopWorkers()
     g_mod_pso_worker.Stop();
     g_regex_shaders.Stop();
     g_regex_patch.Stop();
+    g_mask_patch.Stop();
     g_outline_hide.Stop();
     g_descriptors.UnwatchAll(); // a live heap's release must not call into this DLL once it is unmapped
     g_tex_look_worker.Stop();
@@ -538,7 +540,8 @@ extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon_module, HMODULE)
 #endif
     g_tex_toggles.dhash_filters = g_settings.Int(L"texture_filters", 1) != 0;
     PortApi::SetTextureDHash(&TexDHashLookup, &TexDHashMips);
-    PortApi::EnableShaderRegex(g_settings.shader_regex);
+    g_uid_hide.follow_mod = g_settings.Int(L"hide_uid", -1) == -1;
+    PortApi::EnableShaderRegex(g_settings.shader_regex, g_settings.Int(L"shader_regex", -1) == -1);
     ::logger::write(
         "Config: decensor=%d hide_uid=%d hide_char_outlines=%d lod_resemblance=%d lod_cache=%d seed_retractions=%d "
         "buffers_in_vram=%d tex_mod_budget=%s tex_distance=%d shapekey_game_batches=%d texture_filters=%d "

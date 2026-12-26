@@ -6,7 +6,10 @@
     "Build on the XXMI 1.4 engine before upstream does: its libraries come from the engine's own vcpkg restore, and the injection and hooking files it dropped are no longer stood in for",
     "Run ShaderOverride lists on non-indexed draws and preserve signed base vertices, draw kinds and instance ranges through component callbacks",
     "Limit buffer copies, updates and input views to their published byte ranges and read Store values from upload-backed buffers",
-    "Process input and transitions before configuration reload, restore persisted values before cleanup saves and refresh shader parameters on generated frames"
+    "Process input and transitions before configuration reload, restore persisted values before cleanup saves and refresh shader parameters on generated frames",
+    "Reload shader pairs on F10, cache matching decisions and release old override and shape key indexes",
+    "Translate texture-gated pixel discards on demand and match only shader stages used by the loaded rules",
+    "Publish menu detection from the verified backdrop and follow the full HideUI v37 UID preset when A5 is unset"
   ],
-  "validation": "Release build with offline draw and WARP regression tests available in qaqr/tests. Game loading and rendering are unverified."
+  "validation": "Release build with offline shader, draw and WARP regression tests in qaqr/tests. Game loading and rendering are unverified."
 }

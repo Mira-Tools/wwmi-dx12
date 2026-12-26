@@ -61,6 +61,7 @@ void RegexShaders::Forget()
     queue_.clear();
     offered_.clear();
     views_.clear();
+    deferred_.clear();
     matched_serial_ = 0;
     g_regex_patch.Forget();
 }
@@ -85,6 +86,7 @@ bool RegexShaders::MatchAll(unsigned serial)
     std::vector<PortApi::ShaderRegexInput> batch;
     batch.reserve(kBatch);
     for (const auto& [hash, kept] : views_) {
+        if (!PortApi::ShaderRegexStageWanted(kept.stage)) continue;
         batch.push_back({ hash, kept.stage, &kept.view, &kept.body, PartnerOf(hash) });
         if (batch.size() == kBatch) {
             if (!PortApi::ShaderRegexSelect(batch.data(), batch.size(), serial) || !Plan(batch, serial)) return false;
@@ -135,6 +137,9 @@ void RegexShaders::Run()
         if (serial != matched_serial_) {
             if (!MatchAll(serial)) continue;
             matched_serial_ = serial;
+            std::lock_guard<std::mutex> l(mutex_);
+            for (auto& p : deferred_) queue_.push_back(std::move(p));
+            deferred_.clear();
         }
         std::vector<Pending> work;
         {
@@ -146,6 +151,10 @@ void RegexShaders::Run()
         }
         std::vector<PortApi::ShaderRegexInput> batch;
         for (Pending& p : work) {
+            if (!PortApi::ShaderRegexStageWanted(p.stage)) {
+                deferred_.push_back(std::move(p));
+                continue;
+            }
             std::string text;
             std::string why;
             RegexView v;

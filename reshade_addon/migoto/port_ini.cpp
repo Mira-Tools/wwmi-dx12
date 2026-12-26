@@ -107,3 +107,48 @@ void PortForEachIniFile(void (*cb)(const wstring& rel_path, const wstring& ns, v
         cb(file, s.ini_namespace, user);
     }
 }
+
+// One of the DX11 preview shaders also has visibility commands on it. The DX12
+// backdrop identifies the menu, not that specific draw, so never dispatch the hash.
+std::vector<std::wstring> PortMenuPreviewObservers()
+{
+    std::vector<std::wstring> names;
+    for (const auto& [section, ini] : ini_sections) {
+        if (_wcsnicmp(section.c_str(), L"ShaderOverride", 14) || ini.ini_namespace.empty()) continue;
+        bool hash = false, flag = false, other = false;
+        for (const auto& line : ini.kv_vec) {
+            if (!_wcsicmp(line.first.c_str(), L"allow_duplicate_hash")) continue;
+            if (!_wcsicmp(line.first.c_str(), L"hash") && !hash)
+                hash = !_wcsicmp(line.second.c_str(), L"7654079a282f280f");
+            else if (!_wcsicmp(line.first.c_str(), L"$scale_preview_ui_seen") && !flag)
+                flag = line.second == L"1";
+            else
+                other = true;
+        }
+        if (hash && flag && !other) names.push_back(ini.ini_namespace);
+    }
+    return names;
+}
+
+// HideUI v37 has a text PS with five independently switchable areas. Only the
+// complete preset has a native counterpart. Do not alias every text draw to its hash.
+std::wstring PortHideUiNamespace()
+{
+    const wstring custom = L"CustomShaderUIDOFF";
+    for (const auto& [section, ini] : ini_sections) {
+        if (_wcsnicmp(section.c_str(), L"ShaderOverride", 14) || ini.ini_namespace.empty()) continue;
+        const auto& lines = ini.kv_vec;
+        if (lines.size() != 4 || _wcsicmp(lines[0].first.c_str(), L"hash") ||
+            _wcsicmp(lines[0].second.c_str(), L"27c40f8156ed5d63") ||
+            _wcsicmp(lines[1].raw_line.c_str(), L"if $UID == 1 && $\\WWMIv1\\enable_mods") ||
+            _wcsicmp(lines[2].first.c_str(), L"run") || _wcsicmp(lines[2].second.c_str(), custom.c_str()) ||
+            _wcsicmp(lines[3].raw_line.c_str(), L"endif")) continue;
+        wstring fq;
+        if (!get_namespaced_section_name_lower(&custom, &ini.ini_namespace, &fq)) continue;
+        const auto* file = GetIniWstring(fq.c_str(), L"ps");
+        const auto* draw = GetIniWstring(fq.c_str(), L"draw");
+        if (file && draw && !_wcsicmp(file->c_str(), L"225fe38faba0aaa7-ps_replace.txt") &&
+            !_wcsicmp(draw->c_str(), L"from_caller")) return ini.ini_namespace;
+    }
+    return {};
+}

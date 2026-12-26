@@ -1,5 +1,6 @@
 // regex_patch.cpp -- OURS. See regex_patch.h.
 #include "regex_patch.h"
+#include "regex_view.h"
 #include "rfx_dxil.h"
 #include "rfx_patch.h" // the registers RfxDxilSpec names
 #include "../addon/addon.h"
@@ -13,6 +14,7 @@
 #include <cstring>
 
 RegexPatchStore g_regex_patch;
+RegexPatchStore g_mask_patch;
 
 namespace {
 
@@ -24,12 +26,18 @@ struct CacheHdr {
     uint32_t code_size;
     uint32_t srv_count;
 };
-constexpr uint32_t kCacheMagic = 0x43584752; // "RGXC"
+constexpr uint32_t kCacheMagic = 0x32584752; // RGX2: Texture2D and conditional discard
 
 uint64_t CacheKey(uint64_t src_hash, const std::vector<PortApi::ShaderRegexPatch>& patches)
 {
     uint64_t h = src_hash;
-    for (const PortApi::ShaderRegexPatch& p : patches) h = Fnv1a64(p.key_text.data(), p.key_text.size(), h);
+    for (const auto& p : patches) {
+        h = Fnv1a64(p.key_text.data(), p.key_text.size(), h);
+        // Captures, insertion point and generated temps can change even for identical source text.
+        h = Fnv1a64(&p.insert.at, sizeof p.insert.at, h);
+        for (const auto& line : p.insert.decls) h = Fnv1a64(line.c_str(), line.size() + 1, h);
+        for (const auto& line : p.insert.code) h = Fnv1a64(line.c_str(), line.size() + 1, h);
+    }
     return h;
 }
 
@@ -83,13 +91,7 @@ void RegexPatchStore::Queue(uint64_t ps_hash, CodeBlob code, std::vector<PortApi
     if (!ps_hash || !code || code->empty() || patches.empty()) return;
     std::lock_guard<std::mutex> l(mutex_);
     if (stop_) return;
-    if (serial != serial_) {
-        queue_.clear();
-        results_.clear();
-        planned_.clear();
-        stats_.clear();
-        serial_ = serial;
-    }
+    if (serial != serial_) Reset(serial);
     if (!planned_.emplace(ps_hash, serial).second) return;
     for (const PortApi::ShaderRegexPatch& p : patches) ++stats_[p.group].planned;
     Job j;
@@ -103,10 +105,32 @@ void RegexPatchStore::Queue(uint64_t ps_hash, CodeBlob code, std::vector<PortApi
 }
 
 CodeBlob RegexPatchStore::Patched(
-    uint64_t ps_hash, bool decensor, std::vector<RegexDxilSrv>* srvs, uint64_t* code_hash)
+    uint64_t ps_hash, bool decensor, std::vector<RegexDxilSrv>* srvs, uint64_t* code_hash,
+    unsigned mask_slot, uint64_t src_pso)
 {
-    if (!PortApi::ShaderRegexEnabled()) return {};
+    unsigned serial = 0;
+    const auto state = PortApi::ShaderRegexWanted(&serial);
+    if (mask_slot ? mask_slot != PortApi::ShaderRegexMaskSlot() : state != PortApi::ShaderRegexState::Yes) return {};
     std::lock_guard<std::mutex> l(mutex_);
+    if (stop_) return {};
+    if (serial != serial_) {
+        if (!mask_slot) return {};
+        Reset(serial);
+    }
+    if (mask_slot && !planned_.count(ps_hash)) {
+        // The original clone owns pooled bytecode. Keep a reference, never a pointer into a dying PSO.
+        Job j;
+        j.code = g_pso_clones.PixelShader(src_pso);
+        if (!j.code) return {};
+        j.hash = ps_hash;
+        j.mask_slot = mask_slot;
+        j.serial = serial;
+        planned_.emplace(ps_hash, serial);
+        queue_.push_back(std::move(j));
+        if (!thread_.t.joinable()) thread_.t = std::thread([this] { Run(); });
+        wake_.notify_one();
+        return {};
+    }
     const auto it = results_.find(ps_hash);
     if (it == results_.end() || !it->second.code) return {};
     Result& r = it->second;
@@ -135,11 +159,16 @@ bool RegexPatchStore::Planned(uint64_t ps_hash)
 void RegexPatchStore::Forget()
 {
     std::lock_guard<std::mutex> l(mutex_);
+    Reset(0);
+}
+
+void RegexPatchStore::Reset(unsigned serial)
+{
     queue_.clear();
     results_.clear();
     planned_.clear();
     stats_.clear();
-    serial_ = 0;
+    serial_ = serial;
 }
 
 void RegexPatchStore::Stop()
@@ -250,6 +279,25 @@ void RegexPatchStore::Decensor(Job& job)
     it->second.decensored = std::make_shared<const std::vector<uint8_t>>(std::move(code));
 }
 
+void RegexPatchStore::BuildMask(Job& job)
+{
+    std::string text, why;
+    RegexView view;
+    if (!RfxDxilInit((g_addon.cso_dir + L"\\dxc").c_str(), why) ||
+        !RfxDxilDisassemble(job.code->data(), job.code->size(), text, why) || !RegexViewBuild(text, view, why)) {
+        logger::write("SHADERREGEX-DX12: mask ps %016llx declined: %s", (unsigned long long)job.hash, why.c_str());
+        return;
+    }
+    const PortApi::ShaderRegexInput input{ job.hash, 'p', &view.text, &view.body };
+    if (!PortApi::ShaderRegexPlan(&input, 1, job.serial, job.patches, job.mask_slot) || job.patches.empty()) return;
+    {
+        std::lock_guard<std::mutex> l(mutex_);
+        if (stop_ || serial_ != job.serial) return;
+        for (const auto& p : job.patches) ++stats_[p.group].planned;
+    }
+    Build(job);
+}
+
 void RegexPatchStore::Run()
 {
     for (;;) {
@@ -262,7 +310,9 @@ void RegexPatchStore::Run()
             queue_.pop_front();
         }
         FollowWorkerPriority();
-        if (job.patches.empty())
+        if (job.mask_slot)
+            BuildMask(job);
+        else if (job.patches.empty())
             Decensor(job);
         else
             Build(job);

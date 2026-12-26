@@ -6,7 +6,11 @@
 #include "../draw/draw_toggles.h"
 #include "../hooks/command_list_registry.h"
 #include "../shapekeys/sk_toggles.h"
+#include <algorithm>
 #include <array>
+#include <atomic>
+#include <charconv>
+#include <memory>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -53,9 +57,8 @@ struct ShaderPairLine {
 bool HexToken(const std::string& t, size_t digits, uint64_t* out)
 {
     if (t.size() != digits) return false;
-    char* end = nullptr;
-    *out = std::strtoull(t.c_str(), &end, 16);
-    return end && !*end;
+    const auto result = std::from_chars(t.data(), t.data() + digits, *out, 16);
+    return result.ec == std::errc{} && result.ptr == t.data() + digits;
 }
 
 // "<dx12 hash> <dx11 hash> [<mesh hash>]", anything after them ignored; '#' or ';' starts the comment, the note.
@@ -81,28 +84,47 @@ ShaderPairLine ParseShaderPairLine(const std::string& line)
     return r;
 }
 
-void LoadShaderPairFiles(std::unordered_map<uint64_t, AliasEntry>& m)
+using AliasMap = std::unordered_map<uint64_t, AliasEntry>;
+
+void LoadShaderPairFiles(AliasMap& m)
 {
     if (g_addon.data_dir.empty()) return;
     const std::wstring dir = g_addon.data_dir + L"\\pairs";
     WIN32_FIND_DATAW fd;
     const HANDLE find = FindFirstFileW((dir + L"\\*.shaderpairs").c_str(), &fd);
     if (find == INVALID_HANDLE_VALUE) return;
+    // A user's file wins over a built-in pair. For conflicts among files the first row wins,
+    // so enumerate in a stable order even on volumes where FindFirstFile is unsorted.
+    std::vector<std::wstring> paths;
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        if (_wcsnicmp(fd.cFileName, L"DISABLED_", 9) == 0) continue;
+        paths.emplace_back(fd.cFileName);
+    } while (FindNextFileW(find, &fd));
+    FindClose(find);
+    std::sort(paths.begin(), paths.end(), [](const std::wstring& a, const std::wstring& b) {
+        const int order = _wcsicmp(a.c_str(), b.c_str());
+        return order ? order < 0 : a < b;
+    });
+
     unsigned files = 0;
     unsigned pairs = 0;
-    do {
-        if (_wcsnicmp(fd.cFileName, L"DISABLED_", 9) == 0) continue;
-        std::ifstream in(dir + L"\\" + fd.cFileName);
-        if (!in) continue;
+    for (const auto& path : paths) {
+        std::ifstream in(dir + L"\\" + path);
+        if (!in) {
+            logger::write("SHADERPAIRS: cannot open %S -- skipped", path.c_str());
+            continue;
+        }
         ++files;
         std::string line;
         unsigned n = 0;
         while (std::getline(in, line)) {
             ++n;
+            if (n == 1 && line.starts_with("\xef\xbb\xbf")) line.erase(0, 3);
             const ShaderPairLine pl = ParseShaderPairLine(line);
             if (pl.blank) continue;
             if (!pl.ok) {
-                logger::write("SHADERPAIRS: %S line %u is not 'dx12 dx11 [mesh]' -- skipped", fd.cFileName, n);
+                logger::write("SHADERPAIRS: %S line %u is not 'dx12 dx11 [mesh]' -- skipped", path.c_str(), n);
                 continue;
             }
             const auto [it, added] = m.emplace(pl.dx12, AliasEntry{ pl.dx11, pl.note, pl.mesh });
@@ -111,16 +133,15 @@ void LoadShaderPairFiles(std::unordered_map<uint64_t, AliasEntry>& m)
             else if (it->second.dx11 != pl.dx11)
                 logger::write("SHADERPAIRS: %S line %u pairs %016llx with %016llx; it is already paired with %016llx, "
                               "which stays",
-                    fd.cFileName, n, (unsigned long long)pl.dx12, (unsigned long long)pl.dx11,
+                    path.c_str(), n, (unsigned long long)pl.dx12, (unsigned long long)pl.dx11,
                     (unsigned long long)it->second.dx11);
         }
-    } while (FindNextFileW(find, &fd));
-    FindClose(find);
+    }
     logger::write("SHADERPAIRS: %u pair(s) from %u file(s) in %S", pairs, files, dir.c_str());
 }
 
 // The build's own rows (shader_pairs_seed.h): each pairs a shader no file has paired.
-void LoadBuiltInShaderPairs(std::unordered_map<uint64_t, AliasEntry>& m)
+void LoadBuiltInShaderPairs(AliasMap& m)
 {
     unsigned rows = 0;
     unsigned pairs = 0;
@@ -138,25 +159,50 @@ void LoadBuiltInShaderPairs(std::unordered_map<uint64_t, AliasEntry>& m)
     logger::write("SHADERPAIRS: %u of %u built-in pair(s) added, the rest already paired by a file", pairs, rows);
 }
 
-const std::unordered_map<uint64_t, AliasEntry>& AliasIndex()
+std::shared_ptr<const AliasMap> ReadShaderPairs()
 {
-    static const std::unordered_map<uint64_t, AliasEntry> index = [] {
-        std::unordered_map<uint64_t, AliasEntry> m;
-        LoadShaderPairFiles(m);
-        LoadBuiltInShaderPairs(m);
-        return m;
-    }();
-    return index;
+    auto table = std::make_shared<AliasMap>();
+    LoadShaderPairFiles(*table);
+    LoadBuiltInShaderPairs(*table);
+    return table;
+}
+
+// Keep an immutable table pinned for each reader. The draw path takes no locks or shared_ptr
+// references in steady state. Only first use and a changed generation refresh that reader's table.
+std::mutex g_pairs_mutex;
+std::shared_ptr<const AliasMap> g_pairs;
+std::atomic<uint64_t> g_pair_version{ 1 };
+
+const AliasMap& AliasIndex()
+{
+    thread_local std::shared_ptr<const AliasMap> table;
+    thread_local uint64_t seen = 0;
+    if (seen != g_pair_version.load(std::memory_order_acquire)) {
+        std::lock_guard lock(g_pairs_mutex);
+        if (!g_pairs) g_pairs = ReadShaderPairs(); // a pipeline may arrive before the first INI load
+        table = g_pairs;
+        seen = g_pair_version.load(std::memory_order_relaxed);
+    }
+    return *table;
 }
 
 #ifdef WWMI_DEBUG
 std::shared_mutex g_pipe_alias_mtx;
 std::unordered_map<uint64_t, uint64_t> g_pipe_alias; // set from the debug pipe, looked up ahead of the table
 std::atomic<bool> g_pipe_alias_any{ false };
-std::atomic<uint32_t> g_pipe_alias_gen{ 0 }; // counts the pipe's changes: an OverrideMemo from before one is stale
 #endif
 
 } // namespace
+
+void ReloadShaderPairs()
+{
+    auto next = ReadShaderPairs();
+    // A pipeline already in the game's cache will not necessarily get another init_pipeline callback.
+    for (const auto& [_, pair] : *next) PortApi::RegisterShaderHash(pair.dx11);
+    std::lock_guard lock(g_pairs_mutex);
+    g_pairs = std::move(next);
+    g_pair_version.fetch_add(1, std::memory_order_release);
+}
 
 uint64_t AliasShaderHashAlways(uint64_t h)
 {
@@ -199,9 +245,56 @@ static uint64_t PairedShaderHash(uint64_t h)
     return a.dx11;
 }
 
+namespace {
+
+struct Versions {
+    uint64_t overrides = 0;
+    uint64_t pairs = 0;
+    bool alias = false;
+
+    bool operator==(const Versions&) const = default;
+};
+
+Versions CurrentVersions()
+{
+    return { PortApi::OverrideHashesVersion(), g_pair_version.load(std::memory_order_acquire),
+        g_sk_toggles.shader_hash_alias };
+}
+
+struct ShaderMatch {
+    uint64_t paired = 0;
+    bool direct = false;
+    bool via_pair = false;
+
+    bool Any() const { return direct || via_pair; }
+};
+
+// The draw filter, published stage hashes and dispatch all ask about the same shaders.
+// Cache only the decisions, never a command-list pointer that would dangle after F10.
+ShaderMatch Resolve(uint64_t hash, Versions versions)
+{
+    if (!hash) return {};
+    struct Entry {
+        uint64_t hash = 0;
+        Versions versions;
+        ShaderMatch match;
+    };
+    thread_local std::array<Entry, 64> entries{};
+    auto& entry = entries[(hash ^ (hash >> 32)) & 63];
+    if (entry.hash == hash && entry.versions == versions) return entry.match;
+    const uint64_t paired = versions.alias ? PairedShaderHash(hash) : hash;
+    const ShaderMatch match{ paired, PortApi::ShaderOverrideMatches(hash),
+        paired != hash && PortApi::ShaderOverrideMatches(paired) };
+    entry = { hash, versions, match };
+    return match;
+}
+
+} // namespace
+
 uint64_t AliasShaderHash(uint64_t h)
 {
-    return PortApi::ShaderOverrideMatches(h) ? h : PairedShaderHash(h);
+    const auto match = Resolve(h, CurrentVersions());
+    return match.direct ? h : match.paired;
 }
 
 #ifdef WWMI_DEBUG
@@ -222,7 +315,7 @@ std::string ShaderAliasCommand(const std::vector<std::string>& args)
         if (args[1] == "off") {
             const bool had = g_pipe_alias.erase(dx12) != 0;
             g_pipe_alias_any.store(!g_pipe_alias.empty());
-            g_pipe_alias_gen.fetch_add(1);
+            g_pair_version.fetch_add(1, std::memory_order_release);
             if (had) logger::write("PIPE: alias %016llx off", (unsigned long long)dx12);
             return had ? "removed " + args[0] : "ERR no pipe alias for " + args[0];
         }
@@ -230,7 +323,8 @@ std::string ShaderAliasCommand(const std::vector<std::string>& args)
         if (!end || *end || !dx11) return "ERR not a shader hash: " + args[1];
         g_pipe_alias[dx12] = dx11;
         g_pipe_alias_any.store(true);
-        g_pipe_alias_gen.fetch_add(1);
+        g_pair_version.fetch_add(1, std::memory_order_release);
+        l.unlock(); // Never wait for EngineLock while holding the debug alias lock.
         PortApi::RegisterShaderHash(dx11);
         logger::write("PIPE: alias dx12 %016llx -> dx11 %016llx", (unsigned long long)dx12, (unsigned long long)dx11);
         return args[0] + " -> " + args[1] +
@@ -257,6 +351,8 @@ std::string ShaderAliasCommand(const std::vector<std::string>& args)
 bool RunShaderOverrides(uint64_t shader_hash, const PortApi::DrawInfo* draw, command_list* cmd_list)
 {
     if (!shader_hash || !g_draw_toggles.wcl_draw) return false;
+    const auto match = Resolve(shader_hash, CurrentVersions());
+    if (!match.Any()) return false;
     PortApi::DrawInfo di = draw ? *draw : PortApi::DrawInfo();
     di.is_pixel_shader = (shader_hash == t_cur_ps_hash);
     di.partner_shader_hash = di.is_pixel_shader ? t_cur_vs_hash : t_cur_ps_hash;
@@ -267,9 +363,9 @@ bool RunShaderOverrides(uint64_t shader_hash, const PortApi::DrawInfo* draw, com
             di.depth_known = true;
         }
     }
-    bool ran = PortApi::DispatchShaderOverride(shader_hash, &di);
-    const uint64_t paired = PairedShaderHash(shader_hash);
-    if (paired != shader_hash) ran |= PortApi::DispatchShaderOverride(paired, &di);
+    bool ran = match.direct && PortApi::DispatchShaderOverride(shader_hash, &di);
+    const uint64_t paired = match.paired;
+    if (match.via_pair) ran |= PortApi::DispatchShaderOverride(paired, &di);
     if (g_debug && paired != shader_hash) {
         static std::mutex m;
         static std::set<uint64_t> seen;
@@ -291,9 +387,7 @@ struct OverrideMemo {
     uint64_t vs = 0;
     uint64_t ps = 0;
     uint64_t gs = 0;
-    const void* set = nullptr;
-    uint32_t pipe_gen = 0;
-    bool alias = false;
+    Versions versions;
     bool none = false;
     bool used = false;
 };
@@ -302,20 +396,12 @@ struct OverrideMemo {
 
 bool ShaderOverridesNone(uint64_t vs, uint64_t ps, uint64_t gs)
 {
-    uint32_t pipe_gen = 0;
-#ifdef WWMI_DEBUG
-    pipe_gen = g_pipe_alias_gen.load();
-#endif
     thread_local std::array<OverrideMemo, 256> t_memo{};
-    const void* const set = PortApi::OverrideHashesToken();
-    const bool alias = g_sk_toggles.shader_hash_alias;
+    const Versions versions = CurrentVersions();
     const uint64_t k = vs ^ (ps * 0x9E3779B97F4A7C15ull) ^ (gs * 0xC2B2AE3D27D4EB4Full);
     OverrideMemo& m = t_memo[(k ^ (k >> 29)) & 255];
-    if (m.used && m.vs == vs && m.ps == ps && m.gs == gs && m.set == set && m.pipe_gen == pipe_gen && m.alias == alias)
-        return m.none;
-    bool none = true;
-    for (const uint64_t h : { vs, ps, gs })
-        if (h && (PortApi::ShaderOverrideMatches(h) || PortApi::ShaderOverrideMatches(PairedShaderHash(h)))) none = false;
-    m = OverrideMemo{ vs, ps, gs, set, pipe_gen, alias, none, true };
+    if (m.used && m.vs == vs && m.ps == ps && m.gs == gs && m.versions == versions) return m.none;
+    const bool none = !Resolve(vs, versions).Any() && !Resolve(ps, versions).Any() && !Resolve(gs, versions).Any();
+    m = OverrideMemo{ vs, ps, gs, versions, none, true };
     return none;
 }

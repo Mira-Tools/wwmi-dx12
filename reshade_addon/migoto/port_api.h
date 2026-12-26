@@ -119,10 +119,11 @@ private:
 // [ShaderOverride] membership.
 bool ShaderOverrideMatches(uint64_t shader_hash);
 // Changes whenever the set ShaderOverrideMatches reads is rebuilt (each parse); never reused.
-const void* OverrideHashesToken();
+uint64_t OverrideHashesVersion();
 // The section that first declared this shader hash (their first_ini_section), for identification.
 void ShaderOverrideSection(uint64_t shader_hash, wchar_t* out, size_t out_chars);
 
+// Hold EngineScope through publication and execution of the corresponding command lists.
 void SetBoundShader(char stage, uint64_t ini_hash);
 // The texture registers the pixel shader of that hash reads (t0..t127), for their per-draw texture snapshot and
 // ps->srv_* queries; not `known`: t0..t8. Every bound pixel shader needs it: theirs asserts on one without.
@@ -163,7 +164,10 @@ enum class ShaderRegexState { Unknown, No, Off, Yes }; // Off: groups are loaded
 // A29, live. Off: what ShaderRegexSelect linked is taken off the shaders again, nothing more is matched or patched,
 // and a [CustomShader] with only a pixel shader is not drawn on the game's vertex shader. On: everything is matched
 // again. The groups are parsed either way.
-void EnableShaderRegex(bool on);
+// Absent setting: allow only a draw-local texture mask, without enabling global A29.
+void EnableShaderRegex(bool on, bool auto_masks = false);
+unsigned ShaderRegexMaskSlot();
+bool ShaderRegexStageWanted(char stage);
 bool ShaderRegexEnabled();
 ShaderRegexState ShaderRegexWanted(unsigned* serial);
 struct ShaderRegexInput {
@@ -188,7 +192,8 @@ struct ShaderRegexPatch {
 // Every pixel shader's patches, group by group in 3DMigoto's order, each on the view the previous one patched.
 // Nothing is linked: a group's command lists wait for its patch to be drawn. False when the mods were parsed again
 // since `serial`.
-bool ShaderRegexPlan(const ShaderRegexInput* shaders, size_t n, unsigned serial, std::vector<ShaderRegexPatch>& out);
+bool ShaderRegexPlan(const ShaderRegexInput* shaders, size_t n, unsigned serial, std::vector<ShaderRegexPatch>& out,
+    unsigned mask_slot = 0);
 
 int DispatchTextureOverride(uint32_t texture_hash, DrawInfo* draw);
 
@@ -463,6 +468,9 @@ void ForEachVarTextureOverride(void (*cb)(uint32_t hash, const wchar_t* fq_secti
 float GetVar(const wchar_t* fq_name, float def);
 float GetVarNs(const wchar_t* ns, const wchar_t* name, float def);
 bool SetVar(const wchar_t* fq_name, float value);
+// Verified character-menu backdrop. Let the loaded Present lists reset their own flags.
+void NoteCharacterMenu();
+bool HideUiUidEnabled();
 bool SetVarNs(const wchar_t* ns, const wchar_t* name, float value);
 // The variable's storage, for a caller that writes it often: valid until LoadGeneration() changes.
 float* VarSlotNs(const wchar_t* ns, const wchar_t* name);

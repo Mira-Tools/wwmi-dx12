@@ -2,8 +2,13 @@
 // What port_ini.cpp answers from their parsed ini sections: a section's folder, a file's namespace, every file, the
 // file a [CustomShader]'s pixel shader came from.
 #include <string>
+#include <vector>
 
 class CustomShader;
+
+// Only unconditional preview flags. A UI-hiding mod can use the same VS for handling=skip.
+std::vector<std::wstring> PortMenuPreviewObservers();
+std::wstring PortHideUiNamespace();
 
 bool PortSectionFolder(const wchar_t* section, std::wstring* ret);
 bool PortIniNamespace(const wchar_t* abs_ini_path, std::wstring* ret);

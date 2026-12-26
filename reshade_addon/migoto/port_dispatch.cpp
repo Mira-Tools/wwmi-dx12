@@ -298,30 +298,27 @@ std::unordered_map<uint64_t, uint64_t>& ShaderTokens()
     static std::unordered_map<uint64_t, uint64_t> m; // ini_hash -> token storage (address is the handle)
     return m;
 }
-std::mutex g_shader_state_mutex;
+// Engine lock held. Element addresses survive rehash and the hash table lives for the engine lifetime.
+ID3D11DeviceChild* ShaderToken(uint64_t hash)
+{
+    if (!hash) return nullptr;
+    auto [it, added] = ShaderTokens().try_emplace(hash, hash);
+    auto* handle = reinterpret_cast<ID3D11DeviceChild*>(&it->second);
+    if (added) G->mShaders[handle] = hash;
+    return handle;
+}
 }
 
 void RegisterShaderHash(uint64_t ini_hash)
 {
-    if (!g_loaded || !ini_hash) return;
-    std::lock_guard<std::mutex> lk(g_shader_state_mutex);
-    auto it = ShaderTokens().find(ini_hash);
-    if (it != ShaderTokens().end()) return; // already registered: no write, no rehash
-    uint64_t& slot = ShaderTokens()[ini_hash];
-    slot = ini_hash; // content is for debugging; the ADDRESS is the key
-    G->mShaders[reinterpret_cast<ID3D11DeviceChild*>(&slot)] = ini_hash;
+    std::lock_guard<std::recursive_mutex> lk(EngineLock());
+    if (g_loaded) ShaderToken(ini_hash);
 }
 
 void SetBoundShader(char stage, uint64_t ini_hash)
 {
     if (!g_loaded) return;
-
-    ID3D11DeviceChild* handle = nullptr;
-    if (ini_hash) {
-        std::lock_guard<std::mutex> lk(g_shader_state_mutex);
-        auto it = ShaderTokens().find(ini_hash);
-        if (it != ShaderTokens().end()) handle = reinterpret_cast<ID3D11DeviceChild*>(&it->second);
-    }
+    ID3D11DeviceChild* handle = ShaderToken(ini_hash);
 
     switch (stage) {
     case 'v':

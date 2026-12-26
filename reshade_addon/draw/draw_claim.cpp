@@ -45,14 +45,12 @@ bool DrawOverrideScope::Run(reshade::api::command_list* cmd_list, ID3D12Graphics
         uint64_t draw_gs_h = 0;
         cmd_list->get_private_data(s_iid_gs_hash, &draw_gs_h);
         if (ShaderOverridesNone(vs_hash, draw_ps_h, draw_gs_h)) return false;
+        hold.emplace();
         const uint64_t vs_ini = AliasShaderHash(vs_hash);
         const uint64_t ps_ini = AliasShaderHash(draw_ps_h);
         const uint64_t gs_ini = AliasShaderHash(draw_gs_h);
         uint32_t srv_gen0 = 0;
-        if (g_sk_toggles.publish_shader_state &&
-            (PortApi::ShaderOverrideMatches(vs_ini) || PortApi::ShaderOverrideMatches(ps_ini) ||
-                PortApi::ShaderOverrideMatches(gs_ini))) {
-            hold.emplace();
+        if (g_sk_toggles.publish_shader_state) {
             PortApi::SetBoundShader('v', vs_ini);
             PortApi::SetBoundShader('p', ps_ini);
             {
@@ -218,7 +216,7 @@ std::string SmallMeshReport(uint32_t count)
 
 bool RunSmallMeshOverrides(const DrawArgs& da)
 {
-    const bool menu_shape = g_settings.decensor && da.index_count == kMenuBackdropIndices;
+    const bool menu_shape = da.index_count == kMenuBackdropIndices;
     if (da.index_count >= 256 || (!menu_shape && !g_recognition.SmallMeshAny())) return false;
     ID3D12Resource* ibr = nullptr;
     ID3D12Resource* vbr = nullptr;
@@ -253,7 +251,8 @@ bool RunSmallMeshOverrides(const DrawArgs& da)
     if (sightings) SmallMeshSeen(da, vbr, vbva, vstride, vsize, got ? "hash" : "pending or not hashed", got);
 #endif
     if (!got) return false;
-    if (got == kMenuBackdropMesh) {
+    if (menu_shape && got == kMenuBackdropMesh) {
+        PortApi::NoteCharacterMenu();
         g_decensor_rest.MenuDrawn();
         if (g_debug && DiagOnce("DECENSOR-REST", 0))
             logger::write("DECENSOR rests while the game draws its character menu (backdrop mesh %08x)", got);

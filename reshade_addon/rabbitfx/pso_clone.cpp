@@ -185,6 +185,20 @@ bool PsoCloneTable::Shallow(
     return true;
 }
 
+CodeBlob PsoCloneTable::PixelShader(uint64_t src_pso) const
+{
+    std::lock_guard l(mutex_);
+    const auto it = clones_.find(src_pso);
+    if (it == clones_.end()) return {};
+    for (const auto& so : it->second.subs) {
+        if (so.type != pipeline_subobject_type::pixel_shader || !so.data || !so.count) continue;
+        const auto* desc = static_cast<const shader_desc*>(so.data);
+        for (const auto& blob : it->second.code)
+            if (blob && blob->data() == desc->code && blob->size() == desc->code_size) return blob;
+    }
+    return {};
+}
+
 bool PsoCloneTable::DeepCopy(uint64_t src_pso, PsoClone& out) const
 {
     std::lock_guard l(mutex_);

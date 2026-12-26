@@ -23,7 +23,8 @@ public:
     // The patched pixel shader, or empty while pending, failed or not planned; `srvs` the t registers it added,
     // `code_hash` its FNV-1a. `decensor`: the same decensored too (A4), built when first asked for; empty when it
     // cannot be, so that the decensored shader without the patch is drawn.
-    CodeBlob Patched(uint64_t ps_hash, bool decensor, std::vector<RegexDxilSrv>* srvs, uint64_t* code_hash);
+    CodeBlob Patched(uint64_t ps_hash, bool decensor, std::vector<RegexDxilSrv>* srvs, uint64_t* code_hash,
+        unsigned mask_slot = 0, uint64_t src_pso = 0);
     // A patch is planned for this shader in the current parse, built or not.
     bool Planned(uint64_t ps_hash);
     void Forget(); // a new parse: every result and queued job goes
@@ -37,6 +38,7 @@ private:
         std::vector<PortApi::ShaderRegexPatch> patches; // empty: `code` is patched already, to be decensored
         std::vector<RegexDxilSrv> srvs; // ...with these registers
         unsigned serial = 0;
+        unsigned mask_slot = 0;
     };
     struct Result {
         CodeBlob code; // empty: failed
@@ -53,7 +55,9 @@ private:
         unsigned failed = 0;
         std::string first_failure;
     };
+    void Reset(unsigned serial);
     void Run();
+    void BuildMask(Job& job);
     void Build(Job& job);
     void Decensor(Job& job);
 
@@ -68,3 +72,5 @@ private:
     WorkerThread thread_;
 };
 extern RegexPatchStore g_regex_patch;
+// A separate cache, on demand only. A mask never displaces a global patch on another draw of the same PS.
+extern RegexPatchStore g_mask_patch;

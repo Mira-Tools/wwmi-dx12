@@ -1,6 +1,7 @@
 // overlay.cpp -- see overlay.h. The frame, the MASTER section, the id-carrying controls and the dock.
 #include <imgui.h>
 #include "overlay.h"
+#include "../hud/uid_hide.h"
 #include "panel_registry.h"
 #include "../instrumentation/diag_gate.h"
 #include "../addon/addon.h"
@@ -420,8 +421,14 @@ bool OverlayPanel::DrawMaster()
         ImGui::PopTextWrapPos();
     }
     if (NCheckbox("A4", "Decensor", &g_settings.decensor)) g_settings.Save(L"decensor", g_settings.decensor);
-    if (NCheckbox("A5", "Hide UID, coordinates and time", &g_settings.hide_uid))
-        g_settings.Save(L"hide_uid", g_settings.hide_uid);
+    bool uid = g_settings.hide_uid || g_uid_hide.mod_active.load(std::memory_order_relaxed);
+    if (NCheckbox("A5", "Hide UID, coordinates and time", &uid)) {
+        g_uid_hide.follow_mod = false;
+        g_uid_hide.mod_active = false;
+        g_settings.hide_uid = uid;
+        g_settings.Save(L"hide_uid", uid);
+    }
+    NHint("Follows HideUI v37's full UID preset until you choose a setting here.");
     if (NCheckbox("A6", "Hide character outlines", &g_settings.hide_char_outlines))
         g_settings.Save(L"hide_char_outlines", g_settings.hide_char_outlines);
     {
@@ -531,8 +538,8 @@ bool OverlayPanel::DrawMaster()
             g_settings.Save(L"shader_regex", g_settings.shader_regex);
             PortApi::EnableShaderRegex(g_settings.shader_regex);
         }
-        NHint("In progress: turn it on at your own risk. Applies mods that change the game's own shaders. "
-              "Can cost some FPS.");
+        NHint("Global matching can cost FPS. With no saved setting, a supported texture mask is compiled only "
+              "when its texture is bound. Explicitly switching this off disables masks too.");
     }
     if (NCheckbox("A26", "Take back wrong texture matches named by the addon's update", &g_settings.seed_retractions))
         g_settings.Save(L"seed_retractions", g_settings.seed_retractions);

@@ -24,6 +24,7 @@
 #include "../instrumentation/hot_path.h"
 #include "../instrumentation/perf_monitor.h"
 #include "../hud/uid_hide.h"
+#include "../migoto/port_api.h"
 #include "../textures/tex_replace.h"
 #include "../textures/tex_budget.h"
 #include "../textures/tex_encode.h"
@@ -184,7 +185,9 @@ void FrameStepper::OnPresent(command_queue* queue, swapchain* sc)
         s_np7 = np7;
     }
 #endif
-    if (g_settings.hide_uid) g_uid_hide.NoteBackBuffer(sc);
+    if (step && g_uid_hide.follow_mod.load(std::memory_order_relaxed))
+        g_uid_hide.mod_active.store(PortApi::HideUiUidEnabled(), std::memory_order_relaxed);
+    if (g_settings.hide_uid || g_uid_hide.mod_active.load(std::memory_order_relaxed)) g_uid_hide.NoteBackBuffer(sc);
     RemovalPin::Check(g_addon.d3d12_device, "Present");
 
     g_present_diag.QueueDiag(queue);

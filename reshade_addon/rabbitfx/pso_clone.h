@@ -52,6 +52,8 @@ public:
     // The clone's layout and a shallow copy of its subobjects (data pointers into the persistent store).
     bool Shallow(uint64_t src_pso, reshade::api::pipeline_layout& layout,
         std::vector<reshade::api::pipeline_subobject>& subs, int& blend_idx) const;
+    // Share just the original pixel bytecode for a draw-local mask worker.
+    CodeBlob PixelShader(uint64_t src_pso) const;
     bool DeepCopy(uint64_t src_pso, PsoClone& out) const;
 
 private:

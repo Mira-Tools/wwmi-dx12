@@ -48,8 +48,8 @@ void on_bind_pipeline(command_list* cmd_list, pipeline_stage type, pipeline pipe
                     ++g_outline_hide.bound_source;
 #endif
             }
-            uint64_t v =
-                g_settings.hide_uid ? g_pipelines.UidVariant(cmd_list->get_device(), pso, g_uid_hide.Target()) : 0;
+            const bool hide_uid = g_settings.hide_uid || g_uid_hide.mod_active.load(std::memory_order_relaxed);
+            uint64_t v = hide_uid ? g_pipelines.UidVariant(cmd_list->get_device(), pso, g_uid_hide.Target()) : 0;
             if (!v && DecensorOn()) v = g_pipelines.DecensorVariant(cmd_list->get_device(), pso);
             if (v) {
                 reinterpret_cast<ID3D12GraphicsCommandList*>(cmd_list->get_native())
