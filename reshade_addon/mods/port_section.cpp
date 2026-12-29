@@ -93,6 +93,7 @@ bool PortRunSection(const std::wstring& fq_section, PortHooks& hk, PortApi::Draw
         std::vector<uint32_t> this_pre; // ps-tN write generations when a `this =` began; empty = none pending
         void OpenThis()
         {
+            PortApi::SendHeldBinds();
             const MigotoPort::PipeState& st = MigotoPort::State();
             const int si = MigotoPort::StageIndex('p');
             this_pre.assign(st.srv_gen[si], st.srv_gen[si] + MigotoPort::kMaxSRV);
@@ -100,6 +101,7 @@ bool PortRunSection(const std::wstring& fq_section, PortHooks& hk, PortApi::Draw
         void CloseThis()
         {
             if (this_pre.empty()) return;
+            PortApi::SendHeldBinds();
             const MigotoPort::PipeState& st = MigotoPort::State();
             const int si = MigotoPort::StageIndex('p');
             hk->this_gen.resize(MigotoPort::kMaxSRV, 0);

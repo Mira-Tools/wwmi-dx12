@@ -6,16 +6,14 @@ DEFINE_GUID(IID_HackerContext,
     0xa3046b1e, 0x336b, 0x4d90, 0x9f, 0xd6, 0x23, 0x4b, 0xc0, 0x9b, 0x86, 0x87);
 #include <cstdint>
 #include "CommandList.h"
-#include "SlotCache.h"
 #include "dx12_context.h" // MigotoPort::Context(): the DX11->DX12 transition layer
+#include "SlotCache.h"
 
 class HackerDevice;
 class HackerInputLayout;
-struct InitialTexturesSnapshot;
 
 class HackerContext {
 public:
-    SlotCache mSlotCache;
     HackerContext() = default;
     HackerContext(ID3D11Device1*, ID3D11DeviceContext1*) {}
     ID3D11VertexShader*   mCurrentVertexShaderHandle = nullptr;
@@ -56,6 +54,7 @@ public:
     }
 
     InitialTexturesSnapshot& GetInitialTexturesSnapshot();
+    SlotCache mSlotCache; // theirs, over MigotoPort::Context(): emptied when a run ends
     HRESULT ComputeDHash(ID3D11Texture2D* texture, UINT mipLevel, DXGI_FORMAT srvFormat, uint64_t& outHash);
 
     ID3D11Buffer* GetReadbackBuffer(UINT size);
@@ -79,7 +78,7 @@ public:
         MigotoPort::Context()->Unmap(pResource, Subresource);
     }
 
-    virtual void FrameAnalysisLog(char* /*fmt*/, ...) {}
+    virtual void FrameAnalysisLog(const char* /*fmt*/, ...) {}
     virtual void FrameAnalysisTrigger(FrameAnalysisOptions /*new_options*/) {}
     virtual void FrameAnalysisDump(ID3D11Resource* /*resource*/, FrameAnalysisOptions /*options*/,
         const wchar_t* /*target*/, DXGI_FORMAT /*format*/,

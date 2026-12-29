@@ -4,9 +4,8 @@
     <WwmiRoot Condition="'$(WwmiRoot)' == ''">$(MSBuildThisFileDirectory)</WwmiRoot>
 
     <WwmiRefDir Condition="'$(WwmiRefDir)' == ''">$(WwmiRoot)third_party\3Dmigoto</WwmiRefDir>
-    <WwmiEngineLibs>$(WwmiRefDir)\ThirdPartyLibs</WwmiEngineLibs>
-    <WwmiEngineDeps>$(WwmiRefDir)\vcpkg-installed\x64-windows-static</WwmiEngineDeps>
     <WwmiPristineDir Condition="'$(WwmiPristineDir)' == ''">$(WwmiRoot)build_addon\3dm_src</WwmiPristineDir>
+    <WwmiPcre2Dir Condition="'$(WwmiPcre2Dir)' == ''">$(WwmiRoot)build_addon\pcre2</WwmiPcre2Dir>
 
     <WwmiDeploy Condition="'$(WwmiDeploy)' == '' and !Exists('$(WwmiRoot)deploy.ps1')">false</WwmiDeploy>
     <WwmiDeploy Condition="'$(WwmiDeploy)' == ''">true</WwmiDeploy>
@@ -24,12 +23,11 @@
       <WarningLevel>Level4</WarningLevel>
       <ExternalWarningLevel>TurnOffAllWarnings</ExternalWarningLevel>
       <DisableSpecificWarnings>4324;%(DisableSpecificWarnings)</DisableSpecificWarnings>
-      <PreprocessorDefinitions>NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
   </ItemDefinitionGroup>
 
   <PropertyGroup>
-    <WwmiExternalDirs>$(WwmiPristineDir);$(WwmiRefDir);$(WwmiRoot)reshade_addon\sdk\include;$(WwmiRoot)reshade_addon\sdk\deps\imgui;$(WwmiRoot)third_party</WwmiExternalDirs>
+    <WwmiExternalDirs>$(WwmiPristineDir);$(WwmiRefDir);$(WwmiPcre2Dir);$(WwmiRoot)reshade_addon\sdk\include;$(WwmiRoot)reshade_addon\sdk\deps\imgui;$(WwmiRoot)third_party</WwmiExternalDirs>
     <ExternalIncludePath>$(WwmiExternalDirs);$(ExternalIncludePath)</ExternalIncludePath>
   </PropertyGroup>
 

@@ -16,8 +16,8 @@ void TestRegexMask()
     using namespace DxilText;
     std::string why;
     assert(RfxDxilInit(L"third_party\\dxc\\bin\\x64", why));
-    DxcCreateInstanceProc dxc = nullptr, dxil = nullptr;
-    assert(Factories(dxc, dxil, why));
+    DxcCreateInstanceProc dxc = nullptr;
+    assert(Factory(dxc, why));
     Com<IDxcLibrary> lib;
     Com<IDxcCompiler> compiler;
     Com<IDxcBlobEncoding> source;
@@ -29,7 +29,7 @@ void TestRegexMask()
         "Texture2D<float4> tex : register(t0); SamplerState samp : register(s1);"
         "float4 main(float2 uv:TEXCOORD0):SV_Target { return tex.Sample(samp, uv); }";
     assert(SUCCEEDED(lib->CreateBlobWithEncodingOnHeapCopy(hlsl, sizeof(hlsl) - 1, CP_UTF8, &source)));
-    // Match the project's bundled dxil.dll even on a machine with a newer SDK compiler.
+    // Use the validator version supported by the bundled compiler.
     const wchar_t* args[] = { L"-validator-version", L"1.8" };
     assert(SUCCEEDED(compiler->Compile(source.p, L"test.hlsl", L"main", L"ps_6_0", args, 2, nullptr, 0, nullptr, &result)));
     HRESULT status;

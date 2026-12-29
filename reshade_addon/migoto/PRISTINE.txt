@@ -1,7 +1,5 @@
 DirectX11\BindHazards.cpp
 DirectX11\BindHazards.h
-DirectX11\SlotCache.cpp
-DirectX11\SlotCache.h
 DirectX11\CommandList.cpp
 DirectX11\CommandList.h
 DirectX11\cursor.cpp
@@ -36,6 +34,8 @@ DirectX11\ResourceLoading.cpp
 DirectX11\ResourceLoading.h
 shader.h
 DirectX11\ShaderRegex.h
+DirectX11\SlotCache.cpp
+DirectX11\SlotCache.h
 util.cpp
 util.h
 util_min.h

@@ -63,9 +63,9 @@ static void DumpTest(const fs::path& folder)
 static std::vector<uint8_t> Compile(const std::string& text, const wchar_t* model)
 {
     using namespace DxilText;
-    DxcCreateInstanceProc dxc = nullptr, dxil = nullptr;
+    DxcCreateInstanceProc dxc = nullptr;
     std::string why;
-    assert(Factories(dxc, dxil, why));
+    assert(Factory(dxc, why));
     Com<IDxcLibrary> lib;
     Com<IDxcCompiler> compiler;
     Com<IDxcBlobEncoding> src;

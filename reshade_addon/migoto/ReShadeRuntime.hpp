@@ -1,12 +1,14 @@
 #pragma once
-#include <windows.h>
-
-// The add-on receives the device and input from its ReShade host. The embedded
-// DX11 engine must report its standalone hook requests as unavailable.
-template <typename Fn, typename Hook>
-bool QueueHook(const char *, Fn, Hook, Fn *) { return false; }
+// ReShadeRuntime.hpp -- PORT-LEAF. Their cursor.cpp and lock.cpp queue hooks through it: the mouse hooks and the lock
+// debugging. Nothing is hooked here, and each call says so.
 
 template <typename Fn, typename Hook>
-bool QueueHook(HMODULE, const char *, Hook, Fn *) { return false; }
+bool QueueHook(const char* /*name*/, Fn /*target*/, Hook /*replacement*/, Fn* /*trampoline*/)
+{
+    return false;
+}
 
-inline bool InstallQueuedHooks() { return false; }
+inline bool InstallQueuedHooks()
+{
+    return false;
+}

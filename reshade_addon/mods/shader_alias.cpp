@@ -398,7 +398,7 @@ bool ShaderOverridesNone(uint64_t vs, uint64_t ps, uint64_t gs)
 {
     thread_local std::array<OverrideMemo, 256> t_memo{};
     const Versions versions = CurrentVersions();
-    const uint64_t k = vs ^ (ps * 0x9E3779B97F4A7C15ull) ^ (gs * 0xC2B2AE3D27D4EB4Full);
+    const uint64_t k = vs ^ (ps * 0xB0972ACC5CF1AF55ull) ^ (gs * 0x1D275802077BF929ull);
     OverrideMemo& m = t_memo[(k ^ (k >> 29)) & 255];
     if (m.used && m.vs == vs && m.ps == ps && m.gs == gs && m.versions == versions) return m.none;
     const bool none = !Resolve(vs, versions).Any() && !Resolve(ps, versions).Any() && !Resolve(gs, versions).Any();

@@ -3,7 +3,6 @@
   "changes": [
     "Build the engine from Mira-Tools/XXMI-Libs-Package master, so its fixes and the mainline ones arrive here first",
     "Save through the engine's persistence journal and publish its activity channel from the add-on's frame driver",
-    "Build on the XXMI 1.4 engine before upstream does: its libraries come from the engine's own vcpkg restore, and the injection and hooking files it dropped are no longer stood in for",
     "Run ShaderOverride lists on non-indexed draws and preserve signed base vertices, draw kinds and instance ranges through component callbacks",
     "Limit buffer copies, updates and input views to their published byte ranges and read Store values from upload-backed buffers",
     "Process input and transitions before configuration reload, restore persisted values before cleanup saves and refresh shader parameters on generated frames",

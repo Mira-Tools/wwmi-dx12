@@ -31,6 +31,7 @@
 #include "../core/d3d12_barrier.h"
 #include "../instrumentation/removal_pin.h" // REMOVAL-PIN tally: the copies this file records on the game's list
 
+#include <algorithm>
 #include <atomic> // COPY-REFUSED/COPY-OK counters in CopyResource
 #include <mutex>
 #include <set>
@@ -73,11 +74,12 @@ void SetSrvs(char stage, UINT start, UINT num, ID3D11ShaderResourceView* const* 
     }
 }
 
+static thread_local bool t_publishing = false; // PushGameTexture reads the slot back
+
 // A texture slot of the draw's game stages that their list reads, not written since the draw scope opened, holds the
 // game's texture there (DX11: their lists run in the game's state); the addon publishes it at the first read.
 void InheritSrvsForRead(char stage, UINT start, UINT num)
 {
-    static thread_local bool t_publishing = false; // PushGameTexture reads the slot back
     const Dx12Bridge* br = BridgeScope();
     if (!br || !br->game.publish_srv || t_publishing || (stage != 'v' && stage != 'p')) return;
     PipeState& st = State();
@@ -178,6 +180,11 @@ void SetSamplers(char stage, UINT start, UINT num, ID3D11SamplerState* const* ss
 }
 
 } // namespace
+
+bool PublishingForRead()
+{
+    return t_publishing;
+}
 
 uint32_t SrvWriteGen()
 {
