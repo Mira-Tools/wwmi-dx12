@@ -19,6 +19,7 @@
 #include "dx12_buffer_range.h"
 #include "command_observer.h"
 #include "shim_unmet.h"
+#include "store_readback.h"
 #include "globals.h" // G->track_texture_updates -- their gate on hash propagation
 #include "ResourceHash.h" // PropagateResourceHash / UpdateResourceHashFromCPU (HackerContext.cpp: CopyResource / UpdateSubresource)
 #include "dx12_dump_readback.h" // the synchronous staging readback their dump engine assumes
@@ -26,6 +27,7 @@
 #include "dx12_input_layout.h" // CurrentInputLayout, for IAGetInputLayout
 #include "prof_core.h" // ProfGpuWork -- the performance report's work rows
 #include "../instrumentation/gpu_timer.h" // GT_ShimCopy -- the performance monitor's graphics card rows
+#include "../instrumentation/skel_capture.h"
 #include "../instrumentation/diag_gate.h" // DiagOnce -- COPY-WHAT, one line per destination
 #include "../core/log.h"
 #include "../core/d3d12_barrier.h"
@@ -368,6 +370,7 @@ static void PublishVsCbRoots(UINT s, UINT n)
                 : 0;
             if (!snap) ReadyForGameDraw(br.cl, st.cb[0][slot], D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
             br.cl->SetGraphicsRootConstantBufferView((UINT)root, snap ? snap : va);
+            g_skel_capture.NoteRoot(slot, snap ? snap : va);
         }
     }
 }
@@ -811,6 +814,7 @@ HRESULT STDMETHODCALLTYPE Dx12Context::Map(ID3D11Resource* pResource, UINT Subre
         }
     }
 
+    if (g_store_readback.IsToken(pResource)) return g_store_readback.Read(pMappedResource);
     if (pMappedResource && MapType == D3D11_MAP_READ) {
         WrapResource* wr = AsWrapResource(pResource);
         if (wr && !wr->dx12 && wr->heap_type == D3D12_HEAP_TYPE_READBACK) {
@@ -1124,6 +1128,10 @@ static bool PortExpandRegionCopy(ID3D11Resource* pDstResource, ID3D11Resource* p
 void STDMETHODCALLTYPE Dx12Context::CopySubresourceRegion(ID3D11Resource* pDst, UINT DstSubresource, UINT DstX,
     UINT DstY, UINT DstZ, ID3D11Resource* pSrc, UINT SrcSubresource, const D3D11_BOX* pSrcBox)
 {
+    if (g_store_readback.IsToken(pDst)) {
+        g_store_readback.Record(pSrc, pSrcBox);
+        return;
+    }
     if (g_present_redraw) return;
     WrapResource* d = AsWrapResource(pDst);
     WrapResource* s = AsWrapResource(pSrc);
