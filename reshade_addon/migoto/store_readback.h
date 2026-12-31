@@ -1,6 +1,6 @@
 #pragma once
-// `store = $var, Resource, index` reads a buffer back at once. On DX12 the list it runs on is not submitted yet, so each
-// read is recorded as a copy and the command gets the newest one of its own that the GPU has finished, frames later.
+// Upload buffers can answer a store immediately. For GPU writes the command gets the latest
+// completed copy of its own range, since its current command list has not been submitted yet.
 #include <d3d11_1.h>
 #include <d3d12.h>
 #include <wrl.h>
@@ -17,9 +17,9 @@ namespace MigotoPort {
 class StoreReadback {
 public:
     // What GetReadbackBuffer hands a store: it has no memory, its copy and its Map are Record and Read.
-    ID3D11Buffer* Token();
+    ID3D11Buffer* Token(UINT bytes);
     bool IsToken(const ID3D11Resource* r) const { return r && r == token_.load(std::memory_order_acquire); }
-    void Record(ID3D11Resource* src, const D3D11_BOX* box);
+    void Record(ID3D11Resource* src, const D3D11_BOX* box, const wchar_t* command);
     HRESULT Read(D3D11_MAPPED_SUBRESOURCE* out); // E_FAIL while nothing of this read has arrived
     void Tick(); // once a frame, behind GpuProgressTick
 
@@ -73,6 +73,7 @@ private:
     std::map<uint32_t, std::vector<Slot>> spare_; // by bytes of data
     uint32_t next_mark_ = 0x501C1BA3u;
     unsigned generation_ = 0;
+    static thread_local UINT t_bytes_;
     static thread_local Key t_asked_;
     static thread_local std::vector<uint8_t> t_value_;
 };

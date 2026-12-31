@@ -6,6 +6,8 @@
 #include "dx12_bridge.h"
 #include "dx12_pipeline.h"
 #include "dx12_buffer_range.h"
+#include "store_readback.h"
+#include "../../reshade_addon/core/gpu_progress.h"
 #include "port_api.h"
 #include <dxgi1_6.h>
 #include <wrl/client.h>
@@ -157,11 +159,38 @@ static void Readback()
     MigotoPort::FlushPendingUploads(cl.Get());
     MigotoPort::TransitionResource(cl.Get(), &dst, D3D12_RESOURCE_STATE_COPY_SOURCE);
     cl->CopyResource(out.Get(), gpu.Get());
+    D3D12_FEATURE_DATA_D3D12_OPTIONS3 caps{};
+    const bool marks = SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS3, &caps, sizeof caps)) &&
+        (caps.WriteBufferImmediateSupportFlags & D3D12_COMMAND_LIST_SUPPORT_FLAG_DIRECT);
+    auto& store = MigotoPort::g_store_readback;
+    auto* token = shim.GetReadbackBuffer(4);
+    const wchar_t* command = L"store = $value, ResourceGpu, 3";
+    store.Record(&dst, &patch, command);
+    assert(FAILED(ctx->Map(token, 0, D3D11_MAP_READ, 0, &mapped)) && !mapped.pData);
     assert(SUCCEEDED(cl->Close()));
     ID3D12CommandList* lists[] = { cl.Get() };
     queue->ExecuteCommandLists(1, lists);
     assert(SUCCEEDED(queue->Signal(fence.Get(), 1)));
     assert(SUCCEEDED(fence->SetEventOnCompletion(1, nullptr)));
+    if (marks) {
+        ID3D12CommandQueue* queues[] = { queue.Get() };
+        for (UINT i = 2; i <= 6; ++i) {
+            GpuProgressTick(device.Get(), queues, 1);
+            store.Tick();
+            assert(SUCCEEDED(queue->Signal(fence.Get(), i)));
+            assert(SUCCEEDED(fence->SetEventOnCompletion(i, nullptr)));
+        }
+        assert(SUCCEEDED(ctx->Map(token, 0, D3D11_MAP_READ, 0, &mapped)));
+        assert(mapped.RowPitch == 4 && !memcmp(mapped.pData, &replacement, 4));
+        ctx->Unmap(token, 0);
+        // An invalidated view must not return its old value, even on a redraw.
+        dst.desc.ByteWidth = 12;
+        store.Record(&dst, &patch, command);
+        assert(FAILED(ctx->Map(token, 0, D3D11_MAP_READ, 0, &mapped)) && !mapped.pData);
+        puts("Deferred GPU store and expired buffer window passed.");
+    } else {
+        puts("Deferred GPU store unavailable on this WARP device.");
+    }
     unsigned char expected[4096]{};
     memcpy(expected + 256 + 8, xyz, sizeof xyz);
     memcpy(expected + 256 + 12, &replacement, sizeof replacement);

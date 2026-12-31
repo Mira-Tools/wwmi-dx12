@@ -814,16 +814,9 @@ HRESULT STDMETHODCALLTYPE Dx12Context::Map(ID3D11Resource* pResource, UINT Subre
         }
     }
 
-    if (g_store_readback.IsToken(pResource)) return g_store_readback.Read(pMappedResource);
     if (pMappedResource && MapType == D3D11_MAP_READ) {
+        if (g_store_readback.IsToken(pResource)) return g_store_readback.Read(pMappedResource);
         WrapResource* wr = AsWrapResource(pResource);
-        if (wr && !wr->dx12 && wr->heap_type == D3D12_HEAP_TYPE_READBACK) {
-            // GetReadbackBuffer's CPU staging area is filled synchronously by CopySubresourceRegion.
-            if (wr->shadow.empty()) return E_FAIL;
-            pMappedResource->pData = wr->shadow.data();
-            pMappedResource->RowPitch = pMappedResource->DepthPitch = (UINT)wr->shadow.size();
-            return S_OK;
-        }
         if (wr && wr->dx12 && wr->heap_type == D3D12_HEAP_TYPE_READBACK) {
             DumpStage("Map(READ): flush", (unsigned long long)wr->dx12);
             if (!DumpReadbackFlush()) {
@@ -907,25 +900,6 @@ bool PlanBufferCopy(WrapResource* d, WrapResource* s, UINT x, const D3D11_BOX* b
     if (left >= right || right > src.size || x >= dst.size || right - left > dst.size - x) return false;
     copy = { dst.offset + x, src.offset + left, right - left };
     return true;
-}
-
-void ReadStoreBuffer(WrapResource* d, WrapResource* s, const BufferCopy& copy)
-{
-    // Only host-visible uploads have a current value here. Waiting for a GPU write
-    // on the still-recording game list would deadlock. Map fails on an empty shadow,
-    // giving StoreCommand its usual 0 on failure.
-    if (copy.dst || copy.bytes != static_cast<WrapBuffer*>(d)->desc.ByteWidth) return;
-    D3D12_HEAP_PROPERTIES hp{};
-    if (FAILED(s->dx12->GetHeapProperties(&hp, nullptr)) || hp.Type != D3D12_HEAP_TYPE_UPLOAD) return;
-    const D3D12_RANGE read{ (SIZE_T)copy.src, (SIZE_T)(copy.src + copy.bytes) };
-    void* data = nullptr;
-    if (FAILED(s->dx12->Map(0, &read, &data))) return;
-    if (data) {
-        const auto* p = static_cast<const unsigned char*>(data);
-        d->shadow.assign(p + read.Begin, p + read.End);
-    }
-    const D3D12_RANGE none{ 0, 0 };
-    s->dx12->Unmap(0, &none);
 }
 
 void RecordBufferCopy(ID3D12GraphicsCommandList* cl, WrapResource* d, WrapResource* s, const BufferCopy& copy)
@@ -1129,13 +1103,14 @@ void STDMETHODCALLTYPE Dx12Context::CopySubresourceRegion(ID3D11Resource* pDst, 
     UINT DstY, UINT DstZ, ID3D11Resource* pSrc, UINT SrcSubresource, const D3D11_BOX* pSrcBox)
 {
     if (g_store_readback.IsToken(pDst)) {
-        g_store_readback.Record(pSrc, pSrcBox);
+        g_store_readback.Record(pSrc, DstX ? nullptr : pSrcBox,
+            g_command_observer.InStore() ? g_command_observer.CurrentIniLine() : nullptr);
         return;
     }
     if (g_present_redraw) return;
     WrapResource* d = AsWrapResource(pDst);
     WrapResource* s = AsWrapResource(pSrc);
-    if (!d || !s || !s->dx12 || (!d->dx12 && d->heap_type != D3D12_HEAP_TYPE_READBACK)) {
+    if (!d || !s || !d->dx12 || !s->dx12) {
         NotImplOnce("CopySubresourceRegion with a resource that is not one of our wrappers");
         return;
     }
@@ -1147,9 +1122,7 @@ void STDMETHODCALLTYPE Dx12Context::CopySubresourceRegion(ID3D11Resource* pDst, 
         return;
     }
     if (buffer && d->heap_type == D3D12_HEAP_TYPE_READBACK) {
-        if (!d->dx12)
-            ReadStoreBuffer(d, s, copy);
-        else if (ID3D12GraphicsCommandList* dl = DumpReadbackList())
+        if (ID3D12GraphicsCommandList* dl = DumpReadbackList())
             dl->CopyBufferRegion(d->dx12, copy.dst, s->dx12, copy.src, copy.bytes);
         return;
     }

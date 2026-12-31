@@ -6,7 +6,6 @@
 #include "dx12_pipeline.h"
 #include "dx12_wrap.h"
 #include "port_api_internal.h"
-#include "command_observer.h"
 #include "store_readback.h"
 #include "../core/log.h"
 #include <set>
@@ -35,16 +34,7 @@ unsigned HackerContext::GetCallNumber() const
 
 ID3D11Buffer* HackerContext::GetReadbackBuffer(UINT size)
 {
-    // StoreCommand borrows this until its immediate Map/Unmap. A CPU-only staging
-    // buffer lets an upload-backed game CB answer without submitting the game's list.
-    if (!size) return nullptr;
-    static thread_local MigotoPort::WrapBuffer staging;
-    staging.desc.ByteWidth = size;
-    staging.desc.Usage = D3D11_USAGE_STAGING;
-    staging.desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-    staging.heap_type = D3D12_HEAP_TYPE_READBACK;
-    staging.shadow.clear(); // a failed read must never return the previous value
-    return &staging;
+    return MigotoPort::g_store_readback.Token(size);
 }
 
 HRESULT HackerContext::ComputeDHash(ID3D11Texture2D* texture, UINT mipLevel, DXGI_FORMAT srvFormat, uint64_t& outHash)
@@ -60,11 +50,6 @@ HRESULT HackerContext::ComputeDHash(ID3D11Texture2D* texture, UINT mipLevel, DXG
             mipLevel, (unsigned)srvFormat, (unsigned long long)outHash, known ? "" : " (none kept)");
 #endif
     return known ? S_OK : E_FAIL;
-}
-
-ID3D11Buffer* HackerContext::GetReadbackBuffer(UINT /*size*/)
-{
-    return MigotoPort::g_command_observer.InStore() ? MigotoPort::g_store_readback.Token() : nullptr;
 }
 
 void HackerContext::InitIniParams()

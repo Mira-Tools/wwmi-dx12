@@ -13,9 +13,8 @@ struct BufferRange {
 
 inline BufferRange BufferBytes(const WrapResource* w)
 {
-    if (!w || w->dim != D3D11_RESOURCE_DIMENSION_BUFFER) return {};
+    if (!w || !w->dx12 || w->dim != D3D11_RESOURCE_DIMENSION_BUFFER) return {};
     const UINT64 bytes = static_cast<const WrapBuffer*>(w)->desc.ByteWidth;
-    if (!w->dx12) return { 0, w->heap_type == D3D12_HEAP_TYPE_READBACK ? bytes : 0 };
     const UINT64 capacity = w->dx12->GetDesc().Width;
     const UINT64 base = w->gpu_va ? w->dx12->GetGPUVirtualAddress() : 0;
     if (w->gpu_va < base || w->gpu_va - base >= capacity) return {};

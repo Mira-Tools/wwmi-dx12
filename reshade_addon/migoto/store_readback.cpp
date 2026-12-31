@@ -1,6 +1,6 @@
 // `store` on DX12. See store_readback.h.
 #include "store_readback.h"
-#include "command_observer.h"
+#include "dx12_buffer_range.h"
 #include "dx12_bridge.h"
 #include "dx12_pipeline.h"
 #include "dx12_wrap.h"
@@ -17,6 +17,7 @@ using Microsoft::WRL::ComPtr;
 namespace MigotoPort {
 
 StoreReadback g_store_readback;
+thread_local UINT StoreReadback::t_bytes_;
 thread_local StoreReadback::Key StoreReadback::t_asked_;
 thread_local std::vector<uint8_t> StoreReadback::t_value_;
 
@@ -38,8 +39,12 @@ bool WritesMarks(ID3D12Device* dev, D3D12_COMMAND_LIST_TYPE type)
 }
 } // namespace
 
-ID3D11Buffer* StoreReadback::Token()
+ID3D11Buffer* StoreReadback::Token(UINT bytes)
 {
+    t_asked_ = {};
+    t_value_.clear();
+    t_bytes_ = bytes;
+    if (!bytes) return nullptr;
     if (ID3D11Buffer* t = token_.load(std::memory_order_acquire)) return t;
     std::lock_guard l(mutex_);
     if (!token_.load(std::memory_order_relaxed)) token_.store(new WrapBuffer(), std::memory_order_release);
@@ -83,18 +88,35 @@ bool StoreReadback::Take(ID3D12Device* dev, uint32_t data, Slot& out)
     return true;
 }
 
-void StoreReadback::Record(ID3D11Resource* src, const D3D11_BOX* box)
+void StoreReadback::Record(ID3D11Resource* src, const D3D11_BOX* box, const wchar_t* command)
 {
     t_asked_ = {};
+    t_value_.clear();
     WrapResource* const s = AsWrapResource(src);
-    const wchar_t* const command = g_command_observer.CurrentIniLine();
-    if (!s || !command || !box || box->right <= box->left) return;
-    t_asked_ = { command, src, box->left, box->right - box->left };
+    if (!s || !s->dx12 || !box || box->right <= box->left || box->right - box->left != t_bytes_) return;
+    const BufferRange range = BufferBytes(s);
+    if (box->right > range.size) return;
+    const uint64_t from = range.offset + box->left;
 
+    // A game's upload ring can contain many smaller buffers. Read only this binding.
+    D3D12_HEAP_PROPERTIES hp{};
+    if (SUCCEEDED(s->dx12->GetHeapProperties(&hp, nullptr)) && hp.Type == D3D12_HEAP_TYPE_UPLOAD) {
+        const D3D12_RANGE read{ (SIZE_T)from, (SIZE_T)(from + t_bytes_) };
+        void* data = nullptr;
+        if (FAILED(s->dx12->Map(0, &read, &data))) return;
+        if (data) {
+            const auto* p = static_cast<const uint8_t*>(data);
+            t_value_.assign(p + read.Begin, p + read.End);
+        }
+        const D3D12_RANGE none{ 0, 0 };
+        s->dx12->Unmap(0, &none);
+        return;
+    }
+
+    if (!command || t_bytes_ > UINT_MAX - 7u) return;
+    t_asked_ = { command, src, box->left, t_bytes_ };
     const Dx12Bridge& b = GetDx12Bridge();
-    if (g_present_redraw || !b.cl || !b.device || !s->dx12 || s->dim != D3D11_RESOURCE_DIMENSION_BUFFER) return;
-    const uint64_t from = s->WindowOffset() + box->left;
-    if (from + t_asked_.bytes > s->dx12->GetDesc().Width) return;
+    if (g_present_redraw || !b.cl || !b.device) return;
     ComPtr<ID3D12GraphicsCommandList2> marks;
     if (!WritesMarks(b.device, b.cl->GetType()) || FAILED(b.cl->QueryInterface(IID_PPV_ARGS(&marks)))) return;
 
@@ -123,12 +145,15 @@ void StoreReadback::Record(ID3D11Resource* src, const D3D11_BOX* box)
 
 HRESULT StoreReadback::Read(D3D11_MAPPED_SUBRESOURCE* out)
 {
-    if (!out || !t_asked_.bytes) return E_FAIL;
-    std::lock_guard l(mutex_);
-    ForgetOnReload();
-    const auto it = entries_.find(t_asked_);
-    if (it == entries_.end() || it->second.value.empty()) return E_FAIL;
-    t_value_ = it->second.value;
+    if (!out) return E_FAIL;
+    if (t_value_.empty()) {
+        if (!t_asked_.bytes) return E_FAIL;
+        std::lock_guard l(mutex_);
+        ForgetOnReload();
+        const auto it = entries_.find(t_asked_);
+        if (it == entries_.end() || it->second.value.empty()) return E_FAIL;
+        t_value_ = it->second.value;
+    }
     out->pData = t_value_.data();
     out->RowPitch = (UINT)t_value_.size();
     out->DepthPitch = (UINT)t_value_.size();
