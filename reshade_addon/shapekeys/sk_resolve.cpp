@@ -521,7 +521,7 @@ void ShapekeyResolver::SnapshotState(command_list* cmd_list, uint64_t clay, ID3D
                         SkBufferBinding& b = SkRegMut(s, TargetClass::ConstantBuffer, (unsigned)reg);
                         b.res = ci->binds[rp].res;
                         b.va = ci->binds[rp].va;
-                        b.bytes = ci->binds[rp].size;
+                        b.bytes = ci->binds[rp].Size();
                     }
             }
         }

@@ -39,11 +39,11 @@ bool DrawOverrideScope::Run(reshade::api::command_list* cmd_list, ID3D12Graphics
 {
     if (g_dispatch_toggles.shader_override_dispatch) {
         uint64_t draw_ps_h = 0;
-        cmd_list->get_private_data(s_iid_ps_hash, &draw_ps_h);
+        draw_ps_h = g_command_lists.Shaders(cmd_list).ps;
         t_cur_vs_hash = vs_hash;
         t_cur_ps_hash = draw_ps_h; // for the bare ps/vs filter operand
         uint64_t draw_gs_h = 0;
-        cmd_list->get_private_data(s_iid_gs_hash, &draw_gs_h);
+        draw_gs_h = g_command_lists.Shaders(cmd_list).gs;
         if (ShaderOverridesNone(vs_hash, draw_ps_h, draw_gs_h)) return false;
         hold.emplace();
         const uint64_t vs_ini = AliasShaderHash(vs_hash);
@@ -97,8 +97,8 @@ bool DrawOverrideScope::Run(reshade::api::command_list* cmd_list, ID3D12Graphics
 static uint32_t ToldVertexCount(const CmdState& st)
 {
     const VertexBind& keys = st.vb[6];
-    if (!keys.stride || keys.size != keys.res_width || keys.size % keys.stride) return 0;
-    const uint32_t vertices = keys.size / keys.stride;
+    if (!keys.stride || keys.offset || keys.Size() % keys.stride) return 0;
+    const uint32_t vertices = keys.Size() / keys.stride;
     const uint64_t first_ends = st.vb[0].va + (((uint64_t)vertices * st.vb[0].stride + 255) & ~255ull);
     return vertices && st.vb[0].va && st.vb[1].va == first_ends ? vertices : 0;
 }
@@ -266,7 +266,7 @@ bool RunSmallMeshOverrides(const DrawArgs& da)
         vbr = st.vb[0].res;
         vbva = st.vb[0].va;
         vstride = st.vb[0].stride;
-        vsize = st.vb[0].size;
+        vsize = st.vb[0].Size();
     }
     const int64_t vb_off =
         !vbr ? -1 : (int64_t)(vbva - vbr->GetGPUVirtualAddress()) + (int64_t)da.vertex_offset * vstride;
@@ -336,7 +336,7 @@ std::optional<bool> ClaimDraw(DrawContext& ctx)
 #ifdef WWMI_DEBUG
                 if (g_debug) {
                     uint64_t skin_ps = 0;
-                    cmd_list->get_private_data(s_iid_ps_hash, &skin_ps);
+                    skin_ps = g_command_lists.Shaders(cmd_list).ps;
                     g_opacity_watch.NoteDraw(cmd_list, skin_ps, -1, (int)index_count);
                 }
 #endif
@@ -447,9 +447,9 @@ std::optional<bool> ClaimDraw(DrawContext& ctx)
                 vb0 = st.vb[0].va;
                 for (unsigned q = 0; q < 8; ++q) {
                     all_vb_va[q] = st.vb[q].va;
-                    all_vb_sz[q] = st.vb[q].size;
+                    all_vb_sz[q] = st.vb[q].Size();
                     all_vb_str[q] = st.vb[q].stride;
-                    all_vb_res_w[q] = st.vb[q].res_width;
+                    all_vb_res_w[q] = st.vb[q].ResWidth();
                 }
                 const BoneRoots& br = ctx.roots.Get();
                 b4_root = br.b4;
@@ -517,7 +517,7 @@ std::optional<bool> ClaimDraw(DrawContext& ctx)
                 {
                     const auto& gs = g_command_lists.Gfx(cmd_list);
                     claim_ib_va = gs.ib.va;
-                    claim_ib_bytes = gs.ib.size;
+                    claim_ib_bytes = gs.ib.Size();
                 }
                 char_ibset = g_recognition.IbAnchorNoteAndAsk(claim_ib_va, claim_ib_bytes, md, ci, is_mod_char);
                 if (char_ibset && !is_mod_char && !char_vb)
@@ -566,7 +566,7 @@ std::optional<bool> ClaimDraw(DrawContext& ctx)
 #ifdef WWMI_DEBUG
                 if (g_debug && g_settings.decensor) {
                     uint64_t claim_ps = 0;
-                    cmd_list->get_private_data(s_iid_ps_hash, &claim_ps);
+                    claim_ps = g_command_lists.Shaders(cmd_list).ps;
                     g_opacity_watch.NoteDraw(cmd_list, claim_ps, md, ci);
                 }
 #endif
@@ -626,7 +626,7 @@ void LodPinNote(DrawContext& ctx)
             uint64_t key = vs_hash ^ ((uint64_t)first_index << 3) ^ ((uint64_t)index_count << 17);
             if (DiagOnce("LODPIN", (int)(key ^ (key >> 32)))) {
                 uint64_t ps_hash = 0;
-                cmd_list->get_private_data(s_iid_ps_hash, &ps_hash);
+                ps_hash = g_command_lists.Shaders(cmd_list).ps;
                 logger::write("LODPIN char lower-LOD: vs=%016llx ps=%016llx first=%u count=%u vb0=%llx", vs_hash,
                     ps_hash, first_index, index_count, vb0);
             }

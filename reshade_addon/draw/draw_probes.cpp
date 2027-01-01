@@ -74,7 +74,7 @@ void DrawProbesClaim(DrawContext& ctx)
 #ifdef WWMI_DEBUG
     if (g_debug && dc.mc) {
         uint64_t ps_hash = 0;
-        cmd_list->get_private_data(s_iid_ps_hash, &ps_hash);
+        ps_hash = g_command_lists.Shaders(cmd_list).ps;
         const int md = dc.mc->mod_id;
         const int ci = dc.mc->comp_idx;
         const uint64_t k = (vs_hash ^ (ps_hash * kFnv64Prime)) ^ ((uint64_t)(uint32_t)CompKey(md, ci) << 40);
@@ -150,7 +150,7 @@ void DrawProbesPasses(DrawContext& ctx)
         const bool inskel = sh && g_recognition.InFrameSkel(sh);
         if (charish_vb || inskel) { // character draws only -- no world depth flood
             uint64_t pprobe = 0;
-            cmd_list->get_private_data(s_iid_ps_hash, &pprobe);
+            pprobe = g_command_lists.Shaders(cmd_list).ps;
             const CmdRT& rt = draw_rt;
             const uint64_t k =
                 vs_hash ^ (pprobe * kFnv64Prime) ^ ((uint64_t)first_index << 1) ^ ((uint64_t)index_count << 20);
@@ -235,7 +235,7 @@ void DrawProbesPasses(DrawContext& ctx)
                 }
                 if (fresh) {
                     uint64_t psh = 0;
-                    cmd_list->get_private_data(s_iid_ps_hash, &psh);
+                    psh = g_command_lists.Shaders(cmd_list).ps;
                     uint32_t bh = HashBoneCB(b4cb.res, b4cb.va);
                     const bool inSkel = bh && g_recognition.InFrameSkel(bh);
                     // rtv/dsv: rtv=0 + dsv=1 => DEPTH/SHADOW caster; rtv>0 => VISIBLE pass.
@@ -260,7 +260,7 @@ void DrawProbesPasses(DrawContext& ctx)
             const uint64_t k = vs_hash ^ ((uint64_t)first_index << 1) ^ ((uint64_t)index_count << 20);
             if (ProbeArmed() && DiagOnce("DRAW-VSRANGE", (int)(k ^ (k >> 32)))) {
                 uint64_t psh = 0;
-                cmd_list->get_private_data(s_iid_ps_hash, &psh);
+                psh = g_command_lists.Shaders(cmd_list).ps;
                 logger::write(
                     "SKINLOD vs=%016llx ps=%016llx first=%u count=%u vb0=%llx claimed=%d (char via skin-cache lineage)",
                     vs_hash, psh, first_index, index_count, vb0, (int)(dc.mc != nullptr));
@@ -338,7 +338,7 @@ void DrawProbeOffLeak(DrawContext& ctx)
             if (!rule) continue;
             g_tex_stats.off_leaks.fetch_add(1, std::memory_order_relaxed);
             uint64_t ps = 0;
-            cmd_list->get_private_data(s_iid_ps_hash, &ps);
+            ps = g_command_lists.Shaders(cmd_list).ps;
             const uint64_t k = da.vs_hash ^ (ps * 0x87CFAC3FDC4139ABull) ^ rule;
             if (DiagOnce("OFFLEAK", (int)((k ^ (k >> 32)) & 0x7fffffff)))
                 logger::write(

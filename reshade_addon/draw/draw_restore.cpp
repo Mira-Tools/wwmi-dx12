@@ -91,10 +91,10 @@ void RestoreOverrideDraw(void* user)
     }
     if (MigotoPort::g_touched_ia) {
         D3D12_VERTEX_BUFFER_VIEW vbv[16] = {};
-        for (int s = 0; s < 16; ++s) vbv[s] = { gs.vb[s].va, gs.vb[s].size, gs.vb[s].stride };
+        for (int s = 0; s < 16; ++s) vbv[s] = { gs.vb[s].va, gs.vb[s].Size(), gs.vb[s].stride };
         cl->IASetVertexBuffers(0, 16, vbv);
         if (gs.ib.va) {
-            const D3D12_INDEX_BUFFER_VIEW ibv{ gs.ib.va, gs.ib.size,
+            const D3D12_INDEX_BUFFER_VIEW ibv{ gs.ib.va, gs.ib.Size(),
                 gs.ib.index_bytes == 2 ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT };
             cl->IASetIndexBuffer(&ibv);
         }
@@ -225,14 +225,15 @@ bool InheritGameDescriptor(
     if (!cb_bytes)
         if (const CbSizes* declared = g_pipelines.Cbuffers(g_command_lists.Gfx(cmd_list).gfx_pso, stage))
             cb_bytes = (*declared)[reg];
-    const uint64_t want = ((uint64_t)(cb_bytes ? cb_bytes : cb.size) + 255) & ~255ull;
+    const uint64_t bound = cb.Size();
+    const uint64_t want = ((cb_bytes ? cb_bytes : bound) + 255) & ~255ull;
     const uint64_t size =
-        (std::min)({ want, (uint64_t)cb.size & ~255ull, (uint64_t)D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 16 });
+        (std::min)({ want, bound & ~255ull, (uint64_t)D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 16 });
 #ifdef WWMI_DEBUG
     if (GameVsInheritTraced(stage)) {
         char what[160];
-        _snprintf_s(what, sizeof(what), _TRUNCATE, "root CBV va=%llx res=%p recorded size %u, declared %u B -> CBV of %llu B",
-            (unsigned long long)va, (void*)cb.res, cb.size, cb_bytes, (unsigned long long)size);
+        _snprintf_s(what, sizeof(what), _TRUNCATE, "root CBV va=%llx res=%p recorded size %llu, declared %u B -> CBV of %llu B",
+            (unsigned long long)va, (void*)cb.res, (unsigned long long)bound, cb_bytes, (unsigned long long)size);
         NoteGameVsInherit(stage, kind, reg, rb, what);
     }
 #endif
@@ -338,7 +339,7 @@ static void NoteCbNotPushed(
         : (cb->va & 255)             ? "its address is not 256-byte aligned"
                                      : "the recorded address is not the root argument";
     uint64_t ps = 0;
-    cmd_list->get_private_data(s_iid_ps_hash, &ps);
+    ps = g_command_lists.Shaders(cmd_list).ps;
     if (DiagOnce("CBPUSH-SKIP", (int)(uint32_t)(ps ^ (ps >> 32)) * 64 + (stage == 'p' ? 32 : 0) + (int)reg))
         logger::write("CBPUSH-SKIP f=%u ps=%016llx %cs-cb%u: %s -- sections see no game buffer there", g_frame_id,
             (unsigned long long)ps, stage, reg, why);
@@ -353,7 +354,7 @@ uint16_t PushGameConstantBuffers(reshade::api::command_list* cmd_list, char stag
     const CbSizes* const declared_by_reg = g_pipelines.Cbuffers(pso, stage);
     if (!declared_by_reg) return pushed;
     uint64_t ps_hash = 0;
-    if (unveil && stage == 'p') cmd_list->get_private_data(s_iid_ps_hash, &ps_hash);
+    if (unveil && stage == 'p') ps_hash = g_command_lists.Shaders(cmd_list).ps;
     for (unsigned reg = 0; reg < MigotoPort::kMaxCB; ++reg) {
         if ((skip >> reg) & 1u) continue;
         const uint32_t declared = (*declared_by_reg)[reg];
@@ -388,7 +389,7 @@ static void NoteOverrideUnstamp(reshade::api::command_list* cmd_list, unsigned r
     const int why = !now ? 0 : !wv ? 1 : !wv->cpu.ptr ? 2 : 3;
     if (!DiagOnce("OVR-UNSTAMP", (int)(game_hash ^ (uint32_t)(why << 28) ^ reg))) return;
     uint64_t ps = 0;
-    cmd_list->get_private_data(s_iid_ps_hash, &ps);
+    ps = g_command_lists.Shaders(cmd_list).ps;
     static const char* const kWhy[] = { "nothing", "an object that is not a port view",
         "a view with no descriptor yet", "a view with no DX12 resource" };
     logger::write("OVR-UNSTAMP f=%u ps=%016llx t%u heap=%llx off=%u: stamped with %p, the game's texture there "
@@ -436,7 +437,7 @@ static uint32_t NoteOverridePick(
     const int why = !now ? 0 : !wv ? 1 : !wv->cpu.ptr ? 2 : 3;
     const int value = ours ? (entry >= 0 ? entry : -5) : -1 - why;
     uint64_t ps = 0;
-    cmd_list->get_private_data(s_iid_ps_hash, &ps);
+    ps = g_command_lists.Shaders(cmd_list).ps;
     const uint64_t k = (ps * 31u) ^ ((uint64_t)game_hash << 8) ^ reg;
     uint32_t skipped = 0;
     {
@@ -497,7 +498,7 @@ static void TraceCheck(uint32_t game_hash, reshade::api::command_list* cmd_list,
 {
     if (!g_tex_trace.On(game_hash)) return;
     uint64_t ps = 0;
-    cmd_list->get_private_data(s_iid_ps_hash, &ps);
+    ps = g_command_lists.Shaders(cmd_list).ps;
     ResInfo ri;
     std::wstring now = L"not recorded";
     if (g_descriptors.Find(key, ri)) now = ri.swapped ? g_tex_trace.ModText(ri.swapped) : L"the game's texture";
@@ -596,7 +597,7 @@ void StampOverrideSrvs(reshade::api::command_list* cmd_list, uint32_t srv_gen0)
     }
     if (g_debug && n_written) {
         uint64_t ps = 0;
-        cmd_list->get_private_data(s_iid_ps_hash, &ps);
+        ps = g_command_lists.Shaders(cmd_list).ps;
         if (DiagChanged("OVR-STAMP", (int)(ps ^ (ps >> 32)), (unsigned long long)n_ours))
             logger::write("OVR-STAMP ps=%016llx: %u ps-t slot(s) written by its sections, %u the shader does not "
                           "read, %u with no table slot, %u stamped with a mod texture",

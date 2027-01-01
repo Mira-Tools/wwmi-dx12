@@ -30,7 +30,7 @@ bool on_dispatch(command_list* cmd_list, uint32_t group_count_x, uint32_t group_
     MigotoPort::FrameAnalysisDrawScope
         fa_scope; // see on_draw_indexed_body: g_fa_mtx first, one hook at a time while armed
     uint64_t cs_hash = 0;
-    cmd_list->get_private_data(s_iid_cs_hash, &cs_hash);
+    cs_hash = g_command_lists.Shaders(cmd_list).cs;
     if (!cs_hash) return false;
     g_weather.NoteDispatch(cs_hash, group_count_x * group_count_y * group_count_z);
     ModSetScope set_scope(cmd_list);

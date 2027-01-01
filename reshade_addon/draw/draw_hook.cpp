@@ -61,7 +61,7 @@ std::atomic<uint64_t> s_hide_vs_dropped{ 0 };
 uint64_t DrawVsOrPso(command_list* cmd_list)
 {
     uint64_t vs_hash = 0;
-    cmd_list->get_private_data(s_iid_vs_hash, &vs_hash);
+    vs_hash = g_command_lists.Shaders(cmd_list).vs;
     return vs_hash ? vs_hash : g_command_lists.Gfx(cmd_list).gfx_pso;
 }
 
@@ -147,7 +147,7 @@ bool on_draw_body(command_list* cmd_list, uint32_t vertex_count, uint32_t instan
 {
     if (g_addon.disabled || g_addon.faulted || !g_addon.is_dx12) return false;
     uint64_t vs_hash = 0;
-    cmd_list->get_private_data(s_iid_vs_hash, &vs_hash);
+    vs_hash = g_command_lists.Shaders(cmd_list).vs;
     auto* cl = reinterpret_cast<ID3D12GraphicsCommandList*>(cmd_list->get_native());
     if (!cl) return false;
 
@@ -166,7 +166,7 @@ bool on_draw_indexed_body(command_list* cmd_list, uint32_t index_count, uint32_t
     if (g_addon.disabled || g_addon.faulted || !g_addon.is_dx12) return false;
     MigotoPort::FrameAnalysisDrawScope fa_scope;
     uint64_t vs_hash = 0;
-    cmd_list->get_private_data(s_iid_vs_hash, &vs_hash);
+    vs_hash = g_command_lists.Shaders(cmd_list).vs;
     if (!vs_hash) {
         g_tex_draw_watch.NoteUnknown(cmd_list, index_count);
         return false;
@@ -253,6 +253,7 @@ bool on_draw_indexed_body(command_list* cmd_list, uint32_t index_count, uint32_t
 
     // Prologue ends HERE: everything above ran for all 1035 draws, everything below is claimed-draw work.
     _di_prologue.End();
+    if (!mc && !ctx.claim.full_shadow) return false;
     StampClaimedTextures(ctx);
 
     return InjectClaimedDraw(ctx);

@@ -28,18 +28,45 @@ struct RootParam {
     // The table a DISPATCH sees: the compute-bound one, else the shared one.
     reshade::api::descriptor_table compute_table() const { return ctable.handle ? ctable : table; }
 };
-struct VertexBind {
+// A buffer the game bound at an address. Its extent is asked of the runtime when a draw of ours wants it, not at the
+// bind: the game binds several of these per draw, and few draws are ours.
+struct BufferBind {
     uint64_t va = 0;
-    uint32_t size = 0;
-    uint32_t stride = 0; // for restoring the game's VBVs after our override
     ID3D12Resource* res = nullptr;
-    uint64_t res_width = 0; // the resource's own width, captured in on_bind_vertex_buffers
+    uint64_t offset = 0; // of va in res
+    BufferBind() = default;
+    BufferBind(uint64_t at, ID3D12Resource* of, uint64_t by)
+        : va(at),
+          res(of),
+          offset(by)
+    {}
+    uint64_t ResWidth() const // the resource's own width
+    {
+        if (!width_ && res) width_ = res->GetDesc().Width;
+        return width_;
+    }
+    uint32_t Size() const // from va to the resource's end
+    {
+        const uint64_t w = ResWidth();
+        return w > offset ? (uint32_t)(w - offset) : 0u;
+    }
+
+private:
+    mutable uint64_t width_ = 0;
 };
-struct IndexBind {
-    uint64_t va = 0;
-    uint32_t size = 0;
-    uint32_t index_bytes = 0; // game's IB (to restore)
-    ID3D12Resource* res = nullptr; // IB resource (frame-dump capture needs the object, not just the VA)
+struct VertexBind : BufferBind {
+    uint32_t stride = 0; // for restoring the game's VBVs after our override
+};
+struct IndexBind : BufferBind { // the game's, to restore; the frame dump needs the object, not just the VA
+    uint32_t index_bytes = 0;
+};
+
+// The hashes of the shaders in the pipeline bound last, 0 = none.
+struct BoundShaders {
+    uint64_t vs = 0;
+    uint64_t ps = 0;
+    uint64_t gs = 0;
+    uint64_t cs = 0;
 };
 
 constexpr unsigned kSectionTexRegs = 9; // ps-t0..t8: the game's textures a component section sees
@@ -64,6 +91,7 @@ struct CmdState {
     uint32_t ctable_seq_next = 0;
     VertexBind vb[16];
     IndexBind ib;
+    BoundShaders shaders;
     uint64_t gfx_pso = 0; // currently-bound graphics PSO (reshade pipeline handle == ID3D12PipelineState*)
     uint64_t gfx_set = 0; // what is actually set in its place (the UID-cut or decensor variant); 0 = gfx_pso itself
     uint64_t gfx_restore() const { return gfx_set ? gfx_set : gfx_pso; }
@@ -87,7 +115,15 @@ struct CmdState {
 struct RootCbvBind {
     ID3D12Resource* res = nullptr;
     uint64_t va = 0;
-    uint32_t size = 0;
+    uint64_t offset = 0; // of va in res
+    uint32_t given = 0; // the bytes named with it; kToEnd = up to the resource's end, as every root CBV is bound
+    static constexpr uint32_t kToEnd = 0xFFFFFFFFu;
+    uint32_t Size() const // 0 = extent unknown
+    {
+        if (given != kToEnd || !res) return given;
+        const uint64_t w = res->GetDesc().Width;
+        return w > offset && w - offset <= kToEnd ? (uint32_t)(w - offset) : 0u;
+    }
 };
 struct CmdCbvBinds {
     RootCbvBind binds[64];
@@ -161,20 +197,39 @@ struct CmdBlock {
 #endif
 };
 
+struct LastCmdBlock {
+    const void* list = nullptr;
+    CmdBlock* block = nullptr;
+};
+inline constinit thread_local LastCmdBlock t_last_block{}; // the list this thread asked for last
+
 // What the game has bound on each command list, as the bind hooks wrote it down: one CmdBlock per list, made
 // once and never freed, found without a lock. A null list has a state of its own under a mutex.
 class CommandListRegistry {
 public:
-    // Find-or-create. nullptr only for a null list.
-    CmdBlock* Block(const void* cmd_list);
-    CmdState& Gfx(const void* cmd_list);
-    CmdCbvBinds& Cbv(const void* cmd_list);
+    // Find-or-create. nullptr only for a null list. Every hook begins here, most often with the list it had last.
+    CmdBlock* Block(const void* cmd_list)
+    {
+        const LastCmdBlock& last = t_last_block;
+        return cmd_list == last.list ? last.block : Other(cmd_list);
+    }
+    CmdState& Gfx(const void* cmd_list)
+    {
+        CmdBlock* const b = Block(cmd_list);
+        return b ? b->gfx : NullGfx();
+    }
+    CmdCbvBinds& Cbv(const void* cmd_list)
+    {
+        CmdBlock* const b = Block(cmd_list);
+        return b ? b->cbv : NullCbv();
+    }
     CmdRT& Rt(const void* cmd_list);
     CmdHeaps& Heaps(const void* cmd_list);
     uint64_t& GfxLayout(const void* cmd_list);
     uint64_t& CmpLayout(const void* cmd_list);
     CmdRootArgs& GfxRoot(const void* cmd_list);
     CmdRootArgs* CmpRoot(const void* cmd_list); // nullptr only for a null list
+    const BoundShaders& Shaders(const void* cmd_list) { return Gfx(cmd_list).shaders; }
     // 0 for a null list: the port then keeps its old carry-over instead of guessing a recording.
     uint64_t Gen(const void* cmd_list);
     // A game draw in the list's current recording: its submission is game work a step can follow (present_hook.cpp).
@@ -214,12 +269,13 @@ private:
         static void put_in(Tab* t, uintptr_t key, CmdBlock* b);
         CmdBlock* get(uintptr_t key);
     };
-    std::unique_lock<std::mutex> NullLock();
+    CmdBlock* Other(const void* cmd_list);
+    CmdState& NullGfx();
+    CmdCbvBinds& NullCbv();
 
     BlockMap blocks_;
-    std::mutex null_mutex_; // guards null_gfx_ and null_cbv_
-    std::unordered_map<uintptr_t, CmdState> null_gfx_;
-    std::unordered_map<uintptr_t, CmdCbvBinds> null_cbv_;
+    std::mutex null_mutex_; // guards null_block_'s making
+    CmdBlock* null_block_ = nullptr; // a null list's state
     std::atomic<uint32_t> rt_pass_gen_{ 0 };
 };
 extern CommandListRegistry g_command_lists;

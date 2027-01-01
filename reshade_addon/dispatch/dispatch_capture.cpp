@@ -142,7 +142,7 @@ void DispatchCapture(const DispatchArgs& da, const SkU0Ident& ck, bool skip_disp
                 auto& cbs = g_command_lists.Cbv(cmd_list);
                 mr.cb0_res = reinterpret_cast<uint64_t>(cbs.binds[mr.b0_param].res);
                 mr.cb0_va = cbs.binds[mr.b0_param].va;
-                mr.cb0_size = cbs.binds[mr.b0_param].size;
+                mr.cb0_size = cbs.binds[mr.b0_param].Size();
             }
         }
         if (md_want) MorphDump::RecordDispatch(mr);

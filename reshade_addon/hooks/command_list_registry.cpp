@@ -44,14 +44,7 @@ void CommandListRegistry::BlockMap::put_in(Tab* t, uintptr_t key, CmdBlock* b)
 CmdBlock* CommandListRegistry::BlockMap::get(uintptr_t key)
 {
     if (!key) return nullptr;
-    thread_local uintptr_t t_key = 0;
-    thread_local CmdBlock* t_blk = nullptr;
-    if (key == t_key) return t_blk;
-    if (CmdBlock* b = find_in(tab.load(std::memory_order_acquire), key)) {
-        t_key = key;
-        t_blk = b;
-        return b;
-    }
+    if (CmdBlock* b = find_in(tab.load(std::memory_order_acquire), key)) return b;
     std::lock_guard l(add);
     Tab* t = tab.load(std::memory_order_relaxed);
     if (CmdBlock* b = find_in(t, key)) return b;
@@ -69,31 +62,27 @@ CmdBlock* CommandListRegistry::BlockMap::get(uintptr_t key)
     return b;
 }
 
-std::unique_lock<std::mutex> CommandListRegistry::NullLock()
+CmdBlock* CommandListRegistry::Other(const void* cmd_list)
+{
+    CmdBlock* const b = blocks_.get(reinterpret_cast<uintptr_t>(cmd_list));
+    if (b) t_last_block = { cmd_list, b };
+    return b;
+}
+
+CmdState& CommandListRegistry::NullGfx()
 {
     ProfScope s(PROF_CmdLock);
-    return std::unique_lock<std::mutex>(null_mutex_);
-}
-
-CmdBlock* CommandListRegistry::Block(const void* cmd_list)
-{
-    return blocks_.get(reinterpret_cast<uintptr_t>(cmd_list));
-}
-
-CmdState& CommandListRegistry::Gfx(const void* cmd_list)
-{
-    CmdBlock* b = Block(cmd_list);
-    if (b) return b->gfx;
     std::lock_guard l(null_mutex_);
-    return null_gfx_[reinterpret_cast<uintptr_t>(cmd_list)];
+    if (!null_block_) null_block_ = new CmdBlock();
+    return null_block_->gfx;
 }
 
-CmdCbvBinds& CommandListRegistry::Cbv(const void* cmd_list)
+CmdCbvBinds& CommandListRegistry::NullCbv()
 {
-    CmdBlock* b = Block(cmd_list);
-    if (b) return b->cbv;
+    ProfScope s(PROF_CmdLock);
     std::lock_guard l(null_mutex_);
-    return null_cbv_[reinterpret_cast<uintptr_t>(cmd_list)];
+    if (!null_block_) null_block_ = new CmdBlock();
+    return null_block_->cbv;
 }
 
 CmdRT& CommandListRegistry::Rt(const void* cmd_list)
@@ -187,22 +176,17 @@ uint32_t CommandListRegistry::NextRtPass()
 
 void CommandListRegistry::ForgetPipeline(uint64_t pso)
 {
-    ForEach([&](CmdBlock& b) {
+    const auto forget = [pso](CmdBlock& b) {
         if (b.gfx.gfx_pso == pso) {
             b.gfx.gfx_pso = 0;
             b.gfx.gfx_set = 0;
         }
         if (b.gfx.cmp_pso == pso) b.gfx.cmp_pso = 0;
         if (b.gfx.rt_pso == pso) b.gfx.rt_pso = 0;
-    });
-    std::unique_lock l = NullLock(); // a null list's state, for completeness
-    for (auto& kv : null_gfx_) {
-        if (kv.second.gfx_pso == pso) {
-            kv.second.gfx_pso = 0;
-            kv.second.gfx_set = 0;
-        }
-        if (kv.second.cmp_pso == pso) kv.second.cmp_pso = 0;
-    }
+    };
+    ForEach(forget);
+    std::lock_guard l(null_mutex_);
+    if (null_block_) forget(*null_block_);
 }
 
 void on_close_command_list(command_list* cmd_list)

@@ -12,7 +12,7 @@
 #include "../migoto/port_api.h"
 #include "../mods/game_cb_reader.h"
 #include "../instrumentation/uav_stalker.h"
-#include "../hooks/cmd_bind_hooks.h" // s_iid_cs_hash
+#include "../hooks/command_list_registry.h" // BoundShaders
 
 using namespace reshade::api;
 
@@ -35,7 +35,7 @@ void DispatchWatch::Record(command_list* cmd_list, uint32_t groups, bool indirec
 {
     if (!on_.load(std::memory_order_relaxed)) return;
     uint64_t cs = 0;
-    cmd_list->get_private_data(s_iid_cs_hash, &cs);
+    cs = g_command_lists.Shaders(cmd_list).cs;
     if (!cs) cs = g_command_lists.Gfx(cmd_list).cmp_pso;
     std::lock_guard l(mutex_);
     if (g_frame_id > last_frame_) {
@@ -207,7 +207,7 @@ void DispatchDiagMorph(const DispatchArgs& da)
         auto it = &g_command_lists.Cbv(cmd_list);
         if (it != nullptr)
             for (uint32_t p = 0; p < 64; ++p) {
-                uint32_t s = it->binds[p].size;
+                uint32_t s = it->binds[p].Size();
                 if (s >= 1024 && s <= 1152 && it->binds[p].res) {
                     morph_param = p;
                     morph_sz = s;
@@ -264,8 +264,8 @@ void DispatchDiagMorph(const DispatchArgs& da)
             auto ci = &g_command_lists.Cbv(cmd_list);
             if (ci != nullptr)
                 for (int p = 0; p < 64 && o < 820; ++p)
-                    if (ci->binds[p].size)
-                        o += snprintf(buf + o, sizeof(buf) - o, "cbv[%d]=%uB ", p, ci->binds[p].size);
+                    if (ci->binds[p].Size())
+                        o += snprintf(buf + o, sizeof(buf) - o, "cbv[%d]=%uB ", p, ci->binds[p].Size());
             auto si = &g_command_lists.Gfx(cmd_list);
             if (si != nullptr) {
                 for (int p = 0; p < 64 && o < 820; ++p)
@@ -421,8 +421,8 @@ void DispatchDiagSkinBlueprint(const DispatchArgs& da, const CmdState& state)
                     auto it = &g_command_lists.Cbv(cmd_list);
                     if (it != nullptr)
                         for (int p = 0; p < 64 && o < 1500; ++p)
-                            if (it->binds[p].size || it->binds[p].va) {
-                                o += snprintf(buf + o, sizeof(buf) - o, "r%d=%uB@%llx", p, it->binds[p].size,
+                            if (it->binds[p].Size() || it->binds[p].va) {
+                                o += snprintf(buf + o, sizeof(buf) - o, "r%d=%uB@%llx", p, it->binds[p].Size(),
                                     (unsigned long long)it->binds[p].va);
                                 uint8_t cb[64];
                                 const uint32_t got = it->binds[p].res

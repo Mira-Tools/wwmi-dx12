@@ -42,12 +42,12 @@ bool InjectClaimedDraw(DrawContext& ctx)
             auto& st = g_command_lists.Gfx(cmd_list);
             for (int s = 0; s < 8; ++s) {
                 if (st.vb[s].va && st.vb[s].stride > 0) {
-                    ctx.save_vb[s] = { st.vb[s].va, st.vb[s].size, st.vb[s].stride };
+                    ctx.save_vb[s] = { st.vb[s].va, st.vb[s].Size(), st.vb[s].stride };
                     ctx.save_vb_set[s] = true;
                 }
             }
             if (st.ib.va && st.ib.index_bytes > 0) {
-                ctx.save_ib = { st.ib.va, st.ib.size,
+                ctx.save_ib = { st.ib.va, st.ib.Size(),
                     st.ib.index_bytes == 2 ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT };
                 ctx.save_ib_set = true;
             }
@@ -69,7 +69,7 @@ bool InjectClaimedDraw(DrawContext& ctx)
             if (g_debug) { // COMPRTV: one-shot per (comp, rtv_count) -- shows each pass's real RT count at DRAW time
                 if (DiagOnce("COMPRTV", (mc->comp_idx << 8) | (rtc.rtv_count & 0xff))) {
                     uint64_t psh = 0;
-                    cmd_list->get_private_data(s_iid_ps_hash, &psh);
+                    psh = g_command_lists.Shaders(cmd_list).ps;
                     logger::write("COMPRTV comp=%d rtv_count=%u has_dsv=%d vs=%016llx ps=%016llx", mc->comp_idx,
                         rtc.rtv_count, (int)rtc.has_dsv, vs_hash, psh);
                 }
@@ -114,7 +114,7 @@ bool InjectClaimedDraw(DrawContext& ctx)
                 if (g_debug) { // SKELDBG: per (comp, skeleton-root) -- so depth pass (b4r=9) logs apart
                     if (DiagOnce("DEPTH-CB13", (mc->comp_idx << 8) | (dc.b4_root & 0xff))) {
                         uint64_t psh = 0;
-                        cmd_list->get_private_data(s_iid_ps_hash, &psh);
+                        psh = g_command_lists.Shaders(cmd_list).ps;
                         logger::write("SKELDBG comp=%d cb13root=%d ps=%016llx remapped=%d drew=%d", mc->comp_idx,
                             dc.b4_root, psh, (int)(wc && wc->remapped), (int)mc_drew);
                     }
@@ -169,7 +169,7 @@ bool InjectClaimedDraw(DrawContext& ctx)
             fci.FirstVertex = (UINT)vertex_offset;
             fci.FirstInstance = first_instance;
             uint64_t fa_ps = 0;
-            cmd_list->get_private_data(s_iid_ps_hash, &fa_ps);
+            fa_ps = g_command_lists.Shaders(cmd_list).ps;
             PublishGameDrawForDump(cmd_list, /*injected*/ true, nullptr, 0, 0, 0); // X24: no RELOCBIND on this path
             MigotoPort::FrameAnalysisAfterDraw(false, &fci, vs_hash, fa_ps, 0);
             PublishGameDrawForDumpEnd();

@@ -131,7 +131,7 @@ bool ResolveMapped(command_list* cmd_list, const RegBind& b, TargetClass kind, b
             const RootCbvBind& cb = g_command_lists.Cbv(cmd_list).binds[b.param];
             out.res = cb.res;
             out.va = cb.va;
-            out.size = cb.size;
+            out.size = cb.Size();
         } else {
             out.res = rp.res;
             out.va = rp.va;
@@ -329,7 +329,7 @@ uint64_t X27ResolveVsCbs(command_list* cmd_list, X27Cb out[8])
             o.kind = 1;
             o.res = cb.binds[o.param].res;
             o.va = cb.binds[o.param].va;
-            o.size = cb.binds[o.param].size;
+            o.size = cb.binds[o.param].Size();
             continue;
         }
         o.kind = 3;
@@ -381,12 +381,12 @@ void PublishGameDrawForDump(command_list* cmd_list, bool injected, ID3D12Resourc
         auto const& gs = g_command_lists.Gfx(cmd_list);
         for (unsigned s = 0; s < kVbs; ++s) {
             gva[s] = gs.vb[s].va;
-            gsz[s] = gs.vb[s].size;
+            gsz[s] = gs.vb[s].Size();
             gstr[s] = gs.vb[s].stride;
             gres[s] = gs.vb[s].res;
         }
         ib_va = gs.ib.va;
-        ib_size = gs.ib.size;
+        ib_size = gs.ib.Size();
         ib_bytes = gs.ib.index_bytes;
         ib_res = gs.ib.res;
         pso = gs.gfx_pso;

@@ -140,7 +140,7 @@ void StampClaimedTextures(DrawContext& ctx)
             uint64_t lkey = vs_hash ^ ((uint64_t)index_count << 1) ^ ((uint64_t)dc.mc->comp_idx << 40);
             if (DiagOnce("DRAW-LKEY", (int)(lkey ^ (lkey >> 32)))) {
                 uint64_t psh = 0;
-                cmd_list->get_private_data(s_iid_ps_hash, &psh);
+                psh = g_command_lists.Shaders(cmd_list).ps;
                 for (int p = 0; p < 64; ++p) {
                     const TableStart ts = TableStartOf(cmd_list->get_device(), root[p].table);
                     if (!ts) continue;
@@ -191,7 +191,7 @@ void StampClaimedTextures(DrawContext& ctx)
 #ifdef WWMI_DEBUG
                 if (g_tex_dangling.Any()) {
                     uint64_t dps = 0;
-                    cmd_list->get_private_data(s_iid_ps_hash, &dps);
+                    dps = g_command_lists.Shaders(cmd_list).ps;
                     g_tex_dangling.Check(dc.mc->mod_id, dc.mc->comp_idx, dps, ts.heap, slot, p, s, res);
                 }
 #endif
@@ -222,7 +222,7 @@ void StampClaimedTextures(DrawContext& ctx)
                         s_flips = 0;
                     }
                     if (texflip_ord < 0) {
-                        cmd_list->get_private_data(s_iid_ps_hash, &texflip_ps);
+                        texflip_ps = g_command_lists.Shaders(cmd_list).ps;
                         const uint64_t dkey = ((uint64_t)(uint32_t)dc.mc->mod_id << 56) |
                             ((uint64_t)(uint32_t)dc.mc->comp_idx << 48) | (texflip_ps & 0xFFFFFFFFFFFFull);
                         auto& o = s_ord[dkey];

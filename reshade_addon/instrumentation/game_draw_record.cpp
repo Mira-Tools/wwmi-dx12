@@ -2,7 +2,7 @@
 #include "game_draw_record.h"
 #include "draw_dump_publish.h" // X27ResolveVsCbs -- the game's bone CBs per game draw
 #include "../draw/draw_hook.h" // t_x23_*
-#include "../hooks/cmd_bind_hooks.h" // s_iid_vs_hash / s_iid_ps_hash
+#include "../hooks/command_list_registry.h" // BoundShaders
 #include "../hooks/command_list_registry.h"
 #include "../hooks/pipeline_registry.h"
 #include "../mods/component_table.h"
@@ -80,8 +80,8 @@ bool GameDrawRecorder::Begin(command_list* cmd_list, uint32_t index_count, uint3
     r->index_count = index_count;
     r->first_index = first_index;
     r->instance_count = instance_count;
-    cmd_list->get_private_data(s_iid_vs_hash, &r->vs);
-    cmd_list->get_private_data(s_iid_ps_hash, &r->ps);
+    r->vs = g_command_lists.Shaders(cmd_list).vs;
+    r->ps = g_command_lists.Shaders(cmd_list).ps;
     if (mod_id >= 0 && mod_id < (int)Mods().Count()) r->ns = Mods().At(mod_id).wcl_ns.c_str();
     X27Cb cbs[8];
     X27ResolveVsCbs(cmd_list, cbs);

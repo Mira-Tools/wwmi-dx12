@@ -1,5 +1,5 @@
 #include "opacity_watch.h"
-#include "../hooks/cmd_bind_hooks.h" // s_iid_ps_hash
+#include "../hooks/command_list_registry.h" // BoundShaders
 #include "../hooks/command_list_registry.h"
 #include "../mods/game_cb_reader.h"
 #include "../mods/layout_registry.h"
@@ -97,7 +97,7 @@ void CbRowsWatch::NoteDraw(reshade::api::command_list* cmd_list)
     const uint64_t want = ps_.load(std::memory_order_relaxed);
     if (!want) return;
     uint64_t ps = 0;
-    cmd_list->get_private_data(s_iid_ps_hash, &ps);
+    ps = g_command_lists.Shaders(cmd_list).ps;
     if (ps != want) return;
     unsigned reg = 0;
     unsigned first = 0;

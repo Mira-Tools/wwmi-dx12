@@ -76,7 +76,7 @@ void DrawDiagIndexed(DrawContext& ctx)
         fci.FirstVertex = (UINT)vertex_offset;
         fci.FirstInstance = first_instance;
         uint64_t fa_ps = 0;
-        cmd_list->get_private_data(s_iid_ps_hash, &fa_ps);
+        fa_ps = g_command_lists.Shaders(cmd_list).ps;
         NoteGameDrawCalls(cmd_list, fci, vs_hash, fa_ps);
         // The GAME's own geometry and targets, not the last injected draw's leftovers.
         PublishGameDrawForDump(cmd_list, /*injected*/ false, nullptr, 0, 0, 0);
@@ -93,7 +93,7 @@ void DrawDiagIndexed(DrawContext& ctx)
         bool at_comp = Comps().SlotOf(first_index, index_count) >= 0;
         if (char_pool || at_comp || index_count >= 3000) {
             uint64_t ps_hash = 0;
-            cmd_list->get_private_data(s_iid_ps_hash, &ps_hash);
+            ps_hash = g_command_lists.Shaders(cmd_list).ps;
             uint32_t bone_roots = g_game_cbs.BoneRootMask(cmd_list);
             uint64_t key = vs_hash ^ ((uint64_t)first_index << 1) ^ ((uint64_t)index_count << 20);
             const bool fresh = DiagOnce("CLONEDIAG", (int)(key ^ (key >> 32)));
@@ -141,7 +141,7 @@ void DrawDiagIndexed(DrawContext& ctx)
             for (int s = 0; s < 8; ++s)
                 if (st.vb[s].va)
                     logger::write(
-                        "  LODVB[%d] va=%llx stride=%u size=%u", s, st.vb[s].va, st.vb[s].stride, st.vb[s].size);
+                        "  LODVB[%d] va=%llx stride=%u size=%u", s, st.vb[s].va, st.vb[s].stride, st.vb[s].Size());
             for (int rp = 0; rp < 64; ++rp)
                 if (st.root[rp].table.handle)
                     logger::write("  LODTABLE root[%d] handle=%llx", rp, st.root[rp].table.handle);
@@ -155,7 +155,7 @@ void DrawDiagIndexed(DrawContext& ctx)
                     const bool bonelike =
                         g_game_cbs.Snapshot(b.res, b.va, (uint8_t*)m, sizeof(m), false) == sizeof(m) &&
                         LooksLikeBone(m);
-                    logger::write("  LODCBV root[%d] va=%llx size=%u bonelike=%d", rp, b.va, b.size, (int)bonelike);
+                    logger::write("  LODCBV root[%d] va=%llx size=%u bonelike=%d", rp, b.va, b.Size(), (int)bonelike);
                 }
             }
         }

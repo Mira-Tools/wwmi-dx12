@@ -55,7 +55,7 @@ static void PublishDrawShaders(reshade::api::command_list* cmd_list, uint64_t vs
 {
     if (!g_sk_toggles.publish_shader_state) return;
     uint64_t ps_hash = 0;
-    cmd_list->get_private_data(s_iid_ps_hash, &ps_hash);
+    ps_hash = g_command_lists.Shaders(cmd_list).ps;
     const uint64_t ps = AliasShaderHash(ps_hash);
     PortApi::SetBoundShader('v', AliasShaderHash(vs_hash));
     PortApi::SetBoundShader('p', ps);
@@ -345,7 +345,7 @@ static void PushGameBindings(ComponentRun& run)
             auto const& gs = g_command_lists.Gfx(cmd_list);
             for (unsigned s = 0; s < 8; ++s) {
                 gva[s] = gs.vb[s].va;
-                gsz[s] = gs.vb[s].size;
+                gsz[s] = gs.vb[s].Size();
                 gstr[s] = gs.vb[s].stride;
                 gres[s] = gs.vb[s].res;
             }
@@ -685,11 +685,11 @@ bool DrawComponent(DrawContext& ctx, int dm, const WwmiMod::Component* wc)
             for (unsigned s = 0; s < 16 && bt_n >= 0 && bt_n < (int)sizeof(bt_ia); ++s)
                 if (bt_gs.vb[s].va)
                     bt_n += snprintf(bt_ia + bt_n, sizeof(bt_ia) - bt_n, " vb%u=%llx+%u(%p)", s,
-                        (unsigned long long)bt_gs.vb[s].va, bt_gs.vb[s].size, (void*)bt_gs.vb[s].res);
+                        (unsigned long long)bt_gs.vb[s].va, bt_gs.vb[s].Size(), (void*)bt_gs.vb[s].res);
             logger::write(
                 "BINDTRACE mod=%d comp=%d f=%u: the first frame claimed on this index buffer -- the game's IA:%s "
                 "ib=%llx+%u(%p); the section's commands and binds follow as CHAIN lines",
-                dm, wc->index, g_frame_id, bt_ia, (unsigned long long)bt_gs.ib.va, bt_gs.ib.size, (void*)bt_gs.ib.res);
+                dm, wc->index, g_frame_id, bt_ia, (unsigned long long)bt_gs.ib.va, bt_gs.ib.Size(), (void*)bt_gs.ib.res);
             t_trace_binds = true;
         }
 #endif

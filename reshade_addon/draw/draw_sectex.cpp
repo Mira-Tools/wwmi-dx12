@@ -294,7 +294,7 @@ uint16_t SectionTexturePublisher::Publish(command_list* cmd_list, int dm, int co
     const DxilSrvRegs ps_regs = g_pipelines.SrvRegs(g_command_lists.Gfx(cmd_list).gfx_pso, 'p');
     uint16_t pushed = 0;
     uint64_t ps_hash = 0;
-    cmd_list->get_private_data(s_iid_ps_hash, &ps_hash);
+    ps_hash = g_command_lists.Shaders(cmd_list).ps;
     const uint64_t pass = TexLookPlaceOf(Mods().At(dm).wcl_ns.c_str(), comp, ps_hash);
     device* dev = cmd_list->get_device();
     ForEachPsTexture(
@@ -415,7 +415,7 @@ void TexDrawWatch::Record(command_list* cmd_list, uint64_t vs_hash, uint32_t cou
         want = hash_;
     }
     uint64_t ps = 0;
-    cmd_list->get_private_data(s_iid_ps_hash, &ps);
+    ps = g_command_lists.Shaders(cmd_list).ps;
     std::vector<std::pair<Key, Seen>> hits;
     ForEachPsTexture(
         cmd_list, false, g_pipelines.SrvRegs(g_command_lists.Gfx(cmd_list).gfx_pso, 'p'), [](unsigned) { return true; },
@@ -555,7 +555,7 @@ void SectionTexturePublisher::NoteMeshPlaces(const DrawArgs& da, DrawMesh& mesh)
     const MeshHashes& seen = mesh.Hashes(da);
     if (!seen.Best() || (crawl && seen.counted && !seen.whole)) return;
     uint64_t ps_hash = 0;
-    cmd_list->get_private_data(s_iid_ps_hash, &ps_hash);
+    ps_hash = g_command_lists.Shaders(cmd_list).ps;
     const auto pass_of = [&](uint32_t h) { return TexLookMeshPassOf(h, da.first_index, da.index_count, ps_hash); };
     const auto has_places = [&](uint32_t h) { return g_tex_look.MeshMask(pass_of(h), kSectionTexRegs) != 0; };
     const uint32_t named = crawl ? seen.Best() : seen.Named(has_places); // older files name the drawn hash

@@ -3,6 +3,7 @@
 #include "diag_arms.h"
 #include "../core/log.h"
 #include "../hooks/cmd_bind_hooks.h"
+#include "../hooks/command_list_registry.h"
 #include "../migoto/dx12_bridge.h" // DumpDir
 #include <windows.h>
 #include <cstdio>
@@ -96,7 +97,7 @@ void ShaderCapture::DiffNote(reshade::api::command_list* cmd_list, uint64_t vs_h
 {
     if (g_diag_arms.shaderdiff_arm.load(std::memory_order_relaxed) <= 0) return;
     uint64_t ps_hash = 0;
-    cmd_list->get_private_data(s_iid_ps_hash, &ps_hash);
+    ps_hash = g_command_lists.Shaders(cmd_list).ps;
     std::lock_guard l(diff_mutex_);
     DiffAdd(vs_hash, 'v', ps_hash, index_count);
     DiffAdd(ps_hash, 'p', vs_hash, index_count);

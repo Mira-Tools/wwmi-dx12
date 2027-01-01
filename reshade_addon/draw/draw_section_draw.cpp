@@ -460,7 +460,7 @@ void SectionDraw(ComponentRun& run, const PortApi::ModDraw& draw)
                 for (unsigned s = 0; s < 8; ++s) {
                     gva[s] = gs.vb[s].va;
                     gstr[s] = gs.vb[s].stride;
-                    gsz[s] = gs.vb[s].size;
+                    gsz[s] = gs.vb[s].Size();
                 }
             }
             char vbs[1024];
@@ -565,7 +565,7 @@ void SectionDraw(ComponentRun& run, const PortApi::ModDraw& draw)
             fci.FirstVertex = info.first_vertex;
             fci.FirstInstance = info.first_instance;
             uint64_t fa_ps = 0;
-            cmd_list->get_private_data(s_iid_ps_hash, &fa_ps);
+            fa_ps = g_command_lists.Shaders(cmd_list).ps;
             PublishGameDrawForDump(
                 cmd_list, /*injected*/ true, run.x24_vb6_res, run.x24_vb6_va, run.x24_vb6_bytes, run.x24_vb6_verdict);
             MigotoPort::FrameAnalysisAfterDraw(false, &fci, vs_hash, fa_ps, 0);
@@ -615,7 +615,7 @@ void SectionDraw(ComponentRun& run, const PortApi::ModDraw& draw)
 #ifdef WWMI_DEBUG
         if (g_debug) {
             uint64_t mark_ps = 0;
-            cmd_list->get_private_data(s_iid_ps_hash, &mark_ps);
+            mark_ps = g_command_lists.Shaders(cmd_list).ps;
             char mark[104];
             snprintf(mark, sizeof mark, "x23 m%d c%d ps=%016llx vs=%016llx rfxpso=%llx n=%u", dm,
                 wc ? (int)wc->index : -1, (unsigned long long)mark_ps, (unsigned long long)vs_hash,

@@ -64,7 +64,7 @@ void NoteGameCompute(reshade::api::command_list* cmd_list, const char* how)
     const uint32_t n = s_kept.fetch_add(1, std::memory_order_relaxed) + 1;
     if (!std::has_single_bit(n)) return;
     uint64_t cs = 0;
-    cmd_list->get_private_data(s_iid_cs_hash, &cs);
+    cs = g_command_lists.Shaders(cmd_list).cs;
     logger::report("CMPKEPT %u of %u restore(s), f=%u: the game's %s (cs=%016llx) used the compute bindings it had set "
                    "before a dispatch of ours on the same list",
         n, s_restores.load(std::memory_order_relaxed), g_frame_id, how, (unsigned long long)cs);

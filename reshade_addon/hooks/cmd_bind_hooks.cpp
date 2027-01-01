@@ -26,7 +26,7 @@ void on_bind_pipeline(command_list* cmd_list, pipeline_stage type, pipeline pipe
     const bool ray_tracing = type == pipeline_stage::all_ray_tracing;
     CmdState& st = g_command_lists.Gfx(cmd_list);
     if ((uint32_t)(type & pipeline_stage::vertex_shader) != 0) {
-        cmd_list->set_private_data(s_iid_vs_hash, vc);
+        st.shaders.vs = vc;
         // Track the bound graphics PSO so the custom-material path can derive a blend variant of it.
         st.gfx_pso = pipeline.handle;
         st.gfx_set = 0;
@@ -59,7 +59,7 @@ void on_bind_pipeline(command_list* cmd_list, pipeline_stage type, pipeline pipe
         }
     }
     if ((uint32_t)(type & pipeline_stage::compute_shader) != 0) {
-        cmd_list->set_private_data(s_iid_cs_hash, vc);
+        st.shaders.cs = vc;
         st.cmp_pso = pipeline.handle;
     }
     if (ray_tracing) st.rt_pso = pipeline.handle;
@@ -67,8 +67,8 @@ void on_bind_pipeline(command_list* cmd_list, pipeline_stage type, pipeline pipe
         : !vc             ? CmdState::Bound::None
         : compute         ? CmdState::Bound::Compute
                           : CmdState::Bound::Graphics;
-    if ((uint32_t)(type & pipeline_stage::pixel_shader) != 0) cmd_list->set_private_data(s_iid_ps_hash, ps);
-    if ((uint32_t)(type & pipeline_stage::geometry_shader) != 0) cmd_list->set_private_data(s_iid_gs_hash, gs);
+    if ((uint32_t)(type & pipeline_stage::pixel_shader) != 0) st.shaders.ps = ps;
+    if ((uint32_t)(type & pipeline_stage::geometry_shader) != 0) st.shaders.gs = gs;
 }
 
 void on_bind_vertex_buffers(command_list* cmd_list, uint32_t first, uint32_t count, const resource* buffers,
@@ -82,14 +82,9 @@ void on_bind_vertex_buffers(command_list* cmd_list, uint32_t first, uint32_t cou
         if (buffers[i].handle == 0) continue;
         ID3D12Resource* d3d12_res = reinterpret_cast<ID3D12Resource*>(buffers[i].handle);
         const uint64_t off = offsets ? offsets[i] : 0;
-        const UINT64 width = d3d12_res->GetDesc().Width;
-        state.vb[first + i] = {
-            .va = d3d12_res->GetGPUVirtualAddress() + off,
-            .size = (width > off) ? (uint32_t)(width - off) : 0u,
-            .stride = strides ? strides[i] : 0,
-            .res = d3d12_res,
-            .res_width = width,
-        };
+        VertexBind& vb = state.vb[first + i];
+        static_cast<BufferBind&>(vb) = BufferBind(d3d12_res->GetGPUVirtualAddress() + off, d3d12_res, off);
+        vb.stride = strides ? strides[i] : 0;
     }
 }
 
@@ -101,12 +96,8 @@ void on_bind_index_buffer(command_list* cmd_list, resource buffer, uint64_t offs
     auto& state = g_command_lists.Gfx(cmd_list);
     if (buffer.handle != 0) {
         auto* d3d12_res = reinterpret_cast<ID3D12Resource*>(buffer.handle);
-        state.ib = {
-            .va = d3d12_res->GetGPUVirtualAddress() + offset,
-            .size = (uint32_t)d3d12_res->GetDesc().Width - (uint32_t)offset,
-            .index_bytes = index_size, // 2 or 4
-            .res = d3d12_res,
-        };
+        static_cast<BufferBind&>(state.ib) = BufferBind(d3d12_res->GetGPUVirtualAddress() + offset, d3d12_res, offset);
+        state.ib.index_bytes = index_size; // 2 or 4
     } else {
         state.ib.va = 0;
         state.ib.res = nullptr;
@@ -220,11 +211,11 @@ bool ResolveBound(command_list* cmd_list, char stage, TargetClass kind, uint32_t
         ID3D12Resource* res = nullptr;
         uint64_t va = 0;
         uint32_t sz = 0;
+        const RootCbvBind* cbv = nullptr; // its extent is asked for once the resource is known to live
         if (kind == TargetClass::ConstantBuffer) {
-            const RootCbvBind& cb = g_command_lists.Cbv(cmd_list).binds[rb.param];
-            res = cb.res;
-            va = cb.va;
-            sz = cb.size;
+            cbv = &g_command_lists.Cbv(cmd_list).binds[rb.param];
+            res = cbv->res;
+            va = cbv->va;
         } else {
             const RootParam& rp = g_command_lists.Gfx(cmd_list).root[rb.param];
             res = rp.res;
@@ -238,16 +229,8 @@ bool ResolveBound(command_list* cmd_list, char stage, TargetClass kind, uint32_t
             if (!g_resources.VaOf(reinterpret_cast<uint64_t>(res), &live_va)) return fail(7);
             if (!va) va = live_va;
         }
-        if (sz == 0xFFFFFFFFu && res) {
-            const D3D12_RESOURCE_DESC rd = res->GetDesc();
-            const uint64_t base = res->GetGPUVirtualAddress();
-            const uint64_t off = (va >= base) ? (va - base) : 0;
-            sz = (rd.Width > off) ? (uint32_t)std::min<uint64_t>(rd.Width - off, 0xFFFFFFFEull) : 0;
-        }
-        if (kind == TargetClass::ConstantBuffer && sz) {
-            sz = (sz + 15u) & ~15u;
-            if (sz > 65536u) sz = 65536u;
-        }
+        if (cbv) sz = cbv->Size();
+        if (sz) sz = sz > 65536u ? 65536u : (sz + 15u) & ~15u;
         if (out_res) *out_res = res;
         if (out_va) *out_va = va;
         if (out_size) *out_size = sz;
@@ -313,53 +296,43 @@ void on_push_descriptors(command_list* cmd_list, shader_stage stages, pipeline_l
     PROF(PROF_PushDesc);
     if (g_addon.disabled) return;
     if (update.count == 0 || layout_param >= 64) return;
-    if ((uint32_t)(stages & shader_stage::vertex) != 0 || (uint32_t)(stages & shader_stage::all_graphics) != 0) {
-        g_command_lists.GfxLayout(cmd_list) = layout.handle;
-    }
-    if ((uint32_t)(stages & shader_stage::compute) != 0 || stages == shader_stage::all) {
-        g_command_lists.CmpLayout(cmd_list) = layout.handle;
-    }
-    if (CmdRootArgs* const args = RootArgsOf(cmd_list, stages)) {
-        CmdRootArgs& g = *args;
-        if (update.type == descriptor_type::buffer_shader_resource_view ||
-            update.type == descriptor_type::acceleration_structure ||
-            update.type == descriptor_type::buffer_unordered_access_view) {
-            g.kind[layout_param] =
-                update.type == descriptor_type::buffer_unordered_access_view ? CmdRootArgs::kUav : CmdRootArgs::kSrv;
-            g.value[layout_param] = *static_cast<const uint64_t*>(update.descriptors);
-        } else if (update.type == descriptor_type::constant_buffer) {
-            const auto* range = static_cast<const buffer_range*>(update.descriptors);
-            g.kind[layout_param] = CmdRootArgs::kCbv;
-            g.value[layout_param] = range->buffer.handle
-                ? reinterpret_cast<ID3D12Resource*>(range->buffer.handle)->GetGPUVirtualAddress() + range->offset
-                : 0;
+    CmdBlock* const b = g_command_lists.Block(cmd_list);
+    if (!b) return;
+    if ((uint32_t)(stages & shader_stage::all_graphics) != 0) b->gfx_layout = layout.handle;
+    if ((uint32_t)(stages & shader_stage::compute) != 0) b->cmp_layout = layout.handle;
+    CmdRootArgs& g = (uint32_t)(stages & shader_stage::all_compute) == 0 ? b->gfx_root : b->cmp_root;
+    if (update.type == descriptor_type::constant_buffer) {
+        // CBV: descriptors point to buffer_range records (resource + offset + size)
+        const auto& range = *static_cast<const buffer_range*>(update.descriptors);
+        auto* const res = reinterpret_cast<ID3D12Resource*>(range.buffer.handle);
+        const uint64_t va = res ? res->GetGPUVirtualAddress() + range.offset : 0;
+        g.kind[layout_param] = CmdRootArgs::kCbv;
+        g.value[layout_param] = va;
+        if (res) {
+            const uint32_t given = range.size == UINT64_MAX ? RootCbvBind::kToEnd
+                : range.size > UINT32_MAX                   ? 0u // extent unknown
+                                                            : (uint32_t)range.size;
+            b->cbv.binds[layout_param] = { res, va, range.offset, given };
         }
+        return;
     }
-
+    if (update.type == descriptor_type::buffer_shader_resource_view ||
+        update.type == descriptor_type::acceleration_structure ||
+        update.type == descriptor_type::buffer_unordered_access_view) {
+        g.kind[layout_param] =
+            update.type == descriptor_type::buffer_unordered_access_view ? CmdRootArgs::kUav : CmdRootArgs::kSrv;
+        g.value[layout_param] = *static_cast<const uint64_t*>(update.descriptors);
+        return;
+    }
     if (update.type == descriptor_type::shader_resource_view || update.type == descriptor_type::unordered_access_view) {
         resource res =
             cmd_list->get_device()->get_resource_from_view(static_cast<const resource_view*>(update.descriptors)[0]);
         if (res.handle != 0) {
             auto* d3d12_res = reinterpret_cast<ID3D12Resource*>(res.handle);
-            RootParam& rp = g_command_lists.Gfx(cmd_list).root[layout_param];
+            RootParam& rp = b->gfx.root[layout_param];
             rp.va = d3d12_res->GetGPUVirtualAddress();
             rp.res = d3d12_res;
             rp.desc_type = (update.type == descriptor_type::unordered_access_view) ? 3 : 2; // SRV=2, UAV=3
-        }
-    } else if (update.type == descriptor_type::constant_buffer) {
-        // CBV: descriptors point to buffer_range records (resource + offset + size)
-        const auto* ranges = static_cast<const buffer_range*>(update.descriptors);
-        if (ranges[0].buffer.handle != 0) {
-            auto* d3d12_res = reinterpret_cast<ID3D12Resource*>(ranges[0].buffer.handle);
-            uint64_t va = d3d12_res->GetGPUVirtualAddress() + ranges[0].offset;
-            uint64_t bytes = ranges[0].size;
-            if (bytes == UINT64_MAX) {
-                const D3D12_RESOURCE_DESC rd = d3d12_res->GetDesc();
-                bytes = (rd.Width > ranges[0].offset) ? (rd.Width - ranges[0].offset) : 0ull;
-            }
-            const uint32_t sz = (bytes > UINT32_MAX) ? 0u : (uint32_t)bytes; /* 0 = extent unknown */
-            auto& cbvs = g_command_lists.Cbv(cmd_list);
-            cbvs.binds[layout_param] = { d3d12_res, va, sz };
         }
     }
 }
@@ -384,10 +357,9 @@ void on_push_constants(command_list* cmd_list, shader_stage stages, pipeline_lay
     }
 }
 
-static void NoteGameHeap(command_list* cmd_list, uint64_t h)
+static void NoteGameHeap(command_list* cmd_list, CmdHeaps& hs, uint64_t h)
 {
     if (!h) return;
-    CmdHeaps& hs = g_command_lists.Heaps(cmd_list);
     for (const HeapBind& hb : hs)
         if (hb.fresh && h >= hb.lo && h < hb.hi) return;
     descriptor_heap dh = { 0 };
@@ -432,15 +404,17 @@ void on_bind_descriptor_tables(command_list* cmd_list, shader_stage stages, pipe
 {
     PROF(PROF_BindDescTables);
     if (g_addon.disabled) return;
-    auto& state = g_command_lists.Gfx(cmd_list);
+    CmdBlock* const b = g_command_lists.Block(cmd_list);
+    if (!b) return;
+    CmdState& state = b->gfx;
     const bool to_compute = ((uint32_t)(stages & shader_stage::all_compute) != 0);
     const uint32_t n = first < 64 ? std::min<uint32_t>(count, 64 - first) : 0;
-    CmdRootArgs& g = g_command_lists.GfxRoot(cmd_list);
+    CmdRootArgs& g = b->gfx_root;
     if ((!to_compute || !layout.handle) && count == 0) SetRootSignature(g, layout.handle);
-    CmdRootArgs* const c = to_compute ? RootArgsOf(cmd_list, stages) : nullptr;
+    CmdRootArgs* const c = to_compute ? &b->cmp_root : nullptr;
     if (c && count == 0) SetRootSignature(*c, layout.handle);
 #ifdef WWMI_DEBUG
-    if (c && count == 0) g_command_lists.Block(cmd_list)->cmp_put_back = false;
+    if (c && count == 0) b->cmp_put_back = false;
 #endif
     for (uint32_t i = 0; i < n; ++i) {
         RootParam& rp = state.root[first + i];
@@ -449,13 +423,11 @@ void on_bind_descriptor_tables(command_list* cmd_list, shader_stage stages, pipe
             g.kind[first + i] = CmdRootArgs::kTable;
             g.value[first + i] = tables[i].handle;
         }
-        NoteGameHeap(cmd_list, tables[i].handle);
+        NoteGameHeap(cmd_list, b->heaps, tables[i].handle);
         if (!to_compute) continue;
         rp.ctable = tables[i];
-        if (c) {
-            c->kind[first + i] = CmdRootArgs::kTable;
-            c->value[first + i] = tables[i].handle;
-        }
+        c->kind[first + i] = CmdRootArgs::kTable;
+        c->value[first + i] = tables[i].handle;
 #ifdef WWMI_DEBUG
         rp.ctable_note = { .layout = layout.handle, .frame = g_frame_id, .seq = ++state.ctable_seq_next };
 #endif

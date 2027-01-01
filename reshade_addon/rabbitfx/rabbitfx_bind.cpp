@@ -316,7 +316,7 @@ RfxBindState RfxBinder::DecideAndBind(reshade::api::command_list* cmd_list, ID3D
     // Reuse the cached decision once LOCKED; until then DEBOUNCE (see Decision).
     bool locked = false; // the decision in ds/ns/ls/ms is the cached one, not this frame's classification
     uint64_t ps_hash = 0;
-    cmd_list->get_private_data(s_iid_ps_hash, &ps_hash);
+    ps_hash = g_command_lists.Shaders(cmd_list).ps;
     if (mod_idx >= 0 && comp_idx >= 0) {
         std::lock_guard<std::mutex> l(dec_mutex_);
         Decision& d = CurrentSet().State<PerSet>().decisions[DecKey{ ((uint64_t)(uint32_t)mod_idx << 32) | (uint32_t)comp_idx, ps_hash }];
