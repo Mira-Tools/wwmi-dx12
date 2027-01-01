@@ -157,6 +157,8 @@ What stands in for a table lies in an upload heap of the add-on, one place for e
 | `Mira::StageReload`, `Mira::StageCommand` | In `ReloadConfig` and with the other commands of the control channel, under the engine lock, on the thread that steps. |
 | `MiraDx12::StageShutdown` | Before the code is unloaded. |
 
+Faces that no `faces.ini` describes are looked at once a dancer has one (`stage_face.cpp`): the two buffers that the shape key shader reads, which say what vertices a key moves and how far, and, from the next draw of the character that shows the result, where these vertices are at rest. Both are copied in the present pass's list and read when the card is done with them, so nobody waits for it. Which key means what is found out on a thread of the stage's. What a tool confirms or rejects is kept in `mira-faces.ini` beside `d3dx.ini`, which is read again like the others.
+
 Without `mira-stage.ini` `kWatchStage` is never set, and a draw costs the one test of `g_watch` that it did before.
 
 Limits:

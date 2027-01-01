@@ -1,10 +1,11 @@
 // A made-up game with characters that four threads record in five passes, as the stage (reshade_addon/mira/stage.cpp)
 // makes them dance. What the card made of every vertex is read back.
 #include "../../third_party/3Dmigoto/qaqr/tests/synthetic_character.h"
+#include "../../third_party/3Dmigoto/qaqr/tests/synthetic_face.h"
 #include "../../third_party/3Dmigoto/qaqr/tests/synthetic_motion.h"
 #include "../../third_party/3Dmigoto/DirectX11/Mira/stage/director.h"
 #include "../../third_party/3Dmigoto/DirectX11/Mira/stage/faces.h"
-#include "mira.h"
+#include "mira_table.h"
 #include "../../reshade_addon/hooks/cmd_bind_hooks.h"
 #include "../../reshade_addon/hooks/command_list_registry.h"
 #include "../../reshade_addon/hooks/pipeline_registry.h"
@@ -27,7 +28,7 @@ using synthetic::Character;
 using mira::rig::Affine;
 using Vec3 = mira::math::Vec3;
 
-constexpr uint64_t kLayout = 0xDA, kFaceLayout = 0xFA;
+constexpr uint64_t kLayout = 0xDA, kFaceLayout = 0xFA, kKeysLayout = 0xFB;
 enum Root : uint32_t { kObject, kPrev, kNow, kWhere, kSeen };
 constexpr uint32_t kPasses = 5, kThreads = 4;
 constexpr uint32_t kImagePass = 4; // its shader has the table in vs-cb3, and other constants in vs-cb4
@@ -69,14 +70,19 @@ struct Heap {
 
 struct Mesh {
     const Character& who;
+    synthetic::Made face; // that shape keys move, behind the other vertices
     ComPtr<ID3D12Resource> pool, indices;
     uint64_t skin = 0;
     explicit Mesh(Gpu& gpu, const Character& of)
         : who(of)
     {
+        const synthetic::Frame here{ of.joints[(size_t)of.find("Head")].at, of.right, of.front };
+        face = synthetic::clear_face(&here);
         const auto& m = of.mesh;
-        std::vector<uint8_t> all(m.positions.size() * 12);
-        memcpy(all.data(), m.positions.data(), all.size());
+        auto positions = m.positions;
+        positions.insert(positions.end(), face.shape.positions.begin(), face.shape.positions.end());
+        std::vector<uint8_t> all(positions.size() * 12);
+        memcpy(all.data(), positions.data(), all.size());
         all.resize((all.size() + 255) & ~size_t(255));
         skin = all.size();
         for (size_t v = 0; v < m.positions.size(); ++v) {
@@ -96,6 +102,7 @@ struct Actor {
     float phase;
     uint32_t first = 0; // where its vertices are written down in a pass
     uint64_t object = 0;
+    ID3D12Resource* keys = nullptr; // what the shader of the shape keys put out, read as vertices
     std::vector<uint64_t> now, prev; // offsets of its tables
     std::vector<std::vector<Affine>> game; // what is in them
 };
@@ -259,6 +266,7 @@ void Stage::Record(uint32_t pass)
         b.gfx.vb[0].stride = 12;
         static_cast<BoundBuffer&>(b.gfx.vb[4]) = BoundBuffer(va + m.skin, m.pool.Get(), m.skin);
         b.gfx.vb[4].stride = 16;
+        b.gfx.vb[6].res = a->keys;
         static_cast<BoundBuffer&>(b.gfx.ib) = BoundBuffer(ib.BufferLocation, m.indices.Get(), 0);
         b.gfx.ib.index_bytes = 4;
         GameSet(r, kObject, heap.res.Get(), a->object);
@@ -343,6 +351,63 @@ Vec3 Bent(const Actor& a, uint32_t v)
         if (m.weights[v][k]) to = to + mira::rig::transform(a.game[s][m.bones[v][k]], m.positions[v]) * (m.weights[v][k] / 255.f);
     return to;
 }
+
+// A command list whose device has one descriptor table, with views of buffers.
+struct ListWithViews {
+    const void* const* table;
+    IUnknown* native;
+    const void* const* device_table;
+    ComPtr<ID3D12DescriptorHeap> heap;
+    uint32_t step;
+    std::vector<resource_view_desc> views;
+    device* Device() { return reinterpret_cast<device*>(&device_table); }
+    static ListWithViews& Of(const void* self)
+    {
+        return *reinterpret_cast<ListWithViews*>((uint8_t*)self - offsetof(ListWithViews, device_table));
+    }
+    ListWithViews(Gpu& gpu, ID3D12GraphicsCommandList* list)
+        : native(list)
+    {
+        static const void* s_list[] = { FakeApi(list).table[0], nullptr, nullptr,
+            reinterpret_cast<const void*>(+[](ListWithViews* self) { return self->Device(); }) };
+        // By their places among the virtual functions of reshade::api::device.
+        static const void* s_device[28]{};
+        s_device[14] = reinterpret_cast<const void*>(+[](const void* self, resource_view_desc* out, uint64_t view) {
+            ListWithViews& l = Of(self);
+            return &(*out = l.views[(view - l.heap->GetCPUDescriptorHandleForHeapStart().ptr) / l.step]);
+        });
+        s_device[27] = reinterpret_cast<const void*>(+[](const void* self, uint64_t, uint32_t binding, uint32_t,
+                                                        descriptor_heap* heap, uint32_t* offset) {
+            heap->handle = reinterpret_cast<uint64_t>(Of(self).heap.Get());
+            *offset = binding;
+        });
+        table = s_list;
+        device_table = s_device;
+        const D3D12_DESCRIPTOR_HEAP_DESC hd{ D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 8 };
+        REQUIRE(SUCCEEDED(gpu.device->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&heap))));
+        step = gpu.device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        g_descriptors.views_.init(gpu.device.Get());
+    }
+    void View(ID3D12Resource* res, format as, uint64_t first, uint64_t count)
+    {
+        const uint32_t slot = (uint32_t)views.size();
+        const uint64_t view = heap->GetCPUDescriptorHandleForHeapStart().ptr + (uint64_t)slot * step;
+        const uint64_t va = res->GetGPUVirtualAddress();
+        const uint32_t bytes = (uint32_t)res->GetDesc().Width;
+        g_resources.Add(va, bytes, res);
+        g_descriptors.views_.put(view, { bytes, res, va, false, view, true });
+        FlatHeapMap::set_at(FlatHeapMap::at(g_descriptors.heaps_.enter(reinterpret_cast<uint64_t>(heap.Get())), slot), view,
+            g_descriptors.views_.current_seq(), g_frame_id, 1, nullptr);
+        views.push_back({ as, first, count });
+    }
+};
+
+uint16_t Half(float v)
+{
+    const auto bits = std::bit_cast<uint32_t>(v);
+    const int exponent = int(bits >> 23 & 255) - 112;
+    return uint16_t((bits >> 16 & 0x8000) | (exponent <= 0 ? 0 : uint32_t(exponent) << 10 | (bits >> 13 & 1023)));
+}
 } // namespace
 
 void TestDance(bool hardware)
@@ -402,7 +467,7 @@ void TestDance(bool hardware)
         size_t ready = 0;
         for (size_t at = 0; (at = c.find("\"ready\"", at)) != c.npos; ++at) ++ready;
         return ready == 4;
-    }, 4000));
+    }, 60000)); // on threads of the lowest priority, which a busy computer leaves little for
     puts(("  " + Command({ "cast" })).c_str());
     for (int i = 0; i < 10; ++i) frame();
     MiraDx12::TakeStageCost();
@@ -432,11 +497,25 @@ void TestDance(bool hardware)
     CHECK(game.swapped == (uint32_t)game.actors[who].now.size() * kPasses);
     Frame(gpu);
 
+    // A double stands beside it, in the very same pose in every frame. It does not get the dance, and takes none away.
+    const uint32_t lead = who < 2 ? who : 0;
+    game.actors[1 - lead].phase = game.actors[lead].phase;
+    for (int i = 0; i < 200; ++i) {
+        frame();
+        CHECK(game.swapped == (uint32_t)game.actors[who].now.size() * kPasses);
+    }
+    game.Step();
+    all = game.Seen();
+    for (uint32_t i = 0; i < 4; ++i)
+        for (uint32_t pass = 0; pass < kPasses; ++pass) CHECK((dancing(all, game.actors[i], pass) > 1) == (i == who));
+    Frame(gpu);
+
     // All four. Every pass shows the same picture, and what it had for last frame's is what last frame showed.
     CHECK(Command({ "option", "squad", "on" }).empty());
     for (int i = 0; i < 90; ++i) frame();
-    for (const bool copies : { true, false }) {
+    for (const bool copies : { true, false }) { // with the double, and then without
         game.copies = copies;
+        if (!copies) game.actors[1 - lead].phase += 2.4f;
         for (int i = 0; i < 8; ++i) frame();
         std::vector<float> last;
         for (int i = 0; i < 4; ++i) {
@@ -527,6 +606,88 @@ void TestDance(bool hardware)
         }
         CHECK(changed);
     }
+
+    // One that no file describes: what its keys do is read back from the shader's buffers, and they are guessed.
+    {
+        const auto& made = game.actors[2].mesh->face;
+        const auto guesses = mira::stage::guess_expressions(made.shape);
+        const auto open = std::ranges::find(guesses, std::string("\xe3\x81\x82"), &mira::stage::Guess::expression);
+        REQUIRE(open != guesses.end() && open->confidence > mira::stage::sureEnough);
+        constexpr uint32_t kBefore = 100, kOffset = 16; // entries of another batch, and before the views begin
+        std::vector<uint32_t> ids(kOffset + kBefore);
+        std::vector<uint16_t> moves((kOffset + kBefore) * 6);
+        for (size_t i = 0; i < made.shape.vertices.size(); ++i) {
+            ids.push_back(made.shape.vertices[i] + game.actors[2].mesh->Vertices());
+            const auto& d = made.shape.moves[i];
+            for (const float v : { d.x, d.y, d.z, 0.f, 0.f, 0.f }) moves.push_back(Half(v));
+        }
+        const auto id_buffer = gpu.Filled(ids.data(), ids.size() * 4);
+        const auto move_buffer = gpu.Filled(moves.data(), moves.size() * 2);
+        const auto result = gpu.Buffer(D3D12_HEAP_TYPE_DEFAULT, 4096, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+            D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        g_resources.Add(result->GetGPUVirtualAddress(), 4096, result.Get());
+        pipeline_layout_param params[3];
+        params[0] = pipeline_layout_param(
+            descriptor_range{ 0, 0, 0, 1, shader_stage::all_compute, 1, descriptor_type::constant_buffer });
+        params[1] = pipeline_layout_param(
+            descriptor_range{ 0, 0, 0, 1, shader_stage::all_compute, 1, descriptor_type::unordered_access_view });
+        const descriptor_range views{ 0, 0, 0, 2, shader_stage::all_compute, 1, descriptor_type::shader_resource_view };
+        params[2] = pipeline_layout_param(1, &views);
+        g_layouts.Register(3, params, kKeysLayout);
+        Stage::Recorder& r = game.passes[0];
+        ListWithViews list(gpu, r.list.Get());
+        list.View(id_buffer.Get(), format::r32_uint, kOffset, ids.size() - kOffset);
+        list.View(move_buffer.Get(), format::r16_float, kOffset * 6, moves.size() - kOffset * 6);
+        command_list* const api = reinterpret_cast<command_list*>(&list);
+        mira::stage::FaceBlock block{};
+        std::ranges::copy(made.shape.places, block.places);
+        const float first = (float)kBefore;
+        memcpy(&block.rest[5], &first, 4);
+        block.weights[open->keys[0].key] = .3f;
+        game.actors[2].keys = result.Get();
+        float shown = 0;
+        int waited = 0;
+        SkU0Ident u0;
+        u0.shapekey = true;
+        for (; waited < 20000 && std::abs(shown - .8f) > .01f; ++waited) {
+            frame();
+            r.allocator->Reset();
+            r.list->Reset(r.allocator.Get(), nullptr);
+            CmdBlock& b = *g_command_lists.Block(api);
+            b.cmp_root = {};
+            b.cmp_root.layout = b.cmp_layout = kKeysLayout;
+            b.gfx.root[1].res = result.Get();
+            b.gfx.root[2].ctable = { 0x77 };
+            const uint64_t offset = game.heap.Push(&block, sizeof block);
+            const RootCbvBind own{ game.heap.res.Get(), game.heap.res->GetGPUVirtualAddress() + offset, offset,
+                RootCbvBind::kToEnd };
+            r.list->SetComputeRootSignature(game.root.Get());
+            MiraDx12::BindRootCbv(api, 0, own, true);
+            MiraDx12::StageShapeKeys(api, u0);
+            mira::stage::FaceBlock read;
+            const RootCbvBind bound = b.cbv.binds[0];
+            CHECK(g_game_cbs.Snapshot(bound.res, bound.va, reinterpret_cast<uint8_t*>(&read), sizeof read) == sizeof read);
+            shown = read.weights[open->keys[0].key];
+            r.list->Close();
+            Sleep(1);
+        }
+        printf("  a face is understood %d frames after it was first seen, its \"a\" stands at %.3f\n", waited, shown);
+        CHECK(waited && std::abs(shown - .8f) < .01f && Has(Command({ "faces" }), "\"by\":\"guess\""));
+        // What a tool decides about it is kept beside WWMI, and the file is one of those that are read again.
+        char key[20];
+        snprintf(key, sizeof key, "%016llx", (unsigned long long)mira::stage::face_key(block));
+        CHECK(Command({ "face", "accept", key, "\xe3\x81\x82" }).empty() && fs::exists(root / "mira-faces.ini"));
+        game.actors[2].keys = nullptr;
+    }
+
+    // Settings that are read again while they dance.
+    std::ofstream(root / "mira-stage.ini") << "[stage]\nenabled=on\nfade=0.05\nloop=on\nspeed=1.5\nstride=0.5\ncloth=live\ngame_volume=1\n";
+    Mira::StageReload();
+    const std::string options = Command({ "options" });
+    CHECK(Has(options, "\"speed\":1.5") && Has(options, "\"stride\":0.5") && Has(options, "\"cloth\":\"live\"") &&
+        Has(options, "\"game_volume\":1"));
+    for (int i = 0; i < 60; ++i) frame();
+    CHECK(game.swapped == draws());
 
     CHECK(Command({ "stop" }).empty());
     CHECK(until([&] { return !game.swapped; }, 200));

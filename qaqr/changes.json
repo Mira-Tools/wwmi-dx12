@@ -33,6 +33,7 @@
     "While the free camera flies, ReShade keeps the keys and the mouse from the game: the character stays where it is, any key can be used for flying and the mouse turns the view itself. A gamepad still plays the character (qaqr/docs/mira.md)",
     "With no_fade in mira-camera.ini, characters stay whole when the camera comes close to them, always or only while the free camera flies, with and without the decensor and RabbitFX; what a skill, a dissolve or a fixed opacity hides stays hidden",
     "A key of the free camera keeps every character on screen in its pose, face and replaced models included, until it is pressed again",
+    "Find out which shape keys of a dancer's face show an expression by reading them back from the card, where no faces.ini tells, and keep what a tool confirms or rejects",
     "Move the dancers before the scripts run, so that a [NativeMotionClock] section and the camera have the time of the picture that is shown",
     "Change the game's own weather, picture, effects, interface, voices and close-ups, and put doubles and other characters beside the player's for dances, with mira-game.ini in the WWMI folder",
     "Take over the engine's [NativeSound] sections, the game's sound turned down during a dance, hair and skirts on springs, and dances at another speed, stride and distance"

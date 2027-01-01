@@ -5,6 +5,7 @@
 // it in a frame has it decided, under a lock, what stands in its place; every other pass finds that without one.
 // The choice is bound as if the game had: the Mods, the scripts and the game's own draw all read it.
 #include "mira_parts.h"
+#include "stage_face.h"
 #include "stage_mesh.h"
 #include "stage_tables.h"
 #include "engine/stage_port.h"
@@ -12,6 +13,8 @@
 #include "../core/handle_table.h"
 #include "../core/log.h"
 #include "../hooks/command_list_registry.h"
+#include "../hooks/descriptor_shadow.h"
+#include "../hooks/resource_tracker.h"
 #include "../hooks/pipeline_registry.h"
 #include "../mods/game_cb_reader.h"
 #include "../mods/layout_registry.h"
@@ -85,6 +88,7 @@ struct Host {
     StageTables tables;
     StageChoices choices;
     StageMesh mesh;
+    StageFace face;
     RootCbvBind drawn[2]; // the tables of the draw at hand, and what was read of one before the lock was taken
     const Ahead* ahead = nullptr;
     uint64_t face_ids = 0;
@@ -205,7 +209,7 @@ StageChoice Ask(Host& h, const CmdState& st, const Section& s, const RootCbvBind
     if (a.fetch) {
         if (!h.mesh.Ask(a.fetch, st, MiraPort::StageVerticesOf(st.gfx_pso), cast.wanted(a.fetch)))
             cast.geometry(a.fetch, []() -> mira::rig::Mesh { throw std::runtime_error("its vertices cannot be read back"); });
-        h.fetching.store(h.mesh.Busy(), std::memory_order_relaxed);
+        h.fetching.store(h.mesh.Busy() || h.face.Busy(), std::memory_order_relaxed);
     }
     if (!swapped || !a.actor) return out;
     for (int i = 0; i < 2; ++i) {
@@ -220,8 +224,14 @@ StageChoice Ask(Host& h, const CmdState& st, const Section& s, const RootCbvBind
     }
     // The results of the shape keys are read as vertices.
     if (h.faces.watching() && (frame & 15) == 0)
-        for (const VertexBind& vb : st.vb)
-            if (vb.res) h.faces.drawn(*h.director, a.actor, vb.res);
+        for (const VertexBind& vb : st.vb) {
+            if (!vb.res) continue;
+            h.faces.drawn(*h.director, a.actor, vb.res);
+            if (!h.face.Seeks(vb.res)) continue;
+            const Mira::StageVertices form = MiraPort::StageVerticesOf(st.gfx_pso);
+            if (const auto rig = cast.shape(a.actor); rig && form.usable && form.positionSlot < std::size(st.vb))
+                h.face.Shown(vb.res, st.vb[form.positionSlot], form.positionOffset, *rig);
+        }
     return out;
 }
 
@@ -345,6 +355,39 @@ void StageForget(pipeline pipeline)
     if (SkinRecord* const record = g_host->skins.Find(pipeline.handle)) record->skin.store(Skin{}, std::memory_order_relaxed);
 }
 
+// What the shader of the shape keys reads at a texture register, which the game binds a typed view of a buffer to.
+StageFace::Keys KeysAt(command_list* cmd_list, uint32_t reg, bool moves)
+{
+    RegBind at;
+    g_layouts.WithRegMap(g_command_lists.CmpLayout(cmd_list), [&](const LayoutRegMap& m) { at = m.t_cs[reg]; });
+    if (at.param >= 64 || !at.is_table) return {};
+    const descriptor_table table = g_command_lists.Gfx(cmd_list).root[at.param].compute_table();
+    descriptor_heap heap{};
+    uint32_t slot = 0;
+    device* const dev = cmd_list->get_device();
+    if (table.handle) dev->get_descriptor_heap_offset(table, at.offset, 0, &heap, &slot);
+    ResInfo ri{};
+    if (!heap.handle || !g_descriptors.Find({ heap.handle, slot }, ri) || !ri.res || !ri.view_handle ||
+        !g_resources.ViewedLive(ri))
+        return {};
+    const resource_view_desc view = dev->get_resource_view_desc({ ri.view_handle });
+    if (view.type != resource_view_type::buffer) return {};
+    uint32_t size = 0;
+    switch (view.format) {
+    case format::r32_uint:
+    case format::r32_sint: size = moves ? 0 : 4; break;
+    case format::r16_uint: size = moves ? 0 : 2; break;
+    case format::r16_float: size = moves ? 2 : 0; break;
+    case format::r32_float: size = moves ? 4 : 0; break;
+    default: break;
+    }
+    const uint64_t bytes = ri.res->GetDesc().Width;
+    const uint64_t from = view.buffer.offset * size;
+    if (!size || from >= bytes) return {};
+    return { ri.res, ri.res->GetGPUVirtualAddress() + from,
+        (std::min)(bytes - from, view.buffer.size > bytes ? bytes : view.buffer.size * size), size };
+}
+
 // The expressions of a motion go into the weights of the shape keys that the shader adds up. They stay bound: the next
 // dispatch of it finds them, whether the game bound its next block or believes that its own is still there.
 void StageShapeKeys(command_list* cmd_list, const SkU0Ident&)
@@ -363,10 +406,18 @@ void StageShapeKeys(command_list* cmd_list, const SkU0Ident&)
     if (g_game_cbs.Snapshot(game.res, game.va, reinterpret_cast<uint8_t*>(&block), sizeof block) == sizeof block &&
         SkU0ResourceNow(cmd_list, &result, &size) && result) {
         std::lock_guard l(h->lock);
-        if (h->on.load(std::memory_order_relaxed) && h->faces.dispatch(*h->director, block, result))
-            if (const RootCbvBind* const put = h->tables.Put(g_addon.d3d12_device, 1ull << 63 | ++h->face_ids, &block,
-                    sizeof block, h->frame.load(std::memory_order_relaxed)))
-                ours = *put;
+        if (h->on.load(std::memory_order_relaxed)) {
+            const stage::FaceBlock given = block;
+            if (h->faces.dispatch(*h->director, block, result))
+                if (const RootCbvBind* const put = h->tables.Put(g_addon.d3d12_device, 1ull << 63 | ++h->face_ids,
+                        &block, sizeof block, h->frame.load(std::memory_order_relaxed)))
+                    ours = *put;
+            if (const uint64_t face = h->faces.wanted()) {
+                if (!h->face.Ask(face, given, result, KeysAt(cmd_list, 0, false), KeysAt(cmd_list, 1, true)))
+                    h->faces.forget(face);
+                h->fetching.store(h->mesh.Busy() || h->face.Busy(), std::memory_order_relaxed);
+            }
+        }
     }
     Stand(cmd_list, b->stage[kFace], (uint32_t)param, game, ours, true);
 }
@@ -405,7 +456,10 @@ uint32_t StageStep()
     uint32_t mesh = 0;
     std::function<mira::rig::Mesh()> read;
     if (h.mesh.Poll(mesh, read)) h.director->cast().geometry(mesh, std::move(read));
-    h.fetching.store(h.mesh.Busy(), std::memory_order_relaxed);
+    if (h.face.Busy())
+        h.face.Poll([&](uint64_t face, auto shape) { h.faces.study(*h.director, face, std::move(shape)); },
+            [&](uint64_t face) { h.faces.forget(face); });
+    h.fetching.store(h.mesh.Busy() || h.face.Busy(), std::memory_order_relaxed);
     const uint32_t frame = h.frame.load(std::memory_order_relaxed) + 1;
     h.choices.Begin(frame);
     h.tables.Sweep(frame);
@@ -425,6 +479,7 @@ void StageRecordReads(ID3D12GraphicsCommandList* cl)
     if (!g_host || !g_host->fetching.load(std::memory_order_relaxed)) return;
     std::lock_guard l(g_host->lock);
     g_host->mesh.Record(g_addon.d3d12_device, cl);
+    g_host->face.Record(g_addon.d3d12_device, cl);
 }
 
 void StageReadsSubmitted(ID3D12Fence* fence, uint64_t value)
@@ -432,6 +487,7 @@ void StageReadsSubmitted(ID3D12Fence* fence, uint64_t value)
     if (!g_host || !g_host->fetching.load(std::memory_order_relaxed)) return;
     std::lock_guard l(g_host->lock);
     g_host->mesh.Submitted(fence, value);
+    g_host->face.Submitted(fence, value);
 }
 
 void StageReadsDropped()
@@ -439,6 +495,7 @@ void StageReadsDropped()
     if (!g_host || !g_host->fetching.load(std::memory_order_relaxed)) return;
     std::lock_guard l(g_host->lock);
     g_host->mesh.NotSubmitted();
+    g_host->face.NotSubmitted();
 }
 
 void StageShutdown()
@@ -507,6 +564,7 @@ std::vector<std::filesystem::path> StageFiles()
     const fs::path root = h->director->performances();
     out.push_back(root);
     out.push_back(root / "faces.ini");
+    out.push_back(fs::path(g_addon.wwmi_dir) / "mira-faces.ini");
     std::error_code error;
     for (fs::directory_iterator it(root, error), end;
          !error && it != end && out.size() < 2 * mira::motion::maxSets; it.increment(error)) {
