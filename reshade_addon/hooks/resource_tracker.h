@@ -1,5 +1,7 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
+#include <map>
 #include <mutex>
 #include <shared_mutex>
 #include <unordered_map>
@@ -14,7 +16,7 @@
 // is checked.
 class ResourceTracker {
 public:
-    void Add(uint64_t va, const ResInfo& info, uint64_t res);
+    void Add(uint64_t va, uint64_t bytes, ID3D12Resource* res);
     // The buffer `res` at `va` forgotten (a relocation of ours, on its own terms).
     void ForgetAt(uint64_t va, uint64_t res);
     // The buffer `res` forgotten; true when it was known, with where it was and how big.
@@ -33,12 +35,14 @@ public:
     bool AtVa(uint64_t va, ResInfo* out) const;
     uint32_t SizeAtVa(uint64_t va) const; // 0 when unknown
     size_t BufferCount() const;
+    // The buffer this address lies in, null when it is none. No lock for the ones this thread asked for lately.
+    ID3D12Resource* Holding(uint64_t va, uint64_t* offset) const;
     // f(va, const ResInfo&) for every live buffer, under the lock; true from f stops the walk.
     template <class F> void ForEachBuffer(F f) const
     {
-        std::lock_guard lock(mutex_);
-        for (const auto& kv : at_va_)
-            if (f(kv.first, kv.second)) break;
+        std::shared_lock lock(mutex_);
+        for (const auto& [va, buffer] : at_va_)
+            if (f(va, InfoOf(va, buffer))) break;
     }
 
     // The resource's exact D3D12 state (reshade::api::resource_usage is bit-identical), from the barrier hook;
@@ -48,8 +52,15 @@ public:
     void ForgetState(uint64_t res);
 
 private:
-    mutable std::mutex mutex_; // guards at_va_ and va_of_
-    std::unordered_map<uint64_t, ResInfo> at_va_;
+    struct Buffer {
+        uint64_t bytes;
+        ID3D12Resource* res;
+    };
+    static ResInfo InfoOf(uint64_t va, const Buffer& b) { return { (uint32_t)b.bytes, b.res, va }; }
+
+    mutable std::shared_mutex mutex_; // guards at_va_ and va_of_
+    std::map<uint64_t, Buffer> at_va_; // by where they begin; one placed over another takes its place
+    std::atomic<uint64_t> changed_{ 1 }; // at_va_, for what Holding remembers of it
     std::unordered_map<uint64_t, uint64_t> va_of_;
     mutable std::shared_mutex textures_mutex_;
     std::unordered_set<uint64_t> textures_;

@@ -255,11 +255,11 @@ void Stage::Record(uint32_t pass)
         r.list->IASetVertexBuffers(0, 1, &views[0]);
         r.list->IASetVertexBuffers(4, 1, &views[1]);
         r.list->IASetIndexBuffer(&ib);
-        static_cast<BufferBind&>(b.gfx.vb[0]) = BufferBind(va, m.pool.Get(), 0);
+        static_cast<BoundBuffer&>(b.gfx.vb[0]) = BoundBuffer(va, m.pool.Get(), 0);
         b.gfx.vb[0].stride = 12;
-        static_cast<BufferBind&>(b.gfx.vb[4]) = BufferBind(va + m.skin, m.pool.Get(), m.skin);
+        static_cast<BoundBuffer&>(b.gfx.vb[4]) = BoundBuffer(va + m.skin, m.pool.Get(), m.skin);
         b.gfx.vb[4].stride = 16;
-        static_cast<BufferBind&>(b.gfx.ib) = BufferBind(ib.BufferLocation, m.indices.Get(), 0);
+        static_cast<BoundBuffer&>(b.gfx.ib) = BoundBuffer(ib.BufferLocation, m.indices.Get(), 0);
         b.gfx.ib.index_bytes = 4;
         GameSet(r, kObject, heap.res.Get(), a->object);
         GameSet(r, kPrev, heap.res.Get(), image ? a->now[s] : a->prev[s]);
@@ -493,8 +493,7 @@ void TestDance(bool hardware)
         g_layouts.Register(2, params, kFaceLayout);
         const auto result = gpu.Buffer(D3D12_HEAP_TYPE_DEFAULT, 4096, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
             D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-        g_resources.Add(result->GetGPUVirtualAddress(), { 4096, result.Get(), result->GetGPUVirtualAddress() },
-            reinterpret_cast<uint64_t>(result.Get()));
+        g_resources.Add(result->GetGPUVirtualAddress(), 4096, result.Get());
         Stage::Recorder& r = game.passes[0];
         command_list* const list = r.api->List();
         CmdBlock& b = *g_command_lists.Block(list);

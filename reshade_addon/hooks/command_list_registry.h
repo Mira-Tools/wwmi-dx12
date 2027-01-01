@@ -28,36 +28,70 @@ struct RootParam {
     // The table a DISPATCH sees: the compute-bound one, else the shared one.
     reshade::api::descriptor_table compute_table() const { return ctable.handle ? ctable : table; }
 };
-// A buffer the game bound at an address. Its extent is asked of the runtime when a draw of ours wants it, not at the
-// bind: the game binds several of these per draw, and few draws are ours.
-struct BufferBind {
+// The buffer of the game that an address lies in, and how far (resource_tracker.cpp); null when it is none.
+ID3D12Resource* GameBufferAt(uint64_t va, uint64_t* offset);
+
+// What the game bound at an address. Its buffer, and how big that is, are asked for when a draw of ours wants them, not
+// at the bind: the game binds a dozen of these per draw, and few draws are ours.
+class BoundBuffer {
+public:
     uint64_t va = 0;
-    ID3D12Resource* res = nullptr;
-    uint64_t offset = 0; // of va in res
-    BufferBind() = default;
-    BufferBind(uint64_t at, ID3D12Resource* of, uint64_t by)
-        : va(at),
-          res(of),
-          offset(by)
+    __declspec(property(get = Resource, put = SetResource)) ID3D12Resource* res;
+    __declspec(property(get = Offset)) uint64_t offset; // of va in res
+
+    BoundBuffer() = default;
+    explicit BoundBuffer(uint64_t at)
+        : va(at)
     {}
+    BoundBuffer(uint64_t at, ID3D12Resource* of, uint64_t by)
+        : va(at),
+          res_(of),
+          offset_(by),
+          known_(true)
+    {}
+    ID3D12Resource* Resource() const
+    {
+        if (!known_) Find();
+        return res_;
+    }
+    void SetResource(ID3D12Resource* of)
+    {
+        res_ = of;
+        offset_ = 0;
+        width_ = 0;
+        known_ = true;
+    }
+    uint64_t Offset() const
+    {
+        if (!known_) Find();
+        return offset_;
+    }
     uint64_t ResWidth() const // the resource's own width
     {
-        if (!width_ && res) width_ = res->GetDesc().Width;
+        if (!width_ && Resource()) width_ = res_->GetDesc().Width;
         return width_;
     }
     uint32_t Size() const // from va to the resource's end
     {
         const uint64_t w = ResWidth();
-        return w > offset ? (uint32_t)(w - offset) : 0u;
+        return w > offset_ ? (uint32_t)(w - offset_) : 0u;
     }
 
 private:
+    void Find() const
+    {
+        if (va) res_ = GameBufferAt(va, &offset_);
+        known_ = true;
+    }
+    mutable ID3D12Resource* res_ = nullptr;
+    mutable uint64_t offset_ = 0;
     mutable uint64_t width_ = 0;
+    mutable bool known_ = false;
 };
-struct VertexBind : BufferBind {
+struct VertexBind : BoundBuffer {
     uint32_t stride = 0; // for restoring the game's VBVs after our override
 };
-struct IndexBind : BufferBind { // the game's, to restore; the frame dump needs the object, not just the VA
+struct IndexBind : BoundBuffer { // the game's, to restore; the frame dump needs the object, not just the VA
     uint32_t index_bytes = 0;
 };
 
@@ -112,17 +146,23 @@ struct CmdState {
     PsCarry ps_carry;
 };
 
-struct RootCbvBind {
-    ID3D12Resource* res = nullptr;
-    uint64_t va = 0;
-    uint64_t offset = 0; // of va in res
-    uint32_t given = 0; // the bytes named with it; kToEnd = up to the resource's end, as every root CBV is bound
+struct RootCbvBind : BoundBuffer {
     static constexpr uint32_t kToEnd = 0xFFFFFFFFu;
+    uint32_t given = 0; // the bytes named with it; kToEnd = up to the resource's end, as every root CBV is bound
+    RootCbvBind() = default;
+    explicit RootCbvBind(uint64_t at)
+        : BoundBuffer(at),
+          given(kToEnd)
+    {}
+    RootCbvBind(ID3D12Resource* of, uint64_t at, uint64_t by, uint32_t bytes)
+        : BoundBuffer(at, of, by),
+          given(bytes)
+    {}
     uint32_t Size() const // 0 = extent unknown
     {
         if (given != kToEnd || !res) return given;
-        const uint64_t w = res->GetDesc().Width;
-        return w > offset && w - offset <= kToEnd ? (uint32_t)(w - offset) : 0u;
+        const uint64_t left = ResWidth() > offset ? ResWidth() - offset : 0;
+        return left <= kToEnd ? (uint32_t)left : 0u;
     }
 };
 struct CmdCbvBinds {

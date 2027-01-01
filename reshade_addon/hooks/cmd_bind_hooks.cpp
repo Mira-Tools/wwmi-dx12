@@ -83,7 +83,7 @@ void on_bind_vertex_buffers(command_list* cmd_list, uint32_t first, uint32_t cou
         ID3D12Resource* d3d12_res = reinterpret_cast<ID3D12Resource*>(buffers[i].handle);
         const uint64_t off = offsets ? offsets[i] : 0;
         VertexBind& vb = state.vb[first + i];
-        static_cast<BufferBind&>(vb) = BufferBind(d3d12_res->GetGPUVirtualAddress() + off, d3d12_res, off);
+        static_cast<BoundBuffer&>(vb) = BoundBuffer(d3d12_res->GetGPUVirtualAddress() + off, d3d12_res, off);
         vb.stride = strides ? strides[i] : 0;
     }
 }
@@ -96,11 +96,10 @@ void on_bind_index_buffer(command_list* cmd_list, resource buffer, uint64_t offs
     auto& state = g_command_lists.Gfx(cmd_list);
     if (buffer.handle != 0) {
         auto* d3d12_res = reinterpret_cast<ID3D12Resource*>(buffer.handle);
-        static_cast<BufferBind&>(state.ib) = BufferBind(d3d12_res->GetGPUVirtualAddress() + offset, d3d12_res, offset);
+        static_cast<BoundBuffer&>(state.ib) = BoundBuffer(d3d12_res->GetGPUVirtualAddress() + offset, d3d12_res, offset);
         state.ib.index_bytes = index_size; // 2 or 4
     } else {
-        state.ib.va = 0;
-        state.ib.res = nullptr;
+        static_cast<BoundBuffer&>(state.ib) = {};
     }
 }
 

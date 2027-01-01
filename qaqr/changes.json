@@ -22,7 +22,8 @@
     "Let characters dance to MikuMikuDance motions: the draws of all recording threads read bone tables of the dance in place of the game's, which the Mods and scripts see too",
     "Read the game's constants back from upload heaps with streaming loads, a skeleton in less than a tenth of the time",
     "Take over the engine's compiled expressions, remembered lookups and released script text, find sections by an index and compile each shader once, so that large libraries load in less than half the time and with less memory",
-    "Let a tool apply changed settings files without a reload and have the new hashes of meshes forgotten, also while the game records on other threads"
+    "Let a tool apply changed settings files without a reload and have the new hashes of meshes forgotten, also while the game records on other threads",
+    "Write the addresses of the buffers the game binds down without ReShade looking them up, which halves the cost of a draw without a Mod"
   ],
   "validation": "Release build with offline shader, draw and WARP regression tests in qaqr/tests. Game loading and rendering are unverified."
 }

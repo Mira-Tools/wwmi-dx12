@@ -176,12 +176,7 @@ bool BufferRelocator::Ensure(command_list* cmd_list, ID3D12Resource* orig, unsig
         logger::write("BUFRESIZE: RELOC-STORM %08x -- eight relocations of one hash this session: the game recreates "
                       "this buffer, and each recreation costs a %llu B buffer and a seeding copy",
             hash, (unsigned long long)need);
-    {
-        ResInfo ri{};
-        ri.res = big;
-        ri.size = (unsigned)need;
-        g_resources.Add(va, ri, reinterpret_cast<uint64_t>(big));
-    }
+    g_resources.Add(va, need, big);
     RememberOriginal(big, orig_bytes); // identity stays the size the GAME created it with
     RemovalPin::Refs(native, big, "relocated buffer");
 

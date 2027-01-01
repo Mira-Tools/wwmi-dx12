@@ -27,7 +27,7 @@ bool StageMesh::Ask(uint32_t mesh, const CmdState& drawn, const Mira::StageVerti
     job->mesh = mesh;
     job->form = form;
     job->ranges = std::move(ranges);
-    const auto take = [](Stream& s, const BufferBind& from, uint32_t stride) {
+    const auto take = [](Stream& s, const BoundBuffer& from, uint32_t stride) {
         s.res = from.res;
         s.va = from.va;
         s.stride = stride;

@@ -38,18 +38,21 @@ HooksStats g_hooks_stats;
 
 ResourceTracker g_resources;
 
-void ResourceTracker::Add(uint64_t va, const ResInfo& info, uint64_t res)
+void ResourceTracker::Add(uint64_t va, uint64_t bytes, ID3D12Resource* res)
 {
     std::lock_guard lock(mutex_);
-    at_va_[va] = info;
-    va_of_[res] = va;
+    at_va_.insert_or_assign(va, Buffer{ bytes, res });
+    va_of_[reinterpret_cast<uint64_t>(res)] = va;
+    changed_.fetch_add(1, std::memory_order_release);
 }
 
 void ResourceTracker::ForgetAt(uint64_t va, uint64_t res)
 {
     std::lock_guard lock(mutex_);
-    at_va_.erase(va);
+    if (const auto i = at_va_.find(va); i != at_va_.end() && i->second.res == reinterpret_cast<ID3D12Resource*>(res))
+        at_va_.erase(i);
     va_of_.erase(res);
+    changed_.fetch_add(1, std::memory_order_release);
 }
 
 bool ResourceTracker::Forget(uint64_t res, uint64_t* va, uint32_t* size)
@@ -59,15 +62,46 @@ bool ResourceTracker::Forget(uint64_t res, uint64_t* va, uint32_t* size)
     if (it == va_of_.end()) return false;
     if (va) *va = it->second;
     auto vi = at_va_.find(it->second);
-    if (size) *size = vi != at_va_.end() ? vi->second.size : 0;
-    at_va_.erase(it->second);
+    if (size) *size = vi != at_va_.end() ? (uint32_t)vi->second.bytes : 0;
+    if (vi != at_va_.end() && vi->second.res == reinterpret_cast<ID3D12Resource*>(res)) at_va_.erase(vi);
     va_of_.erase(it);
+    changed_.fetch_add(1, std::memory_order_release);
     return true;
+}
+
+ID3D12Resource* ResourceTracker::Holding(uint64_t va, uint64_t* offset) const
+{
+    struct Seen {
+        uint64_t changed = 0;
+        uint64_t begin = 0;
+        Buffer buffer{};
+    };
+    thread_local Seen t_seen[8];
+    thread_local unsigned t_next = 0;
+    const uint64_t changed = changed_.load(std::memory_order_acquire);
+    for (const Seen& s : t_seen)
+        if (s.changed == changed && va - s.begin < s.buffer.bytes) {
+            *offset = va - s.begin;
+            return s.buffer.res;
+        }
+    std::shared_lock lock(mutex_);
+    auto i = at_va_.upper_bound(va);
+    if (i == at_va_.begin()) return nullptr;
+    --i;
+    if (va - i->first >= i->second.bytes) return nullptr;
+    t_seen[t_next++ % std::size(t_seen)] = { changed_.load(std::memory_order_relaxed), i->first, i->second };
+    *offset = va - i->first;
+    return i->second.res;
+}
+
+ID3D12Resource* GameBufferAt(uint64_t va, uint64_t* offset)
+{
+    return g_resources.Holding(va, offset);
 }
 
 bool ResourceTracker::Live(uint64_t res) const
 {
-    std::lock_guard lock(mutex_);
+    std::shared_lock lock(mutex_);
     return va_of_.find(res) != va_of_.end();
 }
 
@@ -103,7 +137,7 @@ bool ResourceTracker::ViewedLive(const ResInfo& ri) const
 
 bool ResourceTracker::VaOf(uint64_t res, uint64_t* va) const
 {
-    std::lock_guard lock(mutex_);
+    std::shared_lock lock(mutex_);
     auto vi = va_of_.find(res);
     if (vi == va_of_.end()) return false;
     *va = vi->second;
@@ -112,34 +146,34 @@ bool ResourceTracker::VaOf(uint64_t res, uint64_t* va) const
 
 bool ResourceTracker::InfoOf(uint64_t res, ResInfo* out) const
 {
-    std::lock_guard lock(mutex_);
+    std::shared_lock lock(mutex_);
     auto vi = va_of_.find(res);
     if (vi == va_of_.end()) return false;
     auto ri = at_va_.find(vi->second);
     if (ri == at_va_.end()) return false;
-    *out = ri->second;
+    *out = InfoOf(ri->first, ri->second);
     return true;
 }
 
 bool ResourceTracker::AtVa(uint64_t va, ResInfo* out) const
 {
-    std::lock_guard lock(mutex_);
+    std::shared_lock lock(mutex_);
     auto si = at_va_.find(va);
     if (si == at_va_.end()) return false;
-    *out = si->second;
+    *out = InfoOf(si->first, si->second);
     return true;
 }
 
 uint32_t ResourceTracker::SizeAtVa(uint64_t va) const
 {
-    std::lock_guard lock(mutex_);
+    std::shared_lock lock(mutex_);
     auto it = at_va_.find(va);
-    return it != at_va_.end() ? it->second.size : 0;
+    return it != at_va_.end() ? (uint32_t)it->second.bytes : 0;
 }
 
 size_t ResourceTracker::BufferCount() const
 {
-    std::lock_guard lock(mutex_);
+    std::shared_lock lock(mutex_);
     return va_of_.size();
 }
 
@@ -240,7 +274,7 @@ void on_init_resource(
             uint64_t va = d3d12_res->GetGPUVirtualAddress();
             if (va != 0) {
                 g_hooks_stats.init_res_buf.fetch_add(1, std::memory_order_relaxed);
-                g_resources.Add(va, { (uint32_t)desc.buffer.size, d3d12_res, va }, res.handle);
+                g_resources.Add(va, desc.buffer.size, d3d12_res);
             }
         }
     } else if (desc.type == resource_type::texture_2d) {

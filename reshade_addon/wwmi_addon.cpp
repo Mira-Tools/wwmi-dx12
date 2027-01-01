@@ -8,6 +8,7 @@
 #include "mods/game_cb_reader.h"
 #include "mods/layout_registry.h"
 #include "hooks/pipeline_registry.h"
+#include "hooks/bind_calls.h"
 #include "hooks/cmd_bind_hooks.h"
 #include "hooks/command_list_registry.h"
 #include "hooks/compute_restore.h"
@@ -373,11 +374,9 @@ static void RegisterEvents()
     reshade::register_event<reshade::addon_event::build_acceleration_structure>(
         OWN_DEVICE(HP(build_acceleration_structure))); // RT ACTIVE + the game's RT work in the pin's tallies
     reshade::register_event<reshade::addon_event::dispatch_rays>(OWN_DEVICE(HP(dispatch_rays)));
-    reshade::register_event<reshade::addon_event::push_descriptors>(OWN_DEVICE(HP(push_descriptors)));
     reshade::register_event<reshade::addon_event::push_constants>(
         OWN_DEVICE(HP(push_constants))); // root constants, for putting the game's signature back
-    reshade::register_event<reshade::addon_event::bind_vertex_buffers>(OWN_DEVICE(HP(bind_vertex_buffers)));
-    reshade::register_event<reshade::addon_event::bind_index_buffer>(OWN_DEVICE(HP(bind_index_buffer)));
+    BindCalls::Register();
     reshade::register_event<reshade::addon_event::bind_render_targets_and_depth_stencil>(
         OWN_DEVICE(HP(bind_render_targets)));
     // The game's non-PSO state, so IssueDraw can restore what it overwrites (their CommandList.cpp:2385).
@@ -583,6 +582,7 @@ extern "C" __declspec(dllexport) void AddonUninit(HMODULE addon_module, HMODULE)
     DebugPipe::Shutdown();
     MiraDx12::Shutdown();
     StopWorkers();
+    BindCalls::GiveBack();
     CrashHandler::Uninstall(); // the process's previous filter comes back before this code is unmapped
     reshade::unregister_addon(addon_module);
 }

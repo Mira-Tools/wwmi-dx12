@@ -87,6 +87,7 @@ exit /b 0</Command>
     <ClCompile Include="reshade_addon\mods\shader_alias.cpp" />
     <ClCompile Include="reshade_addon\hooks\pipeline_registry.cpp" />
     <ClCompile Include="reshade_addon\hooks\rt_block_hooks.cpp" />
+    <ClCompile Include="reshade_addon\hooks\bind_calls.cpp" />
     <ClCompile Include="reshade_addon\hooks\cmd_bind_hooks.cpp" />
     <ClCompile Include="reshade_addon\hooks\command_list_registry.cpp" />
     <ClCompile Include="reshade_addon\hooks\compute_restore.cpp" />
