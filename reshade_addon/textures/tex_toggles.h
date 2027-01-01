@@ -63,6 +63,12 @@ inline unsigned TexBudgetMb(int step) // 0 = no per-mod ceiling
 {
     return step >= kTexBudgetFirstSize && step < kTexBudgetSteps ? 1024u >> (step - kTexBudgetFirstSize) : 0u;
 }
+// The side the loader is held to when a texture is to come in at `side` or less (0 = as stored) and mod textures at
+// `limit` or less (A53; 0 = no limit).
+inline unsigned TexSideWithin(unsigned side, unsigned limit)
+{
+    return !side ? limit : !limit ? side : side < limit ? side : limit;
+}
 inline bool TexCollects(int step) // the collector (tex_gc) runs
 {
     return step >= 1 && step < kTexBudgetSteps;

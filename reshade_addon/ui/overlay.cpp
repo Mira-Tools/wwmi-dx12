@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -526,6 +527,17 @@ bool OverlayPanel::DrawMaster()
         g_settings.Save(L"tex_distance", g_settings.tex_distance);
     NHint("Mod textures go a size down when the game's do, further from the camera. Saves video memory. Needs "
           "Balanced, Mods first or a size on A19.");
+    {
+        const int* const at = std::find(std::begin(kTexMaxSizes), std::end(kTexMaxSizes), g_settings.tex_max_size);
+        int step = at == std::end(kTexMaxSizes) ? 0 : (int)(at - std::begin(kTexMaxSizes));
+        const std::string name = kTexMaxSizes[step] ? std::to_string(kTexMaxSizes[step]) : "Off";
+        if (NSliderInt("A53", "Largest side of a mod texture", &step, 0, (int)std::size(kTexMaxSizes) - 1, name.c_str())) {
+            g_settings.tex_max_size = kTexMaxSizes[(std::clamp)(step, 0, (int)std::size(kTexMaxSizes) - 1)];
+            g_settings.Save(L"tex_max_size", g_settings.tex_max_size);
+        }
+        NHint("Larger textures load from a smaller size in their file: less video memory, faster loading. A file "
+              "without smaller sizes loads whole. Needs A12. Takes effect after F10.");
+    }
     if (NCheckbox("A16", "Mod buffers in video memory", &MigotoPort::g_buffers_in_vram))
         g_settings.Save(L"buffers_in_vram", MigotoPort::g_buffers_in_vram);
     NHint("Off: system memory, for cards short on video memory; slower with large mods. Takes effect at the next "

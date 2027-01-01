@@ -485,6 +485,7 @@ void PerfMonitor::WriteReport(FILE* f, double seconds) const
     std::fprintf(f, "  A6 Hide character outlines: %s\n", OnOff(g_settings.hide_char_outlines));
     std::fprintf(f, "  A50 Character outline width: %d%%\n", g_settings.char_outline_width);
     std::fprintf(f, "  A51 Game interface hidden: %s\n", OnOff(g_hud_hide.On()));
+    std::fprintf(f, "  A53 Largest side of a mod texture: %d\n", g_settings.tex_max_size);
     std::fprintf(f, "  A12 Mod textures in the background: %s\n", OnOff(g_settings.background_loading));
     std::fprintf(f, "  A13 Look-alike texture matches: %s\n", OnOff(g_settings.texlod_resemblance));
     std::fprintf(f, "  A14 Texture match cache: %s\n", OnOff(g_settings.texlod_cache));

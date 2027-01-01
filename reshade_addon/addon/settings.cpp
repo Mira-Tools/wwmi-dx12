@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <cwchar>
+#include <iterator>
 #include "../migoto/port_api.h"
 #include "../textures/tex_toggles.h"
 
@@ -27,6 +28,8 @@ void AddonSettings::Load(const std::wstring& path)
         (std::clamp)(Int(L"outline_width", 100), kOutlineWidthStep, kOutlineWidthMax) / kOutlineWidthStep * kOutlineWidthStep;
     hud_key_name = String(L"hud_key");
     hud_key = hud_key_name.empty() ? 0 : (std::max)(PortApi::KeyOf(hud_key_name.c_str()), 0);
+    tex_max_size = Int(L"tex_max_size", 0);
+    if (std::find(std::begin(kTexMaxSizes), std::end(kTexMaxSizes), tex_max_size) == std::end(kTexMaxSizes)) tex_max_size = 0;
     match_weather = Int(L"match_weather", 0) != 0;
     weather_transition_s = (std::clamp)(Int(L"weather_transition", kWeatherTransitionDefault), kWeatherTransitionMin, kWeatherTransitionMax);
     shader_regex = Int(L"shader_regex", 0) != 0;

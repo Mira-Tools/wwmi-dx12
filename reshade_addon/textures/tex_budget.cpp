@@ -366,7 +366,8 @@ void TexBudget::Fit()
                 ++from_mips;
             if (mipped)
                 x.t.load.maxsize =
-                    x.want ? (unsigned)((std::max)(x.stored.width, (UINT64)x.stored.height) >> x.want) : 0;
+                    TexSideWithin(x.want ? (unsigned)((std::max)(x.stored.width, (UINT64)x.stored.height) >> x.want) : 0,
+                        (unsigned)g_settings.tex_max_size);
             planned_[x.t.load.fq_name] = Lowered{ x.stored, x.want, nullptr };
             orders.push_back({ std::move(x.t), shift, at(x, x.want), false, from_file });
             x.t.res = nullptr;

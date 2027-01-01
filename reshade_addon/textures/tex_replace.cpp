@@ -14,6 +14,7 @@
 #include <d3d11.h>
 #include <algorithm>
 #include "../addon/addon.h"
+#include "../addon/settings.h"
 #include "tex_place.h"
 #include "tex_dangling.h"
 
@@ -159,14 +160,14 @@ void TexReplace::StartPass(Pass p)
             const bool half = halved_.count(t.load.fq_name) != 0;
             bool keep = !client_ || !client_->Owns(t.load.fq_name);
             switch (p) {
-            case Pass::Same: t.load.maxsize = half ? side : 0; break;
+            case Pass::Same: t.load.maxsize = half ? side : (unsigned)g_settings.tex_max_size; break;
             case Pass::Half:
                 keep = keep && !half && HalvesCleanly(rd);
                 t.load.maxsize = side / 2;
                 break;
             case Pass::Full:
                 keep = keep && half;
-                t.load.maxsize = 0;
+                t.load.maxsize = (unsigned)g_settings.tex_max_size;
                 break;
             default: keep = false;
             }

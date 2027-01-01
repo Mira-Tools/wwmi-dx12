@@ -1,4 +1,5 @@
 #include "tex_defer.h"
+#include "tex_toggles.h"
 #include "../instrumentation/diag_gate.h"
 #include "../addon/settings.h"
 #include "../mods/character_recognition.h"
@@ -83,6 +84,7 @@ bool TexDefer::Offer(const PortApi::DeferredTexture& t, void* user)
             if (back->second.gen == gen) job.tex.maxsize = back->second.maxsize;
             self->returns_.erase(back);
         }
+        job.tex.maxsize = TexSideWithin(job.tex.maxsize, (unsigned)g_settings.tex_max_size);
         self->queue_.push_back(std::move(job));
         if (!self->thread_.joinable()) self->thread_ = std::thread(&TexDefer::Run, self);
     }
@@ -153,7 +155,7 @@ void TexDefer::Run()
         }
         const double ms = 1000.0 / (double)f.QuadPart;
         logger::write(
-            "TEXDEFER '%ls'%s: loaded %u of %zu texture(s), %u of them asked for at the size they were let go at, "
+            "TEXDEFER '%ls'%s: loaded %u of %zu texture(s), %u of them asked for below their stored size, "
             "in %.0f ms, %.0f ms of it under the engine lock (longest texture %.0f ms)%s",
             namespaces.front().c_str(), namespaces.size() > 1 ? " and others" : "", made, batch.size(), smaller,
             (double)(t1.QuadPart - t0.QuadPart) * ms, (double)locked * ms, (double)longest * ms,
