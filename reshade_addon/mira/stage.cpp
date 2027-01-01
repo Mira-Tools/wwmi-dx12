@@ -16,6 +16,7 @@
 #include "../mods/game_cb_reader.h"
 #include "../mods/layout_registry.h"
 #include "../shapekeys/shapekey_chain.h"
+#include "Mira/Camera.h"
 #include "Mira/SettingsFiles.h"
 #include "Mira/Stage.h"
 #include "Mira/StageHost.h"
@@ -387,6 +388,9 @@ uint32_t StageStep()
         Mira::StageReload();
     }
     Host& h = *g_host;
+    // Also while the stage is switched off, when nothing below comes to StageLeads, which does the same.
+    static bool s_posed = false;
+    if (s_posed != Mira::Camera::HoldsPose()) h.director->hold(s_posed = !s_posed);
     const Clock::time_point now = Clock::now();
     const double seconds = std::chrono::duration<double>(now - h.stepped).count();
     h.stepped = now;

@@ -537,6 +537,50 @@ void TestDance(bool hardware)
     CHECK(Command({ "off" }).empty());
     frame();
     CHECK(!(MiraDx12::g_watch.load() & MiraDx12::kWatchStage));
+
+    // Everybody stands still, with the stage switched off: every pass, and what it has for last frame's.
+    for (int i = 0; i < 5; ++i) frame();
+    game.copies = true;
+    Mira::Stage()->hold(true);
+    for (int i = 0; i < 4; ++i) frame();
+    CHECK(MiraDx12::g_watch.load() & MiraDx12::kWatchStage);
+    game.Step();
+    auto posed = game.Seen();
+    CHECK(game.swapped == draws());
+    Frame(gpu);
+    const auto apart = [&](std::vector<float>& now, const Actor& a, uint32_t pass, uint32_t which) {
+        float most = 0;
+        for (uint32_t v = 0; v < a.mesh->Vertices(); ++v)
+            for (uint32_t k = 0; k < 3; ++k)
+                most = (std::max)(most, std::abs(game.At(posed, 0, a)[v * 6 + k] - game.At(now, pass, a)[v * 6 + which * 3 + k]));
+        return most;
+    };
+    for (int i = 0; i < 60; ++i) frame();
+    MiraDx12::TakeStageCost();
+    float gone = 0;
+    for (int i = 0; i < 10; ++i) {
+        game.Step();
+        CHECK(!game.wrong && game.swapped == draws());
+        all = game.Seen();
+        for (const Actor& a : game.actors) {
+            for (uint32_t pass = 0; pass <= kImagePass; ++pass) CHECK(apart(all, a, pass, 0) == 0);
+            for (uint32_t pass = 0; pass < kImagePass; ++pass) CHECK(apart(all, a, pass, 1) == 0);
+            gone = (std::max)(gone, dancing(all, a, 0));
+        }
+        Frame(gpu);
+    }
+    cost = MiraDx12::TakeStageCost();
+    printf("  four stand still while the game goes on by %.1f cm: %.1f tables read and %.1f written in %.1f us a frame\n",
+        gone, cost.tables / 10., cost.written / 10., cost.us / 10);
+    CHECK(gone > 1 && !cost.tables && !cost.written);
+    Mira::Stage()->hold(false);
+    frame();
+    game.Step();
+    all = game.Seen();
+    for (const Actor& a : game.actors) CHECK(dancing(all, a, 0) < .01f && apart(all, a, 0, 1) == 0);
+    Frame(gpu);
+    for (int i = 0; i < 3; ++i) frame();
+    CHECK(!(MiraDx12::g_watch.load() & MiraDx12::kWatchStage) && !game.swapped);
     MiraDx12::StageShutdown();
     CHECK(Command({ "status" }) == "error not_ready");
 }
