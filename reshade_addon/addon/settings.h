@@ -18,6 +18,7 @@ struct AddonSettings {
     int char_outline_width = 100; // A50: that pass at this percent of the game's width, in kOutlineWidthStep steps
     int hud_key = 0; // the key that hides and shows the game's interface (A51, hud/hud_hide.h); 0 = none
     std::wstring hud_key_name; // ... as the ini names it
+    bool rt_textures = false; // A52: with ray tracing on, all but mod meshes goes on; off: the add-on stops, as ever
     int tex_max_size = 0; // A53: the longest edge of a mod texture, a kTexMaxSizes value; 0 = no limit
     bool match_weather = false; // A27: matcap mods show in rain and in water only (rabbitfx/weather_follow.h)
     int weather_transition_s = kWeatherTransitionDefault; // A28

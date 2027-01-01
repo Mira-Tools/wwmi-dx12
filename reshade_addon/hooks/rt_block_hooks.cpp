@@ -2,6 +2,7 @@
 #include "../addon_common.h"
 #include "rt_block_hooks.h"
 #include "../addon/addon.h"
+#include "../addon/settings.h"
 #include "../core/frame_clock.h"
 #include "../core/log.h"
 #include "../instrumentation/removal_pin.h"
@@ -11,8 +12,19 @@
 
 static void RtBlockWithoutModule()
 {
-    if (RtModulePresent() || g_addon.rt_blocked.load(std::memory_order_relaxed) || g_addon.rt_blocked.exchange(true))
+    if (RtModulePresent() || g_addon.rt_blocked.load(std::memory_order_relaxed) ||
+        g_addon.meshes_off.load(std::memory_order_relaxed))
         return;
+    if (g_settings.rt_textures) {
+        // With ray tracing the game skins characters in a compute pass and draws them from its output: a mod's mesh
+        // would need that pass's bones. Textures and what else a mod does to the game's own meshes need nothing.
+        if (!g_addon.meshes_off.exchange(true))
+            logger::report("RT TEXTURES: the game is ray tracing -- mods that bring a mesh are off until the game "
+                           "restarts, the others go on (rt_textures=1, frame %u)",
+                g_frame_id);
+        return;
+    }
+    if (g_addon.rt_blocked.exchange(true)) return;
     logger::report(
         "RT BLOCK: the game is ray tracing and this build has no RT module -- the addon is off until the game "
         "restarts (frame %u). Turn ray tracing off in the game's graphics settings.",

@@ -513,6 +513,8 @@ struct BufferResourceInfo {
 };
 bool GetBufferResource(const wchar_t* fq_name, BufferResourceInfo* out);
 size_t BufferInitialData(const wchar_t* fq_name, void* out, size_t cap);
+// While `off` answers true for a namespace, its [TextureOverride] sections select no texture, as with $mod_enabled = 0.
+void SetTexturesOff(bool (*off)(const std::wstring& ns));
 // A text buffer [Resource] holds this from its next use on, whatever its ini gave it.
 bool SetBufferText(const wchar_t* fq_name, const char* text);
 float EngineTime(); // the ini's `time`

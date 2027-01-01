@@ -64,7 +64,8 @@ engine with the game in **DirectX 12**, on the WWMI folder and mods you already 
 
 ## What it can't do yet
 
-- **Ray tracing** - with it on, the add-on switches itself off and says so
+- **Ray tracing** - with it on, the add-on switches itself off and says so. An option (Beta features) keeps
+  the mods going that change textures or the interface and bring no mesh of their own
 
 ## Why DirectX 12
 
@@ -149,6 +150,7 @@ Hover over a setting in the window for more about it, where available.
 | dHash texture filters (WWMI 1.2.2) | on by default: mods made with WWMI 1.2.2's texture filters get their textures; off: those mods keep the game's textures. Saved to `wwmi_dx12.ini` |
 | Background work at low priority | on by default: shader patching, texture matching and the outline check give way to the game's threads, for fewer stutters when new enemies or effects appear; their results arrive a little later. Saved to `wwmi_dx12.ini` |
 | Clear caches at next launch | rebuilds saved shader patches and the texture matches learned in play; the shipped matches are taken in again. Try it if mods look wrong after an update |
+| Mod textures with ray tracing on (Beta features) | off by default: with ray tracing on, all mods are off until the game restarts. On: only mods that bring a mesh are, with their textures and shape keys; the others go on. Reflections may show the game's own textures. Saved to `wwmi_dx12.ini` as `rt_textures` |
 | Local character lighting (Beta features) | beta, off by default: lamps, lanterns, spotlights and fires light characters as they light the scenery around them; ray tracing is not needed. Characters don't cast shadows from these lamps. Local lighting brightness, shown while it is on, sets how strong (100% by default). Saved to `wwmi_dx12.ini` |
 | Matcap mods follow rain and water (Beta features) | beta, off by default: matcap mods (oil, wet looks) show only in rain and while moving through water or floating, and fade out after. Weather transition (1 to 180 s, 60 by default) sets how long the look takes to come with rain and to go. Saved to `wwmi_dx12.ini` |
 | Mods that change game shaders (Beta features) | in progress, off by default: applies mods that change the game's own shaders (ShaderRegex). Turn it on at your own risk; it can cost some FPS. Saved to `wwmi_dx12.ini` |

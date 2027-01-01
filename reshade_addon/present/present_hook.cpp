@@ -176,6 +176,16 @@ void FrameStepper::OnPresent(command_queue* queue, swapchain* sc)
             notice_until_ = ~0ull;
         }
     }
+    if (g_addon.meshes_off && !textures_off_) { // their textures are made for their meshes
+        textures_off_ = true;
+        PortApi::SetTexturesOff([](const std::wstring& ns) {
+            for (size_t i = 0; i < Mods().Count(); ++i)
+                if (_wcsicmp(Mods().At(i).wcl_ns.c_str(), ns.c_str()) == 0) return true;
+            return false;
+        });
+        ModSetRef set_ref;
+        g_tex_place.SelectAgain("ray tracing is on");
+    }
     if (g_settings.hud_key || g_hud_hide.On()) { // A51
         static bool s_hud = false;
         const bool hud = g_settings.hud_key && GameKeyDown(g_settings.hud_key);

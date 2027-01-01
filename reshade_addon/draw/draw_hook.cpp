@@ -210,7 +210,7 @@ bool on_draw_indexed_body(command_list* cmd_list, uint32_t index_count, uint32_t
 
     if (Comps().Loaded()) {
         const int hit = Comps().SlotOf(first_index, index_count);
-        if (hit >= 0 && Comps().At(hit).hide) {
+        if (hit >= 0 && Comps().At(hit).hide && !g_addon.meshes_off.load(std::memory_order_relaxed)) {
             t_x23_hidden = 1;
             return true;
         }
@@ -219,6 +219,7 @@ bool on_draw_indexed_body(command_list* cmd_list, uint32_t index_count, uint32_t
     DrawOverrideScope overrides;
     if (overrides.Run(cmd_list, d3d12_cl, vs_hash, args.Info())) return true;
     if (RunSmallMeshOverrides(args)) return true;
+    if (g_addon.meshes_off.load(std::memory_order_relaxed)) return false;
 
     if (const std::optional<bool> r = ClaimDraw(ctx)) return *r;
     MergedComp*& mc = ctx.claim.mc;

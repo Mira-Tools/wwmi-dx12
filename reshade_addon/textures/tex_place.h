@@ -20,6 +20,7 @@ public:
     void SnapshotSelections(const wchar_t* ns);
     void SnapshotsMove(const std::unordered_map<int, int>& index_to); // store indices of replaced textures
     void RetryMissed(const char* why, bool quiet_if_none = false);
+    void SelectAgain(const char* why); // every slot given back, then each texture's section asked anew
     void RestampOnVarChange(); // Present, between their [Present] passes
     void RetryMissedBetweenPasses(const char* why); // at the next frame's [Present] passes
     void RunRetryBetweenPasses(); // Present, between their [Present] passes

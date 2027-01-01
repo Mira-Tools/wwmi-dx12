@@ -240,6 +240,21 @@ void TexPlacement::RetryMissed(const char* why, bool quiet_if_none)
             held.size(), swapped);
 }
 
+void TexPlacement::SelectAgain(const char* why)
+{
+    g_stamps.UnstampAll(HoldForRetry);
+    {
+        std::unique_lock l(sel_snap_mutex_);
+        sel_snap_.clear();
+    }
+    {
+        std::lock_guard l(missed_mutex_);
+        queued_.clear();
+        queued_n_.store(0, std::memory_order_release);
+    }
+    RetryMissed(why);
+}
+
 void TexPlacement::SnapshotSelections(const wchar_t* ns)
 {
     if (!ns || !*ns) return;

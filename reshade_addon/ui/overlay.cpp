@@ -569,6 +569,11 @@ bool OverlayPanel::DrawMaster()
             (double)t.bytes / kMiB, t.loads, t.let_go);
     ImGui::SeparatorText("Beta features");
     ImGui::Indent();
+    if (NCheckbox("A52", "Mod textures with ray tracing on", &g_settings.rt_textures))
+        g_settings.Save(L"rt_textures", g_settings.rt_textures);
+    NHint("Off: with ray tracing on, all mods are off. On: mods that only change textures or the interface keep "
+          "working; those that bring a mesh are off, and reflections show the game's own textures.");
+    if (g_addon.meshes_off) ImGui::TextColored({ 1, 1, 0, 1 }, "  Ray tracing is on: mods with a mesh are off.");
     if (NCheckbox("A48", "Local character lighting", &g_settings.char_lights))
         g_settings.Save(L"char_lights", g_settings.char_lights);
     NHint("Lamps, lanterns and fires light characters as they light the scenery around them; the game leaves "

@@ -674,14 +674,19 @@ bool SelectsResource(TextureOverride* to)
     return sel;
 }
 
+bool (*g_textures_off)(const std::wstring& ns) = nullptr; // SetTexturesOff; under EngineLock
+bool g_textures_off_new = false;
+
 bool ModSwitchedOff(const TextureOverride* to)
 {
     static std::unordered_map<const TextureOverride*, const float*> s_switch;
     static unsigned s_gen = ~0u;
+    static const float kOff = 0.f;
     const unsigned gen = LoadGeneration();
-    if (gen != s_gen) {
+    if (gen != s_gen || g_textures_off_new) {
         s_switch.clear();
         s_gen = gen;
+        g_textures_off_new = false;
     }
     auto it = s_switch.find(to);
     if (it == s_switch.end()) {
@@ -690,12 +695,14 @@ bool ModSwitchedOff(const TextureOverride* to)
         const size_t a = sec.find(L'\\');
         const size_t b = sec.rfind(L'\\');
         if (a != std::wstring::npos && b != std::wstring::npos && b > a) {
-            std::wstring key = L"$\\" + sec.substr(a + 1, b - a - 1) + L"\\mod_enabled";
+            const std::wstring ns = sec.substr(a + 1, b - a - 1);
+            std::wstring key = L"$\\" + ns + L"\\mod_enabled";
             for (auto& ch : key) ch = (wchar_t)towlower(ch);
             auto vi = command_list_globals.find(key);
             if (vi != command_list_globals.end()) v = &vi->second.fval;
+            if (g_textures_off && g_textures_off(ns)) v = &kOff;
         }
-        if (v) MigotoPort::g_selection_watch.WatchVar(v);
+        if (v && v != &kOff) MigotoPort::g_selection_watch.WatchVar(v);
         it = s_switch.emplace(to, v).first;
     }
     return it->second && *it->second == 0.f;
@@ -998,6 +1005,14 @@ void ListRunsReport(FILE* f, int frames)
         std::fprintf(f, "  %8.3f %8.1f  %ls%s\n", (double)r.ns / 1e6 * per, r.runs * per, r.name.c_str(),
             r.post ? " (post)" : "");
     }
+}
+
+void SetTexturesOff(bool (*off)(const std::wstring& ns))
+{
+    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    g_textures_off = off;
+    g_textures_off_new = true;
+    MigotoPort::g_selection_watch.BumpInputs();
 }
 
 ID3D12Resource* SelectTextureOverride(uint32_t texture_hash, bool* cacheable)

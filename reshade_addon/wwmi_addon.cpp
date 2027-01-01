@@ -547,10 +547,12 @@ extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon_module, HMODULE)
     g_uid_hide.follow_mod = g_settings.Int(L"hide_uid", -1) == -1;
     PortApi::EnableShaderRegex(g_settings.shader_regex, g_settings.Int(L"shader_regex", -1) == -1);
     ::logger::write(
-        "Config: decensor=%d hide_uid=%d hide_char_outlines=%d lod_resemblance=%d lod_cache=%d seed_retractions=%d "
+        "Config: decensor=%d hide_uid=%d hide_char_outlines=%d outline_width=%d hud_key=%d rt_textures=%d "
+        "tex_max_size=%d lod_resemblance=%d lod_cache=%d seed_retractions=%d "
         "buffers_in_vram=%d tex_mod_budget=%s tex_distance=%d shapekey_game_batches=%d texture_filters=%d "
         "workers_low_priority=%d shader_regex=%d char_lights=%d",
         (int)g_settings.decensor, (int)g_settings.hide_uid, (int)g_settings.hide_char_outlines,
+        g_settings.char_outline_width, g_settings.hud_key, (int)g_settings.rt_textures, g_settings.tex_max_size,
         (int)g_settings.texlod_resemblance, (int)g_settings.texlod_cache, (int)g_settings.seed_retractions,
         (int)MigotoPort::g_buffers_in_vram,
         TexBudgetName(g_settings.tex_mod_budget), (int)g_settings.tex_distance, (int)g_sk_toggles.game_batches,

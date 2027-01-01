@@ -10,6 +10,8 @@ struct Addon {
     std::atomic<bool> disabled{ false }; // every hot handler early-outs: A/B against vanilla
     std::atomic<bool> original{ false }; // WWMI's show_original is held: no draw, dispatch or texture is a mod's
     std::atomic<bool> rt_blocked{ false }; // the game ray traces and this build has no RT module: off until restart
+    // The game ray traces and rt_textures (A52) is on: mods that bring a mesh are left out, the rest goes on.
+    std::atomic<bool> meshes_off{ false };
     std::atomic<bool> faulted{ false }; // a guarded handler faulted (crash_handler.cpp): off until restart
     std::wstring cso_dir; // where our compiled shaders live
     std::wstring shader_cache_dir; // patched shaders kept across launches; empty = no cache

@@ -9,7 +9,12 @@
     "Reload shader pairs on F10, cache matching decisions and release old override and shape key indexes",
     "Translate texture-gated pixel discards on demand and match only shader stages used by the loaded rules",
     "Publish menu detection from the verified backdrop and follow the full HideUI v37 UID preset when A5 is unset",
-    "Gate Denia star intensity from the two bound skin atlases by following the animated RGB and power instructions in DXIL"
+    "Gate Denia star intensity from the two bound skin atlases by following the animated RGB and power instructions in DXIL",
+    "Keep the game's bindings, layouts and descriptor copies where a draw can read them without locks or driver calls, and measure it with a frame bench on WARP",
+    "Load a mod's mesh buffers when its character appears and let them go by a budget after it is gone",
+    "Read the texture looks through a file mapping and free the shared readback buffer when it is idle",
+    "Answer WWMI's guide, compatibility and message keys, its show_original and wipe_user_config, and rewrite its guides for DirectX 12",
+    "Offer a key that hides the interface, an outline width, a texture size limit and mod textures with ray tracing on"
   ],
   "validation": "Release build with offline shader, draw and WARP regression tests in qaqr/tests. Game loading and rendering are unverified."
 }
