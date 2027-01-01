@@ -49,6 +49,7 @@
 #include "../mods/mod_set.h"
 #include "../mira/mira.h"
 #include "Mira/Keys.h"
+#include "Mira/Perf.h"
 #include "../draw/draw_sectex.h"
 #include "../rabbitfx/weather_follow.h"
 
@@ -330,6 +331,7 @@ void FrameStepper::FrameEnd(command_queue* queue)
     if (!g_frames.game_frame_submitted.exchange(false, std::memory_order_relaxed)) return;
     g_frames.frame_end_step_ms.store(GetTickCount64(), std::memory_order_relaxed);
     g_frames.frame_end_stepped.store(true, std::memory_order_relaxed);
+    const Mira::Perf::Timer timer(Mira::Perf::Stage::Present, false); // the present itself is the frame's one call
 #ifdef WWMI_DEBUG
     if (g_present_log.left.load(std::memory_order_relaxed) > 0)
         logger::report("FRAMEEND step f=%u tid=%lu queue=%p draws=%u", g_frame_id, GetCurrentThreadId(),

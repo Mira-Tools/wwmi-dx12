@@ -15,6 +15,7 @@
 #include "../core/log.h"
 #include "../mira/engine/media_port.h"
 #include "Mira/KnownCast.h"
+#include "Mira/Perf.h"
 
 #include <algorithm>
 #include <atomic>
@@ -119,7 +120,7 @@ std::string CostKindName(CommandListCommand* c)
 bool TheirHooksIdle()
 {
     return g_own_command_run && !G->analyse_frame && gLogVerbosity < LogVerbosity::DEBUG &&
-        Profiling::mode == Profiling::Mode::NONE;
+        Profiling::mode == Profiling::Mode::NONE && !Mira::Perf::Sampling();
 }
 
 // The variables of the expressions of every command, one after the other, while the scripts are loaded.

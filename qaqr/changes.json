@@ -34,6 +34,7 @@
     "With no_fade in mira-camera.ini, characters stay whole when the camera comes close to them, always or only while the free camera flies, with and without the decensor and RabbitFX; what a skill, a dissolve or a fixed opacity hides stays hidden",
     "A key of the free camera keeps every character on screen in its pose, face and replaced models included, until it is pressed again",
     "Switch single Mods off and on from a tool, or one for another, while the game goes on: textures, meshes, skeletons and shader changes go and come between two frames, what a Mod needs is loaded before it shows, and no picture is half of each (pack, mira-packs.ini)",
+    "Tell a tool what the add-on and each Mod take of the processor in each frame, and for what, with frame times and video memory (perf)",
     "Find out which shape keys of a dancer's face show an expression by reading them back from the card, where no faces.ini tells, and keep what a tool confirms or rejects",
     "Move the dancers before the scripts run, so that a [NativeMotionClock] section and the camera have the time of the picture that is shown",
     "Change the game's own weather, picture, effects, interface, voices and close-ups, and put doubles and other characters beside the player's for dances, with mira-game.ini in the WWMI folder",

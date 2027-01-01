@@ -41,7 +41,7 @@ function Run([string]$name, [string]$which, [string]$ini, [string]$with) {
         -Image "$pictures/$name" -Json $json | Out-Null
     $r = (Get-Content $json -Raw | ConvertFrom-Json).runs[0]
     $log = "$Stage/Client/Binaries/Win64/wwmi_dx12_addon.log"
-    [pscustomobject]@{ hash = $r.image; hashes = $r.hashes; back = "$pictures/$name-back.bmp"; image = "$pictures/$name-0.bmp"
+    [pscustomobject]@{ hash = $r.image; hashes = $r.hashes; answers = $r.answers; back = "$pictures/$name-back.bmp"; image = "$pictures/$name-0.bmp"
         log = if (Test-Path $log) { Get-Content $log -Raw } else { '' } }
 }
 function Check([string]$what, [bool]$ok) {
@@ -148,6 +148,24 @@ if (Wanted 'packs') {
         $gone = Run 'packs-gone' $Addon '' "$with --outfits Other --alone --switch 150 --switch 250"
         Compare-Pictures "one and the game's own ($threads thread(s))" $gone $one $none
     }
+}
+if (Wanted 'perf') {
+    # A tool has the costs measured for a while. The bench draws 400 times, 90 times for characters, and dispatches 40
+    # times a frame, and every character's draw is two of its mod's or more.
+    $plain = Run 'plain' $Addon '' '--warm 300 --frames 300'
+    $asked = Run 'asked' $Addon '' '--warm 300 --frames 300 --ask 150:perf --ask 590:perf'
+    $p = $asked.answers[1]
+    $s = $p.stages
+    Check "the draws of a frame are counted ($($s.draws.calls)), and the dispatches ($($s.dispatches.calls))" (
+        $s.draws.calls -ge 490 -and $s.dispatches.calls -ge 40 -and [Math]::Abs($s.present.calls - 1) -lt 0.1)
+    Check "they take time: $($s.draws.ms), $($s.dispatches.ms), $($s.uploads.ms), $($s.resources.ms), $($s.present.ms) ms" (
+        $s.draws.ms -gt 0 -and $s.uploads.ms -gt 0 -and $s.resources.ms -gt 0 -and $s.present.ms -gt 0 -and
+        [Math]::Abs($p.mods.ms - $s.draws.ms - $s.dispatches.ms - $s.uploads.ms - $s.resources.ms - $s.present.ms) -lt 0.01)
+    $bench = @($p.packs | Where-Object path -Like 'Mods\Bench*')
+    Check "each of the three mods has its part ($(($bench | ForEach-Object ms) -join ', ') ms of $($p.mods.draws) draws)" (
+        $bench.Count -eq 3 -and -not ($bench | Where-Object { $_.ms -le 0 -or $_.draws -lt 50 }))
+    Check "and the card's memory is told ($($p.memory.mods) of $($p.memory.usage) MB)" ($p.memory.mods -gt 1 -and $p.memory.usage -gt $p.memory.mods)
+    Check 'the picture is as without it' ($asked.hash -eq $plain.hash)
 }
 if (Wanted 'mips') {
     # Far from the camera a texel of these textures is a thirtieth of a pixel: with one level in the file the picture

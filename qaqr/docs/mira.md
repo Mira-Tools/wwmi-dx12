@@ -1,6 +1,6 @@
 # Modules shared with the Direct3D 11 runtime
 
-The engine's folder `DirectX11/Mira` (in `third_party/3Dmigoto`) holds features that know no graphics API: the control channel, script animation, `mira-options.ini` and `mira-binds.ini`, single Mods switched off and on, the match counts, the free camera, sounds and videos, dances, and what changes the game's own objects. How they are used is described in that repository under `qaqr/docs` and is the same here; the settings files lie in the WWMI folder beside `d3dx.ini`. This page is about what Direct3D 12 adds.
+The engine's folder `DirectX11/Mira` (in `third_party/3Dmigoto`) holds features that know no graphics API: the control channel, script animation, `mira-options.ini` and `mira-binds.ini`, single Mods switched off and on, the match counts, the free camera, sounds and videos, dances, the costs of Mods, and what changes the game's own objects. How they are used is described in that repository under `qaqr/docs` and is the same here; the settings files lie in the WWMI folder beside `d3dx.ini`. This page is about what Direct3D 12 adds.
 
 ## Where the files are
 
@@ -67,6 +67,22 @@ Log: `HIDE: the Mods are hidden -- …` and `HIDE: the Mods are shown again -- �
 * A namespace whose scripts lie in several folders goes by the folder of its first section.
 
 Log: `PACKS: 2 Mod folder(s) switched off or on, with 24 texture rule(s) -- …`, `PACKS: 120 slot(s) that shaders read were given the game's texture back …` a few frames later, and `PACKS: 24 texture(s) of switched off Mods let go of`.
+
+## Costs
+
+`perf` replies as on Direct3D 11 (the engine's `qaqr/docs/control.md`). What is measured is what the add-on takes of the processor inside the calls of the game:
+
+| Stage | |
+| --- | --- |
+| `draws`, `dispatches` | the hooks of these, with everything a Mod does for them |
+| `uploads` | recognising textures, copies of buffers, and the shadow of the descriptor heaps |
+| `resources` | resources, views and pipelines that are made or freed |
+| `shaders` | of that, pipelines: reading their shaders, and the variants made of them on the same thread |
+| `present` | everything once a frame, at the frame's end and at the present |
+
+Work on threads of the add-on's own (loading, translating shaders) is in none of them, and neither is what ReShade takes. The times of threads that record at the same time add up. `usage` and `budget` are what Windows accounts to the game, and `mods` is what textures and mesh buffers of Mods take.
+
+While nobody asks, a hook costs one more test (`Mira::Perf::Sampling`). The card's times are in the add-on's own panel, as before.
 
 ## The game's objects
 
@@ -199,7 +215,7 @@ Log, every 600 frames with a dancer: `STAGE: 600 frames: 53.0 draws looked at an
 
 `qaqr/tests/mira.ps1`, after the Release build: the add-on's objects on the software adapter with a made-up game. `control` has a client on the pipe, hides and shows Mods and has settings read again, `scripts` reads every line of several loads of changing length while the text is there and asks for it again when it is gone, and has a buffer evicted that a command had bound, `textures` has textures with the same file loaded, made smaller, let go of and brought back with one of them on the screen, `match` moves a skinned mesh to another hash and has that forgotten while three threads draw it, `camera` reads the changed constants back from the card, `stage` draws with a table bound in place of the game's, `dance` has four threads record five passes of four characters, lets them dance and stand still, and reads back where the card put their vertices, `media` puts a video into a slot of the game's and binds another, and plays silence, `packs` puts one Mod in the place of another and looks at what is drawn and bound in every frame between, and `objects` runs itself as a program with the game's name, the engine's made-up Unreal and a window on a desktop of its own. `-Hardware` runs `camera`, `dance` and `media` on the graphics card, with its upload heaps and its video engine. With `MIRA_DEBUG_LAYER=1` in the environment, what the debug layer of Direct3D complains about fails the test; Windows has it as the optional feature Graphics Tools. `MIRA_LOG=<file>` has the add-on's log written there.
 
-`features.ps1 -Only packs` switches the outfits of three moving characters through a real ReShade, there and back, and compares every picture with that of a run with only the one or the other; then the same with one outfit and the game's own characters.
+`features.ps1 -Only packs` switches the outfits of three moving characters through a real ReShade, there and back, and compares every picture with that of a run with only the one or the other; then the same with one outfit and the game's own characters. `-Only perf` has the costs of the bench's frame told.
 
 No test is heard: `silent.h` takes the warning tones of the engine out of the program, and the scripts are written with `show_warnings = 0`.
 

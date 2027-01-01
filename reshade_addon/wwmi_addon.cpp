@@ -60,6 +60,7 @@
 #include "textures/mod_texture_store.h"
 #include "mods/mod_set.h"
 #include "mira/mira.h"
+#include "Mira/Perf.h"
 
 extern HINSTANCE migoto_handle;
 
@@ -165,6 +166,20 @@ template <typename R, typename First, typename... A, R (*Fn)(First, A...)> struc
     }
 };
 #define OWN_DEVICE(hook) (&OwnDevice<hook>::call)
+
+// What the add-on takes of the processor for what the game does, while a tool asks (`perf`, Mira/Perf.h). Otherwise it
+// costs one test. A pipeline counts as a new resource, and by itself as `shaders`.
+template <auto Fn, Mira::Perf::Stage Of, bool Call> struct TimedHook;
+template <typename R, typename... A, R (*Fn)(A...), Mira::Perf::Stage Of, bool Call> struct TimedHook<Fn, Of, Call> {
+    static R call(A... a)
+    {
+        if (!Mira::Perf::Sampling()) [[likely]] return Fn(a...);
+        const Mira::Perf::Timer timer(Of, Call);
+        return Fn(a...);
+    }
+};
+#define TIMED(stage, hook) (&TimedHook<hook, Mira::Perf::Stage::stage, true>::call)
+#define TIMED_TOO(stage, hook) (&TimedHook<hook, Mira::Perf::Stage::stage, false>::call) // a part of another call
 
 static void ActivateD3D12();
 
@@ -330,13 +345,13 @@ static void RegisterEvents()
     reshade::register_event<reshade::addon_event::destroy_device>(OWN_DEVICE(HP(destroy_device)));
     reshade::register_event<reshade::addon_event::destroy_swapchain>(OWN_DEVICE(HP(destroy_swapchain)));
     reshade::register_event<reshade::addon_event::create_resource>(
-        OWN_DEVICE(HP(create_resource))); // ALLOW_UNORDERED_ACCESS on a shapekey buffer at creation
-    reshade::register_event<reshade::addon_event::init_resource>(OWN_DEVICE(HP(init_resource)));
-    reshade::register_event<reshade::addon_event::update_texture_region>(OWN_DEVICE(HP(update_texture_region)));
-    reshade::register_event<reshade::addon_event::copy_buffer_to_texture>(OWN_DEVICE(HP(copy_buffer_to_texture)));
-    reshade::register_event<reshade::addon_event::copy_texture_region>(OWN_DEVICE(HP(copy_texture_region)));
-    reshade::register_event<reshade::addon_event::copy_resource>(OWN_DEVICE(HP(copy_resource)));
-    reshade::register_event<reshade::addon_event::copy_buffer_region>(OWN_DEVICE(HP(copy_buffer_region)));
+        OWN_DEVICE(TIMED_TOO(Resources, HP(create_resource)))); // ALLOW_UNORDERED_ACCESS on a shapekey buffer at creation
+    reshade::register_event<reshade::addon_event::init_resource>(OWN_DEVICE(TIMED(Resources, HP(init_resource))));
+    reshade::register_event<reshade::addon_event::update_texture_region>(OWN_DEVICE(TIMED(Uploads, HP(update_texture_region))));
+    reshade::register_event<reshade::addon_event::copy_buffer_to_texture>(OWN_DEVICE(TIMED(Uploads, HP(copy_buffer_to_texture))));
+    reshade::register_event<reshade::addon_event::copy_texture_region>(OWN_DEVICE(TIMED(Uploads, HP(copy_texture_region))));
+    reshade::register_event<reshade::addon_event::copy_resource>(OWN_DEVICE(TIMED(Uploads, HP(copy_resource))));
+    reshade::register_event<reshade::addon_event::copy_buffer_region>(OWN_DEVICE(TIMED(Uploads, HP(copy_buffer_region))));
     reshade::register_event<reshade::addon_event::barrier>(OWN_DEVICE(HP(barrier)));
     MigotoPort::SetResourceStateQuery([](void* res) { return g_resources.StateOf(res); });
     {
@@ -355,13 +370,13 @@ static void RegisterEvents()
     reshade::register_event<reshade::addon_event::execute_command_list>(
         OWN_DEVICE(HP(execute_command_list))); // submission order vs record order
 
-    reshade::register_event<reshade::addon_event::destroy_resource>(OWN_DEVICE(HP(destroy_resource)));
-    reshade::register_event<reshade::addon_event::init_resource_view>(OWN_DEVICE(HP(init_resource_view)));
-    reshade::register_event<reshade::addon_event::update_descriptor_tables>(OWN_DEVICE(HP(update_descriptor_tables)));
-    reshade::register_event<reshade::addon_event::copy_descriptor_tables>(OWN_DEVICE(HP(copy_descriptor_tables)));
+    reshade::register_event<reshade::addon_event::destroy_resource>(OWN_DEVICE(TIMED_TOO(Resources, HP(destroy_resource))));
+    reshade::register_event<reshade::addon_event::init_resource_view>(OWN_DEVICE(TIMED_TOO(Resources, HP(init_resource_view))));
+    reshade::register_event<reshade::addon_event::update_descriptor_tables>(OWN_DEVICE(TIMED(Uploads, HP(update_descriptor_tables))));
+    reshade::register_event<reshade::addon_event::copy_descriptor_tables>(OWN_DEVICE(TIMED(Uploads, HP(copy_descriptor_tables))));
     reshade::register_event<reshade::addon_event::create_pipeline>(
-        OWN_DEVICE(HP(create_pipeline))); // shader replacement (DXIL swap by hash)
-    reshade::register_event<reshade::addon_event::init_pipeline>(OWN_DEVICE(HP(init_pipeline)));
+        OWN_DEVICE(TIMED_TOO(Resources, TIMED_TOO(Shaders, HP(create_pipeline))))); // shader replacement (DXIL swap by hash)
+    reshade::register_event<reshade::addon_event::init_pipeline>(OWN_DEVICE(TIMED(Resources, TIMED(Shaders, HP(init_pipeline)))));
     reshade::register_event<reshade::addon_event::init_pipeline_layout>(OWN_DEVICE(HP(init_pipeline_layout)));
     reshade::register_event<reshade::addon_event::destroy_pipeline_layout>(OWN_DEVICE(HP(destroy_pipeline_layout)));
     reshade::register_event<reshade::addon_event::destroy_pipeline>(OWN_DEVICE(HP(destroy_pipeline)));
@@ -383,13 +398,13 @@ static void RegisterEvents()
     reshade::register_event<reshade::addon_event::bind_viewports>(OWN_DEVICE(HP(bind_viewports)));
     reshade::register_event<reshade::addon_event::bind_scissor_rects>(OWN_DEVICE(HP(bind_scissor_rects)));
     reshade::register_event<reshade::addon_event::bind_pipeline_states>(OWN_DEVICE(HP(bind_pipeline_states)));
-    reshade::register_event<reshade::addon_event::draw_indexed>(OWN_DEVICE(HP(draw_indexed)));
-    reshade::register_event<reshade::addon_event::draw>(OWN_DEVICE(&on_draw));
+    reshade::register_event<reshade::addon_event::draw_indexed>(OWN_DEVICE(TIMED(Draws, HP(draw_indexed))));
+    reshade::register_event<reshade::addon_event::draw>(OWN_DEVICE(TIMED(Draws, &on_draw)));
 #ifdef WWMI_DEBUG
     reshade::register_event<reshade::addon_event::draw_or_dispatch_indirect>(OWN_DEVICE(&on_indirect));
 #endif
-    reshade::register_event<reshade::addon_event::dispatch>(OWN_DEVICE(HP(dispatch)));
-    reshade::register_event<reshade::addon_event::present>(OWN_DEVICE(HP(present)));
+    reshade::register_event<reshade::addon_event::dispatch>(OWN_DEVICE(TIMED(Dispatches, HP(dispatch))));
+    reshade::register_event<reshade::addon_event::present>(OWN_DEVICE(TIMED(Present, HP(present))));
     MiraDx12::RegisterEvents();
 
     ProfBindLibSteps(); // the lib's timed steps -> their rows, before the overlay can enable the profiler
