@@ -261,12 +261,13 @@ const PipelineRegistry::Facts* PipelineRegistry::FactsOf(uint64_t pso)
     return s ? s->facts.load(std::memory_order_acquire) : nullptr;
 }
 
-DxilSrvRegs PipelineRegistry::SrvRegs(uint64_t pso, char stage)
+const DxilSrvRegs& PipelineRegistry::SrvRegs(uint64_t pso, char stage)
 {
+    static const DxilSrvRegs kUnknown;
     const Facts* f = FactsOf(pso);
-    if (!f) return DxilSrvRegs{};
-    if (stage == 'v') return f->vs_srv_ok ? f->vs_srv : DxilSrvRegs{};
-    return f->ps_srv_ok ? f->ps_srv : DxilSrvRegs{};
+    if (!f) return kUnknown;
+    if (stage == 'v') return f->vs_srv_ok ? f->vs_srv : kUnknown;
+    return f->ps_srv_ok ? f->ps_srv : kUnknown;
 }
 
 bool PipelineRegistry::VsCbufferBytes(uint64_t pso, unsigned reg, uint32_t& bytes)

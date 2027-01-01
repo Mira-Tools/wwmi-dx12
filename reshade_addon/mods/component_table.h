@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <unordered_map>
 #include <vector>
+#include "../core/flat_index.h"
 
 struct MergedComp {
     int mod_id = 0; // which geometry mod (ModRegistry index) owns this component
@@ -42,9 +43,9 @@ public:
 
 private:
     std::vector<MergedComp> comps_;
-    std::unordered_map<uint64_t, int> by_range_;
+    FlatIndex by_range_; // every draw of the game asks
     std::unordered_map<uint64_t, std::vector<int>> shared_by_range_;
-    std::unordered_map<uint32_t, int> by_ib_hash_;
+    FlatIndex by_ib_hash_;
     bool loaded_ = false;
     uint64_t identity_cb_va_ = 0;
 };

@@ -56,7 +56,7 @@ bool DrawOverrideScope::Run(reshade::api::command_list* cmd_list, ID3D12Graphics
             PortApi::SetBoundShader('v', vs_ini);
             PortApi::SetBoundShader('p', ps_ini);
             {
-                const DxilSrvRegs pr = g_pipelines.SrvRegs(g_command_lists.Gfx(cmd_list).gfx_pso, 'p');
+                const DxilSrvRegs& pr = g_pipelines.SrvRegs(g_command_lists.Gfx(cmd_list).gfx_pso, 'p');
                 PortApi::SetPixelShaderTextures(ps_ini, pr.lo, pr.hi, pr.parsed && !pr.unbounded);
             }
             PortApi::SetBoundShader('g', gs_ini);
@@ -443,14 +443,14 @@ std::optional<bool> ClaimDraw(DrawContext& ctx)
             uint64_t vb0 = 0;
             int b4_root = -1;
             int b3_root = -1;
-            uint64_t all_vb_va[8] = {}; // every slot the GAME has bound at this draw -- see VBSLOTS
+            uint64_t all_vb_va[8] = {}; // for the log: every slot the GAME has bound at this draw -- see VBSLOTS
             uint32_t all_vb_sz[8] = {};
             uint32_t all_vb_str[8] = {};
             uint64_t all_vb_res_w[8] = {}; // the RESOURCE's own width -- see VBSLOTS
             {
                 auto& st = g_command_lists.Gfx(cmd_list);
                 vb0 = st.vb[0].va;
-                for (unsigned q = 0; q < 8; ++q) {
+                for (unsigned q = 0; g_debug && q < 8; ++q) {
                     all_vb_va[q] = st.vb[q].va;
                     all_vb_sz[q] = st.vb[q].Size();
                     all_vb_str[q] = st.vb[q].stride;
@@ -485,7 +485,7 @@ std::optional<bool> ClaimDraw(DrawContext& ctx)
                     }
                 }
             }
-            if (char_vb && logger::enabled(1)) {
+            if (char_vb && g_debug && logger::enabled(1)) {
                 const bool fr = DiagOnce((const void*)&on_draw_indexed_body, md * 4096 + (int)(first_index % 4096));
                 if (fr) {
                     char sl[512];

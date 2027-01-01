@@ -28,8 +28,9 @@ struct RootParam {
     // The table a DISPATCH sees: the compute-bound one, else the shared one.
     reshade::api::descriptor_table compute_table() const { return ctable.handle ? ctable : table; }
 };
-// The buffer of the game that an address lies in, and how far (resource_tracker.cpp); null when it is none.
-ID3D12Resource* GameBufferAt(uint64_t va, uint64_t* offset);
+// The buffer of the game that an address lies in, how far, and how big the buffer is (resource_tracker.cpp); null when it
+// is none.
+ID3D12Resource* GameBufferAt(uint64_t va, uint64_t* offset, uint64_t* bytes);
 
 // What the game bound at an address. Its buffer, and how big that is, are asked for when a draw of ours wants them, not
 // at the bind: the game binds a dozen of these per draw, and few draws are ours.
@@ -68,7 +69,8 @@ public:
     }
     uint64_t ResWidth() const // the resource's own width
     {
-        if (!width_ && Resource()) width_ = res_->GetDesc().Width;
+        if (!known_) Find();
+        if (!width_ && res_) width_ = res_->GetDesc().Width;
         return width_;
     }
     uint32_t Size() const // from va to the resource's end
@@ -80,7 +82,7 @@ public:
 private:
     void Find() const
     {
-        if (va) res_ = GameBufferAt(va, &offset_);
+        if (va) res_ = GameBufferAt(va, &offset_, &width_);
         known_ = true;
     }
     mutable ID3D12Resource* res_ = nullptr;

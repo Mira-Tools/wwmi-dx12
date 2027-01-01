@@ -11,7 +11,7 @@ ReShade has events for vertex buffers, index buffers and root constant buffers, 
 * The list is checked once: that its functions lie in ReShade's module, and that it names the native list ReShade names for it. If not, or with `bind_calls=0` in `wwmi_dx12.ini`, the events are used, and the log says `buffers are told by its events`.
 * ReShade's own function still runs. Other add-ons that register these events get them as before.
 
-`BoundBuffer::res`, `offset` and `Size` look the buffer up when they are first read, in `ResourceTracker::Holding`. It remembers the last few per thread until a buffer is made or destroyed.
+`BoundBuffer::res`, `offset` and `Size` look the buffer up when they are first read, in `ResourceTracker::Holding`. It remembers them per thread until a buffer comes or goes in the same 16 MB of addresses ([draws.md](draws.md)).
 
 ## Our own objects
 

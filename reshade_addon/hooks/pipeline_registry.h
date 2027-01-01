@@ -85,8 +85,8 @@ public:
     void SetUidVariant(uint64_t pso, uint32_t target, uint64_t variant);
     // The ps-tN its pixel shader may read, bit r for t0..t63 (DxilSrvRegs::reads), lock-free; all set when unknown.
     uint64_t PsReadMask(uint64_t pso);
-    // A copy of the set for `pso` / stage ('p' or 'v'), lock-free; an unparsed default when unknown.
-    DxilSrvRegs SrvRegs(uint64_t pso, char stage);
+    // The set for `pso` / stage ('p' or 'v'), lock-free and never freed; an unparsed default when unknown.
+    const DxilSrvRegs& SrvRegs(uint64_t pso, char stage);
     bool VsCbufferBytes(uint64_t pso, unsigned reg, uint32_t& bytes);
     bool PsCbufferBytes(uint64_t pso, unsigned reg, uint32_t& bytes);
     // All of a stage's ('v' or 'p') at once; null when its shader could not be read. Never freed.

@@ -35,8 +35,9 @@ public:
     bool AtVa(uint64_t va, ResInfo* out) const;
     uint32_t SizeAtVa(uint64_t va) const; // 0 when unknown
     size_t BufferCount() const;
-    // The buffer this address lies in, null when it is none. No lock for the ones this thread asked for lately.
-    ID3D12Resource* Holding(uint64_t va, uint64_t* offset) const;
+    // The buffer this address lies in, how far, and its size; null when it is none. No lock for the ones this thread
+    // asked for lately.
+    ID3D12Resource* Holding(uint64_t va, uint64_t* offset, uint64_t* bytes) const;
     // f(va, const ResInfo&) for every live buffer, under the lock; true from f stops the walk.
     template <class F> void ForEachBuffer(F f) const
     {
@@ -60,11 +61,16 @@ private:
 
     mutable std::shared_mutex mutex_; // guards at_va_ and va_of_
     std::map<uint64_t, Buffer> at_va_; // by where they begin; one placed over another takes its place
-    std::atomic<uint64_t> changed_{ 1 }; // at_va_, for what Holding remembers of it
     std::unordered_map<uint64_t, uint64_t> va_of_;
     mutable std::shared_mutex textures_mutex_;
     std::unordered_set<uint64_t> textures_;
     mutable ShardedStateTable state_;
+    // What Holding remembers of at_va_ it asks for again once a buffer came or went in the same 16 MB of addresses (or
+    // in others that share their counter). Away from what whoever takes a lock writes to: every bind reads these.
+    static constexpr unsigned kPieceShift = 24;
+    std::atomic<uint32_t>& Changes(uint64_t va) const { return changes_[(va >> kPieceShift) % std::size(changes_)]; }
+    void NoteChange(uint64_t va, uint64_t bytes); // mutex_ held
+    alignas(64) mutable std::atomic<uint32_t> changes_[256]{};
 };
 extern ResourceTracker g_resources;
 

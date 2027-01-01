@@ -38,21 +38,31 @@ HooksStats g_hooks_stats;
 
 ResourceTracker g_resources;
 
+void ResourceTracker::NoteChange(uint64_t va, uint64_t bytes)
+{
+    const uint64_t first = va >> kPieceShift;
+    const uint64_t pieces = ((va + (std::max)(bytes, uint64_t{ 1 }) - 1) >> kPieceShift) - first + 1;
+    for (uint64_t i = 0; i < (std::min)(pieces, (uint64_t)std::size(changes_)); ++i)
+        Changes((first + i) << kPieceShift).fetch_add(1, std::memory_order_release);
+}
+
 void ResourceTracker::Add(uint64_t va, uint64_t bytes, ID3D12Resource* res)
 {
     std::lock_guard lock(mutex_);
-    at_va_.insert_or_assign(va, Buffer{ bytes, res });
+    Buffer& at = at_va_[va];
+    NoteChange(va, (std::max)(at.bytes, bytes)); // one it takes the place of may have been longer
+    at = Buffer{ bytes, res };
     va_of_[reinterpret_cast<uint64_t>(res)] = va;
-    changed_.fetch_add(1, std::memory_order_release);
 }
 
 void ResourceTracker::ForgetAt(uint64_t va, uint64_t res)
 {
     std::lock_guard lock(mutex_);
-    if (const auto i = at_va_.find(va); i != at_va_.end() && i->second.res == reinterpret_cast<ID3D12Resource*>(res))
+    if (const auto i = at_va_.find(va); i != at_va_.end() && i->second.res == reinterpret_cast<ID3D12Resource*>(res)) {
+        NoteChange(va, i->second.bytes);
         at_va_.erase(i);
+    }
     va_of_.erase(res);
-    changed_.fetch_add(1, std::memory_order_release);
 }
 
 bool ResourceTracker::Forget(uint64_t res, uint64_t* va, uint32_t* size)
@@ -63,40 +73,52 @@ bool ResourceTracker::Forget(uint64_t res, uint64_t* va, uint32_t* size)
     if (va) *va = it->second;
     auto vi = at_va_.find(it->second);
     if (size) *size = vi != at_va_.end() ? (uint32_t)vi->second.bytes : 0;
-    if (vi != at_va_.end() && vi->second.res == reinterpret_cast<ID3D12Resource*>(res)) at_va_.erase(vi);
+    if (vi != at_va_.end() && vi->second.res == reinterpret_cast<ID3D12Resource*>(res)) {
+        NoteChange(vi->first, vi->second.bytes);
+        at_va_.erase(vi);
+    }
     va_of_.erase(it);
-    changed_.fetch_add(1, std::memory_order_release);
     return true;
 }
 
-ID3D12Resource* ResourceTracker::Holding(uint64_t va, uint64_t* offset) const
+ID3D12Resource* ResourceTracker::Holding(uint64_t va, uint64_t* offset, uint64_t* bytes) const
 {
     struct Seen {
-        uint64_t changed = 0;
         uint64_t begin = 0;
         Buffer buffer{};
+        uint32_t piece = 0; // the 16 MB it was asked for in, whose counter `changes` is
+        uint32_t changes = 0;
     };
-    thread_local Seen t_seen[8];
-    thread_local unsigned t_next = 0;
-    const uint64_t changed = changed_.load(std::memory_order_acquire);
-    for (const Seen& s : t_seen)
-        if (s.changed == changed && va - s.begin < s.buffer.bytes) {
-            *offset = va - s.begin;
-            return s.buffer.res;
+    constexpr int kSeenBits = 9; // 16 KB, on the threads that record
+    thread_local std::unique_ptr<Seen[]> t_seen;
+    if (!t_seen) t_seen = std::make_unique<Seen[]>(size_t{ 1 } << kSeenBits);
+    // A big buffer by the 64 KB the address is in, whichever mesh in it is bound; a small one, of which drivers lay many
+    // into the same 64 KB, by its 256 bytes.
+    const auto place = [](uint64_t block) { return block * 0x9E3779B97F4A7C15ull >> (64 - kSeenBits); };
+    Seen* const at[2] = { &t_seen[place(va >> 16)], &t_seen[place(va >> 8 | 1ull << 60)] };
+    const std::atomic<uint32_t>& changes = Changes(va);
+    const uint32_t piece = (uint32_t)(va >> kPieceShift);
+    const uint32_t now = changes.load(std::memory_order_acquire);
+    for (const Seen* const s : at)
+        if (s->changes == now && s->piece == piece && va - s->begin < s->buffer.bytes) {
+            *offset = va - s->begin;
+            *bytes = s->buffer.bytes;
+            return s->buffer.res;
         }
     std::shared_lock lock(mutex_);
     auto i = at_va_.upper_bound(va);
     if (i == at_va_.begin()) return nullptr;
     --i;
     if (va - i->first >= i->second.bytes) return nullptr;
-    t_seen[t_next++ % std::size(t_seen)] = { changed_.load(std::memory_order_relaxed), i->first, i->second };
+    *at[i->second.bytes < 0x10000] = { i->first, i->second, piece, changes.load(std::memory_order_relaxed) };
     *offset = va - i->first;
+    *bytes = i->second.bytes;
     return i->second.res;
 }
 
-ID3D12Resource* GameBufferAt(uint64_t va, uint64_t* offset)
+ID3D12Resource* GameBufferAt(uint64_t va, uint64_t* offset, uint64_t* bytes)
 {
-    return g_resources.Holding(va, offset);
+    return g_resources.Holding(va, offset, bytes);
 }
 
 bool ResourceTracker::Live(uint64_t res) const
