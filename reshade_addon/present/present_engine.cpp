@@ -116,6 +116,7 @@ HRESULT EngineFrame::Pass::Submit(ID3D12CommandQueue* game_queue)
                 (unsigned long)signal_hr);
     }
     IbHash::Submitted(fence.Get(), slot_fence[slot]); // the hash recorded into this list completes with it
+    MiraDx12::ReadsSubmitted(fence.Get(), slot_fence[slot]);
     g_gpu_timer.FrameSubmitted(fence.Get(), slot_fence[slot], game_queue);
     HotPath::GpuFrameSubmitted(fence.Get(), slot_fence[slot], game_queue);
     return hr;
@@ -482,12 +483,14 @@ void EngineFrame::SubmitList(Frame& f)
     if (x34) f.queue->flush_immediate_command_list();
     MigotoPort::FlushPendingUploads(f.cl);
     IbHash::Record(f.cl); // the frame's one mesh hash rides this list: no second queue, no second signal
+    MiraDx12::RecordReads(f.cl);
     // Leave the back buffer as ReShade's effects and next frame's game barriers expect it.
     MigotoPort::BackBufferRestore(f.cl, D3D12_RESOURCE_STATE_PRESENT);
     HotPath::GpuBracketEnd(f.cl, f.hp);
     g_gpu_timer.End(f.cl, f.gt);
     const HRESULT pd_close = f.pass->Submit(subq);
     if (FAILED(pd_close)) IbHash::NotSubmitted();
+    if (FAILED(pd_close)) MiraDx12::ReadsDropped();
     if (pd_probe) {
         logger::write("PRESENTDRAW frame f=%u present_cl=%p close_hr=%08lX queue=%p (on_present queue %p) "
                       "bb=%p index=%u observed_state=0x%x swapchain=%p color_space=%u x34_flushed=%d",

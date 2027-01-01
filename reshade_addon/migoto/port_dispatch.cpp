@@ -17,6 +17,7 @@
 #include "dx12_pipeline.h"
 #include "dx12_wrap.h"
 #include "../core/log.h"
+#include "../mira/engine/match_port.h"
 #include "prof_core.h" // PROF(PL_*): the engine-lock WAITs measured apart from the work, the lookups
 
 #include <algorithm>
@@ -253,8 +254,11 @@ void FindTextureOverridesByHash(uint32_t hash, TextureOverrideMatches* matches, 
 {
     TextureOverrideMap::iterator i = lookup_textureoverride(hash);
     if (i == G->mTextureOverrideMap.end()) return;
+    if (call_info) MiraPort::SeenAs(hash);
     for (TextureOverride& to : i->second) {
+        if (MiraPort::Refused(to)) continue;
         if (!to.has_draw_context_match) {
+            if (call_info) to.tally.hit(G->frame_no);
             matches->push_back(&to);
             continue;
         }
@@ -265,6 +269,7 @@ void FindTextureOverridesByHash(uint32_t hash, TextureOverrideMatches* matches, 
         if (!to.match_vertex_count.matches_uint(call_info->VertexCount)) continue;
         if (!to.match_index_count.matches_uint(call_info->IndexCount)) continue;
         if (!to.match_instance_count.matches_uint(call_info->InstanceCount)) continue;
+        to.tally.hit(G->frame_no);
         matches->push_back(&to);
     }
 }
@@ -473,6 +478,8 @@ bool RunSectionByName(const wchar_t* fq_section, DrawInfo* draw)
     const SectionHit hit = FindSection(fq_section);
     lookup_scope.End();
     if (hit.to) {
+        if (MiraPort::Refused(*hit.to)) return false;
+        if (draw) hit.to->tally.hit(G->frame_no);
         RunList(&hit.to->command_list, &ci, false);
         QueuePost(&hit.to->post_command_list, ci); // runs in RunPendingPost, after the draw
         if (draw && ci.skip) draw->skip = true;

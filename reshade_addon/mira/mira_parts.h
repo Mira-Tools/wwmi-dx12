@@ -5,5 +5,6 @@
 namespace MiraDx12 {
 
 void HideStep(); // hide.cpp
+void MatchStep(); // match_draws.cpp
 
 } // namespace MiraDx12

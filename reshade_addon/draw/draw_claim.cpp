@@ -27,6 +27,7 @@
 #include "../rabbitfx/decensor_rest.h"
 #include "../addon/addon.h"
 #include "../mods/mod_set.h"
+#include "../mira/mira.h"
 #include "../migoto/dx12_context_impl.h"
 #ifdef WWMI_DEBUG
 #include "../instrumentation/opacity_watch.h"
@@ -95,7 +96,7 @@ bool DrawOverrideScope::Run(reshade::api::command_list* cmd_list, ID3D12Graphics
 // The bound shape-key stream has one entry per vertex of the mesh it belongs to. It is this mesh's when the next stream
 // starts where that many vertices of the first one end: the game lays a mesh's streams out one after the other, each
 // from a 256-byte boundary. A binding left over from another mesh does not fit.
-static uint32_t ToldVertexCount(const CmdState& st)
+uint32_t ToldVertexCount(const CmdState& st)
 {
     const VertexBind& keys = st.vb[6];
     if (!keys.stride || keys.offset || keys.Size() % keys.stride) return 0;
@@ -111,10 +112,12 @@ const MeshHashes& DrawMesh::Hashes(const DrawArgs& da)
     const uint32_t ib_off = (uint32_t)(ib_va - ib->GetGPUVirtualAddress());
     const uint32_t ib_bytes = (da.first_index + da.index_count) * idx_bytes;
     const uint32_t vb_off = (uint32_t)(vb_va - vb->GetGPUVirtualAddress());
-    hashes.drawn = IbHash::Lookup(ib, ib_off, ib_bytes, idx_bytes, vb, vb_off, vb_stride, /*grow*/ true);
+    hashes.drawn =
+        MiraDx12::IniHash(IbHash::Lookup(ib, ib_off, ib_bytes, idx_bytes, vb, vb_off, vb_stride, /*grow*/ true));
     const uint32_t vertices = IbHash::VertexCount(vb_va, ToldVertexCount(g_command_lists.Gfx(da.cmd_list)));
     if (vertices)
-        hashes.whole = IbHash::Lookup(ib, ib_off, ib_bytes, idx_bytes, vb, vb_off, vb_stride, /*grow*/ false, vertices);
+        hashes.whole = MiraDx12::IniHash(
+            IbHash::Lookup(ib, ib_off, ib_bytes, idx_bytes, vb, vb_off, vb_stride, /*grow*/ false, vertices));
     hashes.counted = vertices != 0;
     hashed = true;
 #ifdef WWMI_DEBUG
@@ -129,8 +132,8 @@ const MeshHashes& DrawMesh::Hashes(const DrawArgs& da)
 uint32_t DrawMesh::HashTo(uint32_t index_end) const
 {
     if (!Complete() || !index_end) return 0;
-    return IbHash::Lookup(ib, (uint32_t)(ib_va - ib->GetGPUVirtualAddress()), index_end * idx_bytes, idx_bytes, vb,
-        (uint32_t)(vb_va - vb->GetGPUVirtualAddress()), vb_stride);
+    return MiraDx12::IniHash(IbHash::Lookup(ib, (uint32_t)(ib_va - ib->GetGPUVirtualAddress()), index_end * idx_bytes,
+        idx_bytes, vb, (uint32_t)(vb_va - vb->GetGPUVirtualAddress()), vb_stride));
 }
 
 bool DrawMesh::Is(const DrawArgs& da, uint32_t ini_hash, uint32_t index_end, uint32_t* got)
@@ -158,7 +161,7 @@ static int PickSharedRangeSlot(const DrawArgs& da, DrawMesh& mesh, int dflt)
     for (int s : cands) {
         const int md = Comps().At(s).mod_id;
         const WwmiMod::Component* wc = Mods().Comp(md, Comps().At(s).comp_idx);
-        if (!wc || !wc->ib_hash) continue;
+        if (!wc || !wc->ib_hash || !MiraPort::Follows(wc->ib_hash, Mods().At(md).wcl_ns)) continue;
         const uint32_t max_end = Mods().IndexEnd(md, wc->ib_hash);
         if (max_end && mesh.Is(da, wc->ib_hash, max_end)) {
             if (g_debug && DiagChanged("SHAREDRANGE", (int)(first_index ^ index_count), (unsigned long long)s))
@@ -281,7 +284,8 @@ bool RunSmallMeshOverrides(const DrawArgs& da)
     if (refused) return false;
     const uint32_t ib_off = (uint32_t)(ibva - ibr->GetGPUVirtualAddress());
     const uint32_t ib_end = (da.first_index + da.index_count) * idxb;
-    const uint32_t got = IbHash::LookupSmall(ibr, ib_off, ib_end, idxb, vbr, (uint32_t)vb_off, vstride);
+    const uint32_t got =
+        MiraDx12::IniHash(IbHash::LookupSmall(ibr, ib_off, ib_end, idxb, vbr, (uint32_t)vb_off, vstride));
 #ifdef WWMI_DEBUG
     if (sightings) SmallMeshSeen(da, vbr, vbva, vstride, vsize, got ? "hash" : "pending or not hashed", got);
 #endif
@@ -506,6 +510,7 @@ std::optional<bool> ClaimDraw(DrawContext& ctx)
                     const uint32_t max_end = Mods().IndexEnd(md, wc2->ib_hash);
                     const DrawMesh& bound = ctx.mesh.Bound(cmd_list);
                     if (bound.Complete() && max_end) char_ib = ctx.mesh.Is(da, wc2->ib_hash, max_end, &ib_got);
+                    char_ib = char_ib && MiraPort::Follows(wc2->ib_hash, Mods().At(md).wcl_ns);
                 }
             }
             bool char_tex = false;

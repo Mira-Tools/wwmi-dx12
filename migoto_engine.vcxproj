@@ -77,7 +77,8 @@
     <WwmiMira Include="$(WwmiRefDir)\DirectX11\Mira\**\*" Exclude="@(WwmiMiraSkip)">
       <Folder>%(RecursiveDir)</Folder>
     </WwmiMira>
-    <WwmiMiraCpp Include="$(WwmiRefDir)\DirectX11\Mira\*.cpp" Exclude="@(WwmiMiraSkip)" />
+    <!-- Match.cpp is compiled as a part of reshade_addon\mira\engine\match_port.cpp. -->
+    <WwmiMiraCpp Include="$(WwmiRefDir)\DirectX11\Mira\*.cpp" Exclude="@(WwmiMiraSkip);$(WwmiRefDir)\DirectX11\Mira\Match.cpp" />
     <WwmiMiraLib Include="$(WwmiRefDir)\DirectX11\Mira\**\*.cpp" Exclude="@(WwmiMiraSkip);$(WwmiRefDir)\DirectX11\Mira\*.cpp">
       <Folder>%(RecursiveDir)</Folder>
     </WwmiMiraLib>

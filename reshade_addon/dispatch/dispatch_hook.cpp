@@ -14,6 +14,7 @@
 #include "../migoto/frame_analysis_driver.h"
 #include "../instrumentation/draw_dump_publish.h"
 #include "../mods/mod_set.h"
+#include "../mira/mira.h"
 #include "../rabbitfx/weather_follow.h"
 
 DispatchToggles g_dispatch_toggles;
@@ -58,6 +59,7 @@ bool on_dispatch(command_list* cmd_list, uint32_t group_count_x, uint32_t group_
         PROF(PROF_Disp_Resolve);
         SkResolveU0(cmd_list, cs_hash, group_count_x, group_count_y, group_count_z, ck);
     }
+    MiraDx12::NoteShapeKeys(cmd_list, ck);
 
     const CmdState& state = g_command_lists.Gfx(cmd_list);
     g_rt_pal_recorder.Record(cmd_list, state,

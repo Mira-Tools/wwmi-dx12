@@ -133,13 +133,17 @@ double Frame(Gpu& gpu)
     PortApi::SetFrameContext(gpu.device.Get(), gpu.list.Get(), gpu.queue.Get(), 2560, 1440, DXGI_FORMAT_UNKNOWN,
         DXGI_FORMAT_UNKNOWN, nullptr, D3D12_RESOURCE_STATE_COMMON, nullptr);
     PortApi::PresentPre();
-    const auto t0 = std::chrono::steady_clock::now();
+    auto t0 = std::chrono::steady_clock::now();
     MiraDx12::Step();
-    const double ms = logger::ms_since(t0);
+    double ms = logger::ms_since(t0);
     PortApi::PresentPost();
     IbHash::Record(gpu.list.Get());
+    t0 = std::chrono::steady_clock::now();
+    MiraDx12::RecordReads(gpu.list.Get());
+    ms += logger::ms_since(t0);
     gpu.Submit(); // the game would not wait
     IbHash::Submitted(gpu.fence.Get(), gpu.value);
+    MiraDx12::ReadsSubmitted(gpu.fence.Get(), gpu.value);
     PortApi::SetFrameContext(gpu.device.Get(), nullptr, gpu.queue.Get(), 2560, 1440, DXGI_FORMAT_UNKNOWN,
         DXGI_FORMAT_UNKNOWN, nullptr, D3D12_RESOURCE_STATE_COMMON, nullptr);
     DrainModSets();
@@ -149,6 +153,7 @@ double Frame(Gpu& gpu)
 }
 
 void TestControl();
+void TestMatch();
 
 int main(int argc, char** argv)
 {
@@ -156,8 +161,10 @@ int main(int argc, char** argv)
     setvbuf(stdout, nullptr, _IONBF, 0);
     if (part == "control")
         TestControl();
+    else if (part == "match")
+        TestMatch();
     else
-        return puts("mira.exe control"), 2;
+        return puts("mira.exe control | match"), 2;
     printf("%.*s: %s\n", (int)part.size(), part.data(), failures ? "FAILED" : "passed");
     fflush(stdout);
     // Worker threads and engine statics of a program that was never meant to end here.

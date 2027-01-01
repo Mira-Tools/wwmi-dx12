@@ -215,6 +215,7 @@ static bool on_draw_indexed_guarded(command_list* cmd_list, uint32_t index_count
     uint32_t first_index, int32_t vertex_offset, uint32_t first_instance)
 {
     WWMI_GUARD_BEGIN("on_draw_indexed")
+    MiraDx12::BeforeDrawIndexed(cmd_list, index_count, first_index, vertex_offset);
     return on_draw_indexed_body(cmd_list, index_count, instance_count, first_index, vertex_offset, first_instance) ||
         HideOutlineDraw(cmd_list) || HideHudDraw(cmd_list) ||
 #ifdef WWMI_DEBUG

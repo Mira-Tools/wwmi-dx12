@@ -97,6 +97,7 @@ bool TexPlacement::Swap(ID3D12Device* dev, uint64_t heap_handle, uint32_t slot, 
         sprintf_s(t_tex_decline, "hash %08x has no rule", hash);
         return false;
     }
+    MiraPort::NoteHash(rule_hash);
     ModTextureStore::Entry rep_e; // the SRV to stamp AND the resource it views
     int sel = -1;
     unsigned loading_gen = 0;

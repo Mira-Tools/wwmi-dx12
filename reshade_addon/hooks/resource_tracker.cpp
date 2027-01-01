@@ -31,6 +31,7 @@
 #include "../shapekeys/shapekey_chain.h"
 #include "../textures/tex_toggles.h"
 #include "../mods/buffer_relocation.h"
+#include "../mira/mira.h"
 
 HooksToggles g_hooks_toggles;
 HooksStats g_hooks_stats;
@@ -273,6 +274,7 @@ void ForgetMeshesAt(uint64_t va, uint64_t bytes, const char* why)
 {
     g_recognition.ForgetAddresses(va, bytes, why);
     IbHash::ForgetRange(va, bytes);
+    MiraDx12::ForgetMeshes(va, bytes);
 }
 
 bool on_copy_buffer_region(command_list*, resource, uint64_t, resource dest, uint64_t dest_offset, uint64_t size)

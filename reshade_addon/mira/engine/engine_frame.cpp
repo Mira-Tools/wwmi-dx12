@@ -1,5 +1,6 @@
 // See engine_frame.h.
 #include "engine_frame.h"
+#include "match_port.h"
 #include "globals.h"
 #include "HackerDevice.h"
 #include "HackerContext.h"
@@ -22,6 +23,7 @@ void FrameInput()
 void FrameEnd()
 {
     Mira::Scripts::FrameEnd();
+    MatchFrame();
 }
 
 void Shutdown()
