@@ -7,11 +7,16 @@ constexpr int kWeatherTransitionMin = 1;
 constexpr int kWeatherTransitionMax = 180;
 constexpr int kWeatherTransitionDefault = 60;
 constexpr int kCharLightsStrengthMax = 300;
+constexpr int kOutlineWidthStep = 25;
+constexpr int kOutlineWidthMax = 300;
 
 struct AddonSettings {
     bool decensor = false;
     bool hide_uid = false; // A5: the UID cut out of the UI text (hud/uid_hide.h)
     bool hide_char_outlines = false; // A6: the characters' outline pass not drawn (hud/outline_hide.h)
+    int char_outline_width = 100; // A50: that pass at this percent of the game's width, in kOutlineWidthStep steps
+    int hud_key = 0; // the key that hides and shows the game's interface (A51, hud/hud_hide.h); 0 = none
+    std::wstring hud_key_name; // ... as the ini names it
     bool match_weather = false; // A27: matcap mods show in rain and in water only (rabbitfx/weather_follow.h)
     int weather_transition_s = kWeatherTransitionDefault; // A28
     bool shader_regex = false; // A29: mods' [ShaderRegex*] groups applied (rabbitfx/regex_shaders.h)
@@ -41,6 +46,7 @@ struct AddonSettings {
     void Save(const wchar_t* key, int value) const;
     void Save(const wchar_t* key, unsigned value) const;
     void Remove(const wchar_t* key) const;
+    void SetHudKey(const std::wstring& name); // parsed as the inis' keys are, and saved
 };
 extern AddonSettings g_settings;
 

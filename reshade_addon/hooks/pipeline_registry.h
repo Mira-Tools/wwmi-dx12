@@ -67,14 +67,17 @@ public:
     bool ReadsStream6(uint64_t pso);
     // Its input layout takes bone indices per vertex: a skinned mesh, with or without shape keys; lock-free.
     bool Skinned(uint64_t pso);
+    // It draws interface elements (HudHide::DrawsUi), lock-free.
+    bool DrawsUi(uint64_t pso);
     // It draws a character's outline (OutlineHide), lock-free; SetOutline marks it, when its pixel shader is still
     // `ps_hash`.
     bool IsOutline(uint64_t pso);
     void SetOutline(uint64_t pso, uint64_t ps_hash);
-    // A6: the pipeline bound in an outline pipeline's place (OutlineHide::QueueStandIn), lock-free; 0 = none (yet),
-    // or it could not be built. The first ask queues the build.
-    uint64_t OutlineStandIn(reshade::api::device* dev, uint64_t pso);
-    void SetOutlineStandIn(uint64_t pso, uint64_t stand_in);
+    // The pipeline bound in an outline pipeline's place for an outline `width` percent as wide as the game's, 0 = laid
+    // on the mesh (OutlineHide::QueueStandIn), lock-free; 0 = none (yet), or it could not be built. The first ask for
+    // a width queues the build.
+    uint64_t OutlineStandIn(reshade::api::device* dev, uint64_t pso, uint32_t width);
+    void SetOutlineStandIn(uint64_t pso, uint32_t width, uint64_t stand_in);
     // The PSO's UID-cut variant for a back buffer of `target` (UidHide::Target), lock-free; 0 = none (yet), or the
     // PSO does not draw UI text. The first ask for a target queues the build.
     uint64_t UidVariant(reshade::api::device* dev, uint64_t pso, uint32_t target);
@@ -127,10 +130,13 @@ private:
         std::atomic<bool> vb6{ false }; // its input layout reads vertex stream 6
         std::atomic<bool> bones{ false }; // its input layout takes bone indices per vertex
         std::atomic<bool> outline{ false }; // it draws a character's outline
-        std::atomic<uint64_t> stand_in{ 0 }; // as dc, the pipeline bound in an outline pipeline's place
+        std::atomic<bool> ui{ false }; // it draws interface elements
+        std::atomic<uint64_t> stand_in{ 0 }; // as dc, the pipeline bound in an outline pipeline's place for that width
+        std::atomic<uint32_t> stand_in_width{ kNoWidth };
         std::atomic<const Facts*> facts{ nullptr };
         std::atomic<bool> known{ false }; // the record is complete and its pipeline alive: set last, cleared by Forget
     };
+    static constexpr uint32_t kNoWidth = ~0u;
     bool CharacterPs(Slot* s, uint64_t ps);
     void MarkCharacterPs(Slot* s, const char* why);
     const Facts* FactsOf(uint64_t pso);

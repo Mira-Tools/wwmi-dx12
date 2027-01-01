@@ -1030,8 +1030,9 @@ struct IrValue {
 };
 
 // The outline's push: on the slices of SV_Position and VELOCITY_PREV_POS, the operand of every add that joins a value
-// reading the normal input (ATTRIBUTE2) to one reading the position input (ATTRIBUTE0) and not the normal becomes 0.
-bool ZeroOffset(Module& m, RfxDxilResult& out)
+// reading the normal input (ATTRIBUTE2) to one reading the position input (ATTRIBUTE0) and not the normal becomes
+// that operand times `scale`.
+bool ScaleOffset(Module& m, float scale, RfxDxilResult& out)
 {
     std::string& why = out.why;
     const size_t ep = m.t.find("\n!dx.entryPoints = !{!");
@@ -1116,8 +1117,12 @@ bool ZeroOffset(Module& m, RfxDxilResult& out)
     };
     const std::vector<char> dn = reads_input(normal);
     const std::vector<char> dp = reads_input(position);
-    std::map<size_t, size_t> edits; // operand position in the text -> its length
-    auto zero = [&](long long element, unsigned& count) {
+    struct Edit {
+        size_t length;
+        size_t line; // where the add's own line begins
+    };
+    std::map<size_t, Edit> edits; // by the operand's position in the text
+    auto find_adds = [&](long long element, unsigned& count) {
         std::vector<char> in(vals.size(), 0);
         std::vector<int> stack;
         for (const auto& st : stores)
@@ -1150,10 +1155,10 @@ bool ZeroOffset(Module& m, RfxDxilResult& out)
                     why = "an offset is subtracted from: " + r;
                     return false;
                 }
-                edits[vals[i].at + a0 + 6] = a1 - a0 - 6;
+                edits[vals[i].at + a0 + 6] = { a1 - a0 - 6, m.t.rfind('\n', vals[i].at) + 1 };
                 ++count;
             } else if (nb && pa) {
-                edits[vals[i].at + b0] = b1 - b0;
+                edits[vals[i].at + b0] = { b1 - b0, m.t.rfind('\n', vals[i].at) + 1 };
                 ++count;
             }
         }
@@ -1161,15 +1166,27 @@ bool ZeroOffset(Module& m, RfxDxilResult& out)
     };
     unsigned on_pos = 0;
     unsigned on_prev = 0;
-    if (!zero(sv_pos, on_pos)) return false;
-    if (prev_pos >= 0 && !zero(prev_pos, on_prev)) return false;
+    if (!find_adds(sv_pos, on_pos)) return false;
+    if (prev_pos >= 0 && !find_adds(prev_pos, on_prev)) return false;
     if (on_pos < 3) {
         why = "SV_Position joins the normal to the position in " + std::to_string(on_pos) + " adds, fewer than 3";
         return false;
     }
-    for (auto it = edits.rbegin(); it != edits.rend(); ++it) m.t.replace(it->first, it->second, "0.000000e+00");
-    why = "zeroed " + std::to_string(on_pos) + " offset adds on SV_Position and " + std::to_string(on_prev) +
-        " on VELOCITY_PREV_POS";
+    // A float literal is written as the double it equals.
+    char by[32];
+    const double wide = scale;
+    unsigned long long bits = 0;
+    std::memcpy(&bits, &wide, sizeof bits);
+    std::snprintf(by, sizeof by, "0x%016llX", bits);
+    unsigned n = 0;
+    for (auto it = edits.rbegin(); it != edits.rend(); ++it) { // from the end, so what is before stays where it is
+        const std::string operand = m.t.substr(it->first, it->second.length);
+        const std::string scaled = "%outline.offset." + std::to_string(n++);
+        m.t.replace(it->first, it->second.length, scale == 0.f ? std::string("0.000000e+00") : scaled);
+        if (scale != 0.f) m.t.insert(it->second.line, "  " + scaled + " = fmul fast float " + operand + ", " + by + "\n");
+    }
+    why = (scale == 0.f ? "zeroed " : "scaled ") + std::to_string(on_pos) + " offset adds on SV_Position and " +
+        std::to_string(on_prev) + " on VELOCITY_PREV_POS";
     return true;
 }
 
@@ -1238,7 +1255,7 @@ bool RfxDxilPatch(const void* ps, size_t ps_size, const RfxDxilSpec& spec, RfxDx
     return true;
 }
 
-bool RfxDxilZeroOffset(const void* vs, size_t vs_size, RfxDxilResult& out)
+bool RfxDxilScaleOffset(const void* vs, size_t vs_size, float scale, RfxDxilResult& out)
 {
     std::lock_guard<std::mutex> l(g_mtx);
     DxcCreateInstanceProc dxc_create = nullptr;
@@ -1263,7 +1280,7 @@ bool RfxDxilZeroOffset(const void* vs, size_t vs_size, RfxDxilResult& out)
     Module m;
     m.t = "\n" + dis;
     out.ll_before = m.t;
-    if (!ZeroOffset(m, out)) {
+    if (!ScaleOffset(m, scale, out)) {
         out.why = "offset: " + out.why;
         out.settled = true;
         return false;

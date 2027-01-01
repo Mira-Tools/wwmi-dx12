@@ -3,6 +3,7 @@
 #include "pipeline_registry.h"
 #include "command_list_registry.h"
 #include "../hud/outline_hide.h"
+#include "../hud/hud_hide.h"
 #include "../hud/uid_hide.h"
 #include "../core/dxil_cb.h" // DxilCbuffers -- the VS's declared cbuffer sizes, from the DXIL metadata
 #include "../addon/addon.h"
@@ -173,21 +174,33 @@ void PipelineRegistry::SetOutline(uint64_t pso, uint64_t ps_hash)
         if (s->ps.load(std::memory_order_acquire) == ps_hash) s->outline.store(true, std::memory_order_release);
 }
 
-uint64_t PipelineRegistry::OutlineStandIn(device* dev, uint64_t pso)
+bool PipelineRegistry::DrawsUi(uint64_t pso)
+{
+    const Slot* s = slots_.Find(pso);
+    return s && s->ui.load(std::memory_order_acquire);
+}
+
+uint64_t PipelineRegistry::OutlineStandIn(device* dev, uint64_t pso, uint32_t width)
 {
     Slot* s = slots_.Find(pso);
     if (!s || !s->outline.load(std::memory_order_acquire)) return 0;
-    const uint64_t v = s->stand_in.load(std::memory_order_acquire);
-    if (v > 1) return v;
-    uint64_t exp = 0;
-    if (v == 0 && s->stand_in.compare_exchange_strong(exp, 1, std::memory_order_acq_rel))
-        g_outline_hide.QueueStandIn(dev, pso);
+    uint32_t w = s->stand_in_width.load(std::memory_order_acquire);
+    if (w == width) {
+        const uint64_t v = s->stand_in.load(std::memory_order_acquire);
+        return v > 1 ? v : 0;
+    }
+    if (s->stand_in_width.compare_exchange_strong(w, width, std::memory_order_acq_rel)) {
+        s->stand_in.store(1, std::memory_order_release);
+        g_outline_hide.QueueStandIn(dev, pso, width);
+    }
     return 0;
 }
 
-void PipelineRegistry::SetOutlineStandIn(uint64_t pso, uint64_t stand_in)
+void PipelineRegistry::SetOutlineStandIn(uint64_t pso, uint32_t width, uint64_t stand_in)
 {
-    if (Slot* s = slots_.Find(pso)) s->stand_in.store(stand_in ? stand_in : 1, std::memory_order_release);
+    if (Slot* s = slots_.Find(pso))
+        if (s->stand_in_width.load(std::memory_order_acquire) == width)
+            s->stand_in.store(stand_in ? stand_in : 1, std::memory_order_release);
 }
 
 uint64_t PipelineRegistry::PsReadMask(uint64_t pso)
@@ -470,7 +483,10 @@ void PipelineRegistry::Register(device* dev, pipeline_layout layout, uint32_t su
                 "PSV0: pixel shader %016llx carries no PSV0 part (%zu bytes) -- its register file is the root signature's",
                 (unsigned long long)ps_hash, ps_size);
     }
-    const bool text = ps_code && UidHide::IsTextShader(ps_code, ps_size);
+    DxilShape shape;
+    const bool shaped = ps_code && DxilShaderShape(ps_code, ps_size, shape);
+    const bool ui = shaped && HudHide::DrawsUi(input_layout, input_count, &shape);
+    const bool text = shaped && UidHide::IsTextShader(shape, ps_code, ps_size);
     if (text)
         logger::write("UIDCUT: pso %llx draws UI text (ps=%016llx)", pipeline.handle, (unsigned long long)ps_hash);
     if (vs_hash || cs_hash || ps_hash || gs_hash)
@@ -485,7 +501,9 @@ void PipelineRegistry::Register(device* dev, pipeline_layout layout, uint32_t su
             s->vb6.store(reads_vb6, std::memory_order_release);
             s->bones.store(bones, std::memory_order_release);
             s->outline.store(false, std::memory_order_release);
+            s->ui.store(ui, std::memory_order_release);
             s->stand_in.store(0, std::memory_order_release);
+            s->stand_in_width.store(kNoWidth, std::memory_order_release);
             s->compute.store(cs_hash != 0, std::memory_order_release);
             if (vs_hash) s->vc.store(vs_hash, std::memory_order_release);
             if (cs_hash) s->vc.store(cs_hash, std::memory_order_release);
@@ -570,6 +588,7 @@ void PipelineRegistry::Forget(device* device, pipeline pipeline)
             s->chrg.store(0);
             s->vb6.store(false);
             s->bones.store(false);
+            s->ui.store(false);
             s->facts.store(nullptr, std::memory_order_release);
         }
     }

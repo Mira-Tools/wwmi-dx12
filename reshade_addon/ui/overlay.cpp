@@ -1,6 +1,7 @@
 // overlay.cpp -- see overlay.h. The frame, the MASTER section, the id-carrying controls and the dock.
 #include <imgui.h>
 #include "overlay.h"
+#include "../hud/hud_hide.h"
 #include "../hud/uid_hide.h"
 #include "panel_registry.h"
 #include "../instrumentation/diag_gate.h"
@@ -390,6 +391,27 @@ void OverlayPanel::Draw(effect_runtime*)
     for (const PanelEntry& p : kOverlayPanels) p.draw();
 }
 
+// The key's name goes to the ini as typed: a letter, a digit, F1 to F24 or a VK_ name.
+static void HudHidePanel()
+{
+    bool on = g_hud_hide.On();
+    if (NCheckbox("A51", "Hide the game's interface", &on)) g_hud_hide.Set(on);
+    NHint("For screenshots. Menus are hidden too; Escape brings everything back.");
+    static char s_key[32] = {};
+    static bool s_read = false;
+    if (!s_read) {
+        s_read = true;
+        snprintf(s_key, sizeof s_key, "%s", Utf8(g_settings.hud_key_name).c_str());
+    }
+    ImGui::Indent();
+    if (NInputText("A54", "Key for it", s_key, sizeof s_key, ImGuiInputTextFlags_EnterReturnsTrue))
+        g_settings.SetHudKey(Wide(s_key));
+    NHint("A letter, a digit, F1 to F24 or a VK_ name, then Enter; empty: no key. Pick one that neither the game nor a "
+          "mod uses.");
+    if (s_key[0] && !g_settings.hud_key) ImGui::TextColored({ 1, 1, 0, 1 }, "  No key of that name is set.");
+    ImGui::Unindent();
+}
+
 bool OverlayPanel::DrawMaster()
 {
 #ifdef WWMI_DEBUG
@@ -432,6 +454,18 @@ bool OverlayPanel::DrawMaster()
     NHint("Follows HideUI v37's full UID preset until you choose a setting here.");
     if (NCheckbox("A6", "Hide character outlines", &g_settings.hide_char_outlines))
         g_settings.Save(L"hide_char_outlines", g_settings.hide_char_outlines);
+    if (!g_settings.hide_char_outlines) {
+        ImGui::Indent();
+        int step = g_settings.char_outline_width / kOutlineWidthStep;
+        char width[16];
+        snprintf(width, sizeof width, "%d%%%%", g_settings.char_outline_width);
+        if (NSliderInt("A50", "Character outline width", &step, 1, kOutlineWidthMax / kOutlineWidthStep, width))
+            g_settings.char_outline_width = (std::clamp)(step, 1, kOutlineWidthMax / kOutlineWidthStep) * kOutlineWidthStep;
+        if (ImGui::IsItemDeactivatedAfterEdit()) g_settings.Save(L"outline_width", g_settings.char_outline_width);
+        NHint("100% is the game's own. Each width prepares its shaders the first time it is used.");
+        ImGui::Unindent();
+    }
+    HudHidePanel();
     {
         bool lookalike = g_settings.texlod_resemblance;
         if (NCheckbox("A13", "Match textures by look", &lookalike)) {

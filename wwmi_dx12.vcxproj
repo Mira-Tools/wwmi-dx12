@@ -182,6 +182,7 @@ exit /b 0</Command>
     <ClCompile Include="reshade_addon\mods\mod_set.cpp" />
     <ClCompile Include="reshade_addon\mods\mod_buffers.cpp" />
     <ClCompile Include="reshade_addon\hud\wwmi_ui.cpp" />
+    <ClCompile Include="reshade_addon\hud\hud_hide.cpp" />
     <ClCompile Include="reshade_addon\ui\overlay.cpp" />
     <ClCompile Include="reshade_addon\mods\wwmi_runtime.cpp" />
     <ClCompile Include="reshade_addon\mods\buffer_relocation.cpp" />

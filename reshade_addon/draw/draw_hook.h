@@ -20,6 +20,8 @@ bool on_draw_indexed_body(reshade::api::command_list* cmd_list, uint32_t index_c
 // A6: the bound pipeline draws a character's outline and has no stand-in (OutlineHide), so the game's own draw is to be
 // dropped, after the mods' sections for it have run (as 3DMigoto's handling = skip).
 bool HideOutlineDraw(reshade::api::command_list* cmd_list);
+// A51: this draw is the game's interface, which is to be left out.
+bool HideHudDraw(reshade::api::command_list* cmd_list);
 #ifdef WWMI_DEBUG
 // The bound vertex shader's hash, or the pipeline's handle when we never saw its code.
 uint64_t DrawVsOrPso(reshade::api::command_list* cmd_list);

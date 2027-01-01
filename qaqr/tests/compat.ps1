@@ -13,7 +13,7 @@ try {
         /DPCRE2_CODE_UNIT_WIDTH=8 /DPCRE2_STATIC /DCRC32C_STATIC /FIport_compat.h `
         /Ireshade_addon/sdk/include /Ireshade_addon/sdk/deps/imgui /Ireshade_addon/migoto /Ibuild_addon/3dm_src /I"$ref" /I"$ref/HLSLDecompiler" /I"$ref/D3D_Shaders" `
         /Ithird_party/DirectXTK/Inc /Ithird_party/DirectXTex/DirectXTex /I"$ref/ThirdPartyLibs/CRC32C" /Ibuild_addon/pcre2 `
-        /Fobuild_addon\ /Febuild_addon/compat.exe qaqr/tests/compat.cpp qaqr/tests/regex_mask.cpp qaqr/tests/regex_queue.cpp qaqr/tests/cb_region.cpp qaqr/tests/look_file.cpp $objs build_addon/Release/migoto_engine.lib `
+        /Fobuild_addon\ /Febuild_addon/compat.exe qaqr/tests/compat.cpp qaqr/tests/regex_mask.cpp qaqr/tests/regex_queue.cpp qaqr/tests/cb_region.cpp qaqr/tests/outline_scale.cpp qaqr/tests/look_file.cpp $objs build_addon/Release/migoto_engine.lib `
         user32.lib gdi32.lib ole32.lib advapi32.lib d3d12.lib d3d11.lib d3dcompiler.lib dxgi.lib xinput.lib dbghelp.lib `
         shlwapi.lib psapi.lib shell32.lib uuid.lib
     if ($LASTEXITCODE) { throw 'Could not build the compatibility test' }

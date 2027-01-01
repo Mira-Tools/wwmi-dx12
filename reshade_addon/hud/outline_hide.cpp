@@ -98,6 +98,11 @@ bool OutlineHide::Candidate(
     return HasInput(s, "VELOCITY_PREV_POS0") && HasInput(s, "SV_IsFrontFace0");
 }
 
+uint32_t OutlineHide::Width()
+{
+    return g_settings.hide_char_outlines ? 0u : (uint32_t)g_settings.char_outline_width;
+}
+
 void OutlineHide::StartLocked()
 {
     if (!stop_ && !worker_.t.joinable()) worker_.t = std::thread(&OutlineHide::Run, this);
@@ -105,7 +110,7 @@ void OutlineHide::StartLocked()
 
 void OutlineHide::Queue(uint64_t pso, uint64_t ps_hash, const void* ps, size_t ps_size)
 {
-    const bool read_now = g_settings.hide_char_outlines && !g_addon.disabled;
+    const bool read_now = Width() != 100 && !g_addon.disabled;
     bool queued = false;
     bool outline = false;
     {
@@ -163,14 +168,20 @@ void OutlineHide::Stop()
     logger::write("OUTLINE worker stopped (device destroyed / addon unloading)");
 }
 
-void OutlineHide::QueueStandIn(reshade::api::device* dev, uint64_t pso)
+void OutlineHide::QueueStandIn(reshade::api::device* dev, uint64_t pso, uint32_t width)
 {
     {
         std::lock_guard l(mutex_);
-        if (!dev || stop_ || !pending_.insert(pso).second) return;
+        if (!dev || stop_) return;
+        if (const auto made = stand_ins_.find({ pso, width }); made != stand_ins_.end()) { // a width asked for before
+            g_pipelines.SetOutlineStandIn(pso, width, made->second);
+            return;
+        }
+        if (!pending_.insert({ pso, width }).second) return;
         Job job;
         job.pso = pso;
         job.dev = dev;
+        job.width = width;
         queue_.push_back(std::move(job));
         StartLocked();
     }
@@ -189,8 +200,8 @@ std::string OutlineHide::Report()
             ++vs_ok;
             continue;
         }
-        char b[48];
-        std::snprintf(b, sizeof b, "  vs %016llx: ", (unsigned long long)p.first);
+        char b[64];
+        std::snprintf(b, sizeof b, "  vs %016llx at %u%%: ", (unsigned long long)p.first.first, p.first.second);
         failed += b + p.second->why + "\n";
     }
     char b[512];
@@ -232,18 +243,21 @@ void OutlineHide::BuildStandIn(const Job& job)
     if (vs_hash) {
         {
             std::lock_guard l(mutex_);
-            if (const auto it = patched_.find(vs_hash); it != patched_.end()) patched = it->second;
+            if (const auto it = patched_.find({ vs_hash, job.width }); it != patched_.end()) patched = it->second;
         }
         if (!patched) {
             auto p = std::make_shared<Patched>();
             RfxDxilResult r;
-            if (RfxDxilZeroOffset(src->code, src->code_size, r)) p->code = std::move(r.code);
+            if (RfxDxilScaleOffset(src->code, src->code_size, (float)job.width / 100.f, r)) p->code = std::move(r.code);
             p->why = r.why;
-            logger::report("OUTLINE vs=%016llx: %s -- %s", (unsigned long long)vs_hash,
-                p->code.empty() ? "NOT patched, its game draws are dropped instead" : "patched", p->why.c_str());
+            logger::report("OUTLINE vs=%016llx at %u%%: %s -- %s", (unsigned long long)vs_hash, job.width,
+                !p->code.empty() ? "patched"
+                    : job.width  ? "NOT patched, its game draws keep their width"
+                                 : "NOT patched, its game draws are dropped instead",
+                p->why.c_str());
             patched = p;
             std::lock_guard l(mutex_);
-            patched_[vs_hash] = patched;
+            patched_[{ vs_hash, job.width }] = patched;
         }
     }
     uint64_t made = 0;
@@ -259,7 +273,7 @@ void OutlineHide::BuildStandIn(const Job& job)
             if (so.type == pipeline_subobject_type::depth_stencil_state && so.count >= 1 && so.data) {
                 const auto& ds = *static_cast<const depth_stencil_desc*>(so.data);
                 func = ds.depth_enable ? (int)ds.depth_func : -1;
-                away = AwayFromCamera(ds);
+                away = job.width ? 0.f : AwayFromCamera(ds); // a shell off the mesh has no ties to lose
             }
         rasterizer_desc rs;
         for (auto& so : clone.subs)
@@ -282,12 +296,12 @@ void OutlineHide::BuildStandIn(const Job& job)
     }
     {
         std::lock_guard l(mutex_);
-        pending_.erase(job.pso);
+        pending_.erase({ job.pso, job.width });
         if (made)
-            stand_ins_[job.pso] = made;
+            stand_ins_[{ job.pso, job.width }] = made;
         else
             ++stand_ins_failed_;
-        g_pipelines.SetOutlineStandIn(job.pso, made);
+        g_pipelines.SetOutlineStandIn(job.pso, job.width, made);
     }
     if (!vs_hash)
         logger::write(

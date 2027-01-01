@@ -5,12 +5,13 @@
 #include <cstdint>
 #include <vector>
 #include <reshade.hpp>
+#include "../hooks/dxil_psv.h"
 #include "../rabbitfx/rfx_dxil.h"
 
 class UidHide {
 public:
     // The game's UI text pixel shader, told by its interface.
-    static bool IsTextShader(const void* code, size_t size);
+    static bool IsTextShader(const DxilShape& shape, const void* code, size_t size);
     // Where the UID is drawn on a back buffer of `target` (width << 16 | height), and in which colours.
     static std::vector<RfxDxilCut> Cuts(uint32_t target);
 

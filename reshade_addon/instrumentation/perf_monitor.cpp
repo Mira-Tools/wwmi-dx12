@@ -12,6 +12,7 @@
 #include "../shapekeys/sk_toggles.h"
 #include "../textures/tex_gc.h"
 #include "../textures/mod_texture_store.h"
+#include "../hud/hud_hide.h"
 #include "../mods/mod_buffers.h"
 #include "../mods/mod_registry.h"
 #include "../mods/mod_set.h"
@@ -482,6 +483,8 @@ void PerfMonitor::WriteReport(FILE* f, double seconds) const
     std::fprintf(f, "  A4 Decensor: %s\n", OnOff(g_settings.decensor));
     std::fprintf(f, "  A5 Hide UID: %s\n", OnOff(g_settings.hide_uid));
     std::fprintf(f, "  A6 Hide character outlines: %s\n", OnOff(g_settings.hide_char_outlines));
+    std::fprintf(f, "  A50 Character outline width: %d%%\n", g_settings.char_outline_width);
+    std::fprintf(f, "  A51 Game interface hidden: %s\n", OnOff(g_hud_hide.On()));
     std::fprintf(f, "  A12 Mod textures in the background: %s\n", OnOff(g_settings.background_loading));
     std::fprintf(f, "  A13 Look-alike texture matches: %s\n", OnOff(g_settings.texlod_resemblance));
     std::fprintf(f, "  A14 Texture match cache: %s\n", OnOff(g_settings.texlod_cache));

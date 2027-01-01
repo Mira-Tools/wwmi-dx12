@@ -32,9 +32,9 @@ void on_bind_pipeline(command_list* cmd_list, pipeline_stage type, pipeline pipe
         st.gfx_set = 0;
         if (ps) {
             uint64_t pso = pipeline.handle;
-            if (g_settings.hide_char_outlines) {
+            if (const uint32_t width = OutlineHide::Width(); width != 100) {
                 g_outline_hide.ReadNoted();
-                const uint64_t s = g_pipelines.OutlineStandIn(cmd_list->get_device(), pso);
+                const uint64_t s = g_pipelines.OutlineStandIn(cmd_list->get_device(), pso, width);
                 if (s) {
                     reinterpret_cast<ID3D12GraphicsCommandList*>(cmd_list->get_native())
                         ->SetPipelineState(reinterpret_cast<ID3D12PipelineState*>(s));

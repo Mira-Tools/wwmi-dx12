@@ -23,6 +23,7 @@
 #include "../hooks/compute_restore.h"
 #include "../migoto/dx12_bridge.h" // g_touched_compute_root
 #include "../hooks/pipeline_registry.h"
+#include "../hud/hud_hide.h"
 #include "../hud/outline_hide.h"
 #include "../addon/settings.h"
 #include "../mods/mod_set.h"
@@ -39,6 +40,11 @@ thread_local uint8_t t_x23_cast = 0;
 thread_local uint8_t t_x23_hidden = 0;
 thread_local uint32_t t_x23_injected = 0;
 thread_local uint8_t t_x23_merges = 0;
+
+bool HideHudDraw(command_list* cmd_list)
+{
+    return g_hud_hide.On() && !g_addon.disabled && !g_addon.faulted && g_hud_hide.Drops(cmd_list);
+}
 
 bool HideOutlineDraw(command_list* cmd_list)
 {

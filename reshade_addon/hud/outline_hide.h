@@ -1,16 +1,19 @@
-// outline_hide.h -- OURS. A6: the game's character outline pass laid on the mesh (docs/notes/core/outline_hide.md).
+// outline_hide.h -- OURS. A6: the game's character outline pass laid on the mesh (docs/notes/core/outline_hide.md),
+// and A50: the same pass at another width.
 #pragma once
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <unordered_map>
-#include <unordered_set>
+#include <utility>
 #include <vector>
 #include <reshade.hpp>
 
@@ -24,15 +27,17 @@ public:
     // the shader stores the outline's G-buffer constants. Once per pixel shader; later pipelines take the verdict.
     // With A6 off or the add-on disabled nothing is read: the candidate is noted, and ReadNoted reads it.
     void Queue(uint64_t pso, uint64_t ps_hash, const void* ps, size_t ps_size);
-    // While A6 is on: reads the noted candidates, their shaders taken from the pipeline clones.
+    // The outline asked for, in percent of the game's width: 0 = hidden (A6), 100 = the game's own pipelines stay.
+    static uint32_t Width();
+    // While it is not the game's: reads the noted candidates, their shaders taken from the pipeline clones.
     void ReadNoted()
     {
         if (noted_any_.load(std::memory_order_acquire)) QueueNoted();
     }
     // Builds, off the drawing thread, the pipeline bound in a marked pipeline's place: its clone with the vertex
-    // shader's outline offset left out (RfxDxilZeroOffset), registered under the source's shader hashes. It settles
-    // into PipelineRegistry::SetOutlineStandIn.
-    void QueueStandIn(reshade::api::device* dev, uint64_t pso);
+    // shader's outline offset scaled to `width` percent or left out (RfxDxilScaleOffset), registered under the
+    // source's shader hashes. It settles into PipelineRegistry::SetOutlineStandIn.
+    void QueueStandIn(reshade::api::device* dev, uint64_t pso, uint32_t width);
     // Ends the worker and waits for it; nothing is queued after. The device is going, or the add-on.
     void Stop();
     // The K7 `outline` answer: pixel shaders read, vertex shaders patched or not and why, stand-ins.
@@ -50,7 +55,9 @@ private:
         uint64_t ps_hash = 0;
         std::vector<uint8_t> code; // empty: a noted candidate, read from its clone
         reshade::api::device* dev = nullptr; // set: a stand-in build
+        uint32_t width = 0; // ... for this width
     };
+    using Key = std::pair<uint64_t, uint32_t>; // a pipeline or vertex shader, and the width
     struct Noted {
         uint64_t pso = 0;
         uint64_t ps_hash = 0;
@@ -78,9 +85,9 @@ private:
     std::deque<Job> queue_;
     std::vector<Noted> noted_; // candidates created with A6 off or the add-on disabled, not read yet
     std::unordered_map<uint64_t, bool> verdicts_; // pixel shader hash -> stores the outline's constants
-    std::unordered_map<uint64_t, std::shared_ptr<const Patched>> patched_; // vertex shader hash -> its patch
-    std::unordered_set<uint64_t> pending_; // sources whose stand-in is queued or in flight
-    std::unordered_map<uint64_t, uint64_t> stand_ins_; // source -> stand-in
+    std::map<Key, std::shared_ptr<const Patched>> patched_; // vertex shader hash -> its patch
+    std::set<Key> pending_; // sources whose stand-in is queued or in flight
+    std::map<Key, uint64_t> stand_ins_; // source -> stand-in
     unsigned stand_ins_failed_ = 0;
     std::unordered_map<int, unsigned> depth_funcs_; // the stand-ins' depth tests (compare_op, -1 = off) -> count
     Thread worker_;

@@ -136,6 +136,8 @@ Hover over a setting in the window for more about it, where available.
 | Decensor | saved to `wwmi_dx12.ini` |
 | Hide UID, coordinates and time | hides your player number (bottom right, Esc menu, Friends list, in-engine cutscenes and dialogues) and the coordinates and time (bottom left); off by default, saved to `wwmi_dx12.ini` |
 | Hide character outlines | the game's outline around characters, modded ones too, not drawn; off by default, saved to `wwmi_dx12.ini` |
+| Character outline width | that outline thinner or wider, 25 to 300 % of the game's own (100 %, the default); saved to `wwmi_dx12.ini` as `outline_width` |
+| Hide the game's interface | for screenshots, until switched off, `[Escape]` or the end of the game. The key below it does the same: a letter, a digit, F1 to F24 or a `VK_` name, none by default, saved to `wwmi_dx12.ini` as `hud_key` |
 | Load mod textures and shaders in the background | on (default): no stutter when a mod appears; its textures and changed shaders show a moment later. Off: they show from the first frame, after a short pause |
 | Mod texture budget | Balanced (default): mod textures stay within the video memory the game leaves free, and a share of it stays free for the game first (the next row); when it runs short, those not on screen go to a lower size, the least used first, then out, and come back when shown again. Mods first: the same, without that share. A size (1024, 512, 256 or 128 MB) also caps each mod, for cards with little video memory. Original never changes a texture. Saved to `wwmi_dx12.ini` |
 | Vanilla share of video memory | shown with Balanced: the share kept free for the game's own textures and buffers, 10 to 80 %, 50 by default. Saved to `wwmi_dx12.ini` |

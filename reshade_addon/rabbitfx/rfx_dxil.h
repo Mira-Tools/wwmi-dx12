@@ -76,10 +76,11 @@ bool RfxDxilDisassemble(const void* code, size_t size, std::string& text, std::s
 
 bool RfxDxilPatch(const void* ps, size_t ps_size, const RfxDxilSpec& spec, RfxDxilResult& out);
 
-// A character outline vertex shader with its material offset left out of SV_Position and VELOCITY_PREV_POS, so the
-// shell lies on the mesh: every add on those outputs that joins a value reading the normal (ATTRIBUTE2) to one reading
-// the position (ATTRIBUTE0) and not the normal gets 0 for the normal's side. Fails when SV_Position has fewer than 3.
-bool RfxDxilZeroOffset(const void* vs, size_t vs_size, RfxDxilResult& out);
+// A character outline vertex shader with its material offset scaled in SV_Position and VELOCITY_PREV_POS, at 0 left
+// out, so the shell lies on the mesh: every add on those outputs that joins a value reading the normal (ATTRIBUTE2) to
+// one reading the position (ATTRIBUTE0) and not the normal gets the normal's side times `scale`. Fails when
+// SV_Position has fewer than 3.
+bool RfxDxilScaleOffset(const void* vs, size_t vs_size, float scale, RfxDxilResult& out);
 
 // Every output component a pixel shader stores as a literal: (output element << 2 | component, the literal as the
 // disassembler writes it, e.g. "0.000000e+00"). False when the shader could not be disassembled.

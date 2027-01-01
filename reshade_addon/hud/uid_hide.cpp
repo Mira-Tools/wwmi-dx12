@@ -47,14 +47,13 @@ const char* const kTextInputs[] = { "COLOR0", "SV_IsFrontFace0", "SV_Position0",
     "TEXCOORD11_centroid0" };
 }
 
-bool UidHide::IsTextShader(const void* code, size_t size)
+bool UidHide::IsTextShader(const DxilShape& s, const void* code, size_t size)
 {
-    DxilShape s;
-    if (!code || !DxilShaderShape(code, size, s)) return false;
     if (s.samplers != 2 || s.cbuffers != 4 || s.typed_srvs != 2 || s.other_resources != 0) return false;
     if (s.outputs.size() != 1 || s.outputs[0] != "SV_Target0") return false;
-    std::sort(s.inputs.begin(), s.inputs.end());
-    if (!std::equal(s.inputs.begin(), s.inputs.end(), std::begin(kTextInputs), std::end(kTextInputs))) return false;
+    std::vector<std::string> inputs = s.inputs;
+    std::sort(inputs.begin(), inputs.end());
+    if (!std::equal(inputs.begin(), inputs.end(), std::begin(kTextInputs), std::end(kTextInputs))) return false;
     std::vector<DxilCbuf> cbs;
     if (!DxilCbuffers(code, size, cbs)) return false;
     for (const DxilCbuf& c : cbs)

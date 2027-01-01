@@ -23,6 +23,7 @@
 #include "../ui/overlay.h" // DrawStoppedNotice
 #include "../instrumentation/hot_path.h"
 #include "../instrumentation/perf_monitor.h"
+#include "../hud/hud_hide.h"
 #include "../hud/uid_hide.h"
 #include "../hud/wwmi_ui.h"
 #include "../migoto/port_api.h"
@@ -174,6 +175,13 @@ void FrameStepper::OnPresent(command_queue* queue, swapchain* sc)
             reshade::unregister_overlay("OSD", DrawStoppedNotice);
             notice_until_ = ~0ull;
         }
+    }
+    if (g_settings.hud_key || g_hud_hide.On()) { // A51
+        static bool s_hud = false;
+        const bool hud = g_settings.hud_key && GameKeyDown(g_settings.hud_key);
+        if (hud && !s_hud) g_hud_hide.Set(!g_hud_hide.On());
+        s_hud = hud;
+        if (g_hud_hide.On() && GameKeyDown(VK_ESCAPE)) g_hud_hide.Set(false); // it opens a menu nobody would see
     }
     { // F6 (no modifiers) toggles A1. Polled before the bypass return below, so it also turns the addon back on.
         static bool s_f6 = false;

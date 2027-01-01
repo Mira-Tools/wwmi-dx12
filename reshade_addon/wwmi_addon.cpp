@@ -119,7 +119,7 @@ static bool on_draw_guarded(command_list* cmd_list, uint32_t vertex_count, uint3
     g_section_textures.NoteNamedRefTextures(cmd_list);
     if (HideVsSetDraw(cmd_list)) return true;
 #endif
-    return on_draw_body(cmd_list, vertex_count, instance_count, first_vertex, first_instance);
+    return on_draw_body(cmd_list, vertex_count, instance_count, first_vertex, first_instance) || HideHudDraw(cmd_list);
     WWMI_GUARD_END(false)
 }
 
@@ -215,7 +215,7 @@ static bool on_draw_indexed_guarded(command_list* cmd_list, uint32_t index_count
 {
     WWMI_GUARD_BEGIN("on_draw_indexed")
     return on_draw_indexed_body(cmd_list, index_count, instance_count, first_index, vertex_offset, first_instance) ||
-        HideOutlineDraw(cmd_list) ||
+        HideOutlineDraw(cmd_list) || HideHudDraw(cmd_list) ||
 #ifdef WWMI_DEBUG
         HideVsSetDraw(cmd_list) ||
 #endif

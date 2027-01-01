@@ -1,6 +1,8 @@
 #include "settings.h"
 #include <windows.h>
 #include <algorithm>
+#include <cwchar>
+#include "../migoto/port_api.h"
 #include "../textures/tex_toggles.h"
 
 AddonSettings g_settings;
@@ -21,6 +23,10 @@ void AddonSettings::Load(const std::wstring& path)
     decensor = Int(L"decensor", 0) != 0;
     hide_uid = Int(L"hide_uid", 0) != 0;
     hide_char_outlines = Int(L"hide_char_outlines", 0) != 0;
+    char_outline_width =
+        (std::clamp)(Int(L"outline_width", 100), kOutlineWidthStep, kOutlineWidthMax) / kOutlineWidthStep * kOutlineWidthStep;
+    hud_key_name = String(L"hud_key");
+    hud_key = hud_key_name.empty() ? 0 : (std::max)(PortApi::KeyOf(hud_key_name.c_str()), 0);
     match_weather = Int(L"match_weather", 0) != 0;
     weather_transition_s = (std::clamp)(Int(L"weather_transition", kWeatherTransitionDefault), kWeatherTransitionMin, kWeatherTransitionMax);
     shader_regex = Int(L"shader_regex", 0) != 0;
@@ -43,6 +49,14 @@ void AddonSettings::Load(const std::wstring& path)
     tex_watch_ms = (unsigned)Int(L"tex_watch_ms", 2000);
     tex_vram_cap_mb = (unsigned)Int(L"tex_vram_cap_mb", 0);
 #endif
+}
+
+void AddonSettings::SetHudKey(const std::wstring& name)
+{
+    hud_key_name = name;
+    hud_key = name.empty() ? 0 : (std::max)(PortApi::KeyOf(name.c_str()), 0);
+    if (ini_path.empty()) return;
+    WritePrivateProfileStringW(kSection, L"hud_key", name.empty() ? nullptr : name.c_str(), ini_path.c_str());
 }
 
 void FollowWorkerPriority()
