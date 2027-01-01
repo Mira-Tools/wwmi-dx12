@@ -32,7 +32,7 @@ std::string Dds()
 void TestControl()
 {
     Gpu gpu;
-    Scripts(gpu, "control",
+    const auto root = Scripts(gpu, "control",
         { { "d3dx.ini", R"([System]
 check_foreground_window = 0
 config_initialization_delay = 0
@@ -45,8 +45,12 @@ global $frames = 0
 global $drawn = 0
 global $dispatched = 0
 global $seen = 0
+global persist $kept = 0
 [Present]
 $frames = $frames + 1
+if $frames == 2
+    $kept = 7
+endif
 $seen = time
 [TextureOverridePart]
 hash = 11112222
@@ -126,6 +130,11 @@ filename = skin.dds
     Frame(gpu);
     CHECK(!MiraDx12::Hidden() && run() == 2 && Var(L"drawn") == 2.f);
     CHECK(table.Mod(3) && table.Game(9) && table.Mod(20) && table.Mod(21) && table.Game(4));
+
+    // A variable that the scripts themselves changed is kept like one that a key changed.
+    PortApi::SaveSettingsOnExit();
+    std::ifstream saved(root / "d3dx_user.ini");
+    CHECK(Has(std::string((std::istreambuf_iterator<char>(saved)), {}), "$\\mod\\kept = 7"));
 
     // A redraw for a generated frame is none of the modules' business.
     const float time = Var(L"seen");

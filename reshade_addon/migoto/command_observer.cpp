@@ -6,6 +6,7 @@
 #include "prof_core.h"
 #include "port_toggles.h" // g_own_command_run
 #include "CommandList.h" // the parsed command types the typed observer reads (theirs, unmodified)
+#include "IniHandler.h" // MarkPersistentVariableDirty
 #include "globals.h"
 #include "log.h" // their gLogVerbosity
 #include "profiling.h"
@@ -576,7 +577,7 @@ bool ObservedCommand::RunOwn(CommandListState* state)
         if (!e) return false;
         const float orig = c->var->fval;
         c->var->fval = e->Run(state);
-        if ((c->var->flags & VariableFlags::PERSIST) && c->var->fval != orig) G->user_config_dirty = true;
+        if ((c->var->flags & VariableFlags::PERSIST) && c->var->fval != orig) MarkPersistentVariableDirty(c->var);
         return true;
     }
     case OwnRunKind::Lookup: {
