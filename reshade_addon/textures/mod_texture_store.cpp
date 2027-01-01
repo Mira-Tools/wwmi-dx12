@@ -414,12 +414,13 @@ bool ModTextureStore::SubstantiateWclResources()
     PROF(PROF_ET_TexStore);
     ID3D12Device* dev = device_ ? reinterpret_cast<ID3D12Device*>(device_->get_native()) : nullptr;
     if (!dev || !srv_heap_) return false;
-    {
-        const long born = PortApi::WrapResourcesCreated();
-        if (born == born_ && (++substantiate_calls_ & 7u)) return true;
-        born_ = born;
-        substantiate_calls_ = 0;
-    }
+    // All of them when a resource was made since, else a few each frame: a large library has thousands, and one may have
+    // been given a texture that was there already.
+    constexpr unsigned kParts = 16;
+    const long born = PortApi::WrapResourcesCreated();
+    const bool all = born != born_;
+    born_ = born;
+    const unsigned part = all ? 0 : ++substantiate_calls_ % kParts;
 
     int registered = 0;
     struct Ctx {
@@ -442,7 +443,8 @@ bool ModTextureStore::SubstantiateWclResources()
             if (c->store->DescribeTexture(c->dev, dx12, filename && *filename ? filename : fq_name) >= 0)
                 ++*c->registered;
         },
-        &ctx, [](ID3D12Resource* dx12, void* user) { return dx12 && ((Ctx*)user)->store->IndexOf(dx12) < 0; });
+        &ctx, [](ID3D12Resource* dx12, void* user) { return dx12 && ((Ctx*)user)->store->IndexOf(dx12) < 0; }, part,
+        all ? 1 : kParts);
 
     if (registered > 0)
         logger::write("PortRes: described %d newly substantiated texture(s); %zu total, %u SRV slots used", registered,

@@ -7,15 +7,23 @@
 #include "../textures/tex_slot_log.h"
 #include "../migoto/port_api.h"
 #include "../mods/mod_set.h"
+#include "../core/fold_case.h"
 #include <algorithm>
+#include <unordered_map>
 #include <unordered_set>
 
 using namespace reshade::api;
 
 PresenceTriggers g_presence;
 
+static std::wstring Folded(std::wstring s)
+{
+    for (wchar_t& c : s) c = LowerCase(c);
+    return s;
+}
+
 struct PresenceTriggers::PerSet : SetState {
-    std::vector<std::pair<std::wstring, std::wstring>> trigs; // (ns, section)
+    std::vector<std::vector<std::wstring>> of_unit; // the sections to run while the unit is on the screen
     bool cleared = false;
     bool built = false;
     std::vector<uint32_t> last_log; // RECOVER: per unit, grown to the load
@@ -36,13 +44,17 @@ void PresenceTriggers::Tick()
         g_recognition.SetSmallMeshHashes(nullptr);
         g_recognition.SetModelHashes(nullptr);
         std::lock_guard<std::mutex> l(g_cs_trigs_mtx);
-        g_cs_trigs.clear(); // rebuilt below with ps.trigs
+        g_cs_trigs.clear(); // rebuilt below with ps.of_unit
         g_cs_trigs_snap = std::make_shared<const std::vector<CsTrig>>(); // nothing fires until the rebuild publishes
     }
     if (!ps.built && g_tex_rules.Ready()) {
+        struct Trigs {
+            std::unordered_map<std::wstring, std::vector<std::wstring>> of; // sections, by their namespace
+            size_t count = 0;
+        } trigs;
         PortApi::ForEachTextureOverride(
             [](uint32_t hash, const wchar_t* fq, bool ranged, const wchar_t*, bool, void* user) {
-                auto* out = (std::vector<std::pair<std::wstring, std::wstring>>*)user;
+                auto* out = (Trigs*)user;
                 if (!fq) return;
                 if (ranged) return; // driven per-draw by draw_comp
                 const wchar_t* leaf = wcsrchr(fq, L'\\');
@@ -56,10 +68,15 @@ void PresenceTriggers::Tick()
                     g_cs_trigs.push_back({ std::wstring(ns_beg + 1, leaf), std::wstring(fq), hash });
                     return;
                 }
-                out->emplace_back(std::wstring(ns_beg + 1, leaf), std::wstring(fq));
+                out->of[Folded({ ns_beg + 1, leaf })].emplace_back(fq);
+                ++out->count;
             },
-            &ps.trigs, false);
+            &trigs, false);
         ps.built = true;
+        ps.of_unit.resize(Mods().Count());
+        for (int md = 0; md < (int)Mods().Count(); ++md)
+            if (const auto i = trigs.of.find(Folded(Mods().At(md).wcl_ns)); i != trigs.of.end())
+                ps.of_unit[md] = i->second;
         { // the skip sections: texture targets are the texture pipeline's, the rest are meshes
             auto skips = std::make_shared<std::unordered_set<uint32_t>>();
             PortApi::ForEachSkipTextureOverride(
@@ -125,7 +142,7 @@ void PresenceTriggers::Tick()
         } // the dispatch hook's copy, made once
         logger::write("Wcl: %zu presence-trigger sections (+%zu DISPATCH-bound: bodies that "
                       "read cs/vs/ps, moved off the per-frame path)",
-            ps.trigs.size(), ncs);
+            trigs.count, ncs);
     }
     constexpr uint32_t kRetryFrames = 60;
     if (ps.built)
@@ -141,10 +158,8 @@ void PresenceTriggers::Tick()
                     logger::write("RECOVER: mod %d claim stale (age=%u) -- re-running presence triggers", md, age);
                 }
             }
-            const std::wstring& uns = Mods().At(md).wcl_ns;
-            if (uns.empty()) continue;
-            for (auto& [tns, tfq] : ps.trigs)
-                if (_wcsicmp(tns.c_str(), uns.c_str()) == 0) PortApi::RunSectionByName(tfq.c_str(), nullptr);
+            if ((size_t)md < ps.of_unit.size())
+                for (const std::wstring& section : ps.of_unit[md]) PortApi::RunSectionByName(section.c_str(), nullptr);
         }
     if (!ps.built || ps.model_flags.empty()) return;
     constexpr uint32_t kModelFrames = 2;

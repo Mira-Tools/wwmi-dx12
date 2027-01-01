@@ -202,7 +202,7 @@ float VarSlotOr(const float* slot, unsigned gen, const wchar_t* ns, const wchar_
 {
     if (!g_loaded) return def;
     std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
-    if (slot && gen == g_generation) return *slot;
+    if (gen == g_generation) return slot ? *slot : def;
     return GetVarNs(ns, name, def);
 }
 
@@ -638,16 +638,23 @@ size_t EvictBuffers(const std::vector<std::wstring>& fq_names)
 }
 
 void ForEachCustomResource(void (*cb)(const wchar_t*, const wchar_t*, int, bool, ID3D12Resource*, void*), void* user,
-    bool (*want)(ID3D12Resource*, void*))
+    bool (*want)(ID3D12Resource*, void*), unsigned part, unsigned parts)
 {
     if (!g_loaded || !cb) return;
     std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
-    for (auto& kv : customResources) {
+    const auto tell = [&](auto& kv) {
         MigotoPort::WrapResource* wr = MigotoPort::AsWrapResource(kv.second.resource);
         ID3D12Resource* dx12 = wr ? wr->dx12 : nullptr;
-        if (want && !want(dx12, user)) continue;
+        if (want && !want(dx12, user)) return;
         cb(kv.first.c_str(), kv.second.filename.c_str(), (int)kv.second.override_type, kv.second.substantiated, dx12,
             user);
+    };
+    if (parts <= 1) {
+        for (auto& kv : customResources) tell(kv);
+        return;
     }
+    const size_t buckets = customResources.bucket_count();
+    for (size_t b = buckets * part / parts, last = buckets * (part + 1) / parts; b < last; ++b)
+        for (auto it = customResources.begin(b), end = customResources.end(b); it != end; ++it) tell(*it);
 }
 } // namespace PortApi
