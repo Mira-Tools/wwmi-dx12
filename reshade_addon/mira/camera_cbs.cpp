@@ -289,6 +289,7 @@ void LookAtConstants(command_list* cmd_list, bool compute)
 void RegisterEvents()
 {
     if (Expected()) reshade::register_event<reshade::addon_event::draw_or_dispatch_indirect>(OnIndirect);
+    RegisterInputEvents();
 }
 
 void NotePipeline(uint32_t count, const pipeline_subobject* subobjects, pipeline pipeline)

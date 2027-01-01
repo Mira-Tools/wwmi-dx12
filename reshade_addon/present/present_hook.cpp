@@ -48,6 +48,7 @@
 #include "../textures/tex_ref_take.h"
 #include "../mods/mod_set.h"
 #include "../mira/mira.h"
+#include "Mira/Keys.h"
 #include "../draw/draw_sectex.h"
 #include "../rabbitfx/weather_follow.h"
 
@@ -71,9 +72,8 @@ bool GameFocused()
 bool GameKeyDown(int vk)
 {
     const bool focused = GameFocused();
-    const bool mods =
-        ((GetAsyncKeyState(VK_SHIFT) | GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_MENU)) & 0x8000) != 0;
-    return focused && !mods && (GetAsyncKeyState(vk) & 0x8000) != 0;
+    const bool mods = Mira::KeyDown(VK_SHIFT) || Mira::KeyDown(VK_CONTROL) || Mira::KeyDown(VK_MENU);
+    return focused && !mods && Mira::KeyDown(vk);
 }
 
 } // namespace

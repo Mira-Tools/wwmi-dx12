@@ -77,6 +77,26 @@ What compute shaders declare is read when their pipelines are made, and only if 
 
 Log, every 600 frames with another camera and when it ends: `CAMERA: 600 frame(s): a frame has 2.0 View(s) and 1.0 other constants written, 3.0 buffers read, 16.4 KB in all, in 40 us`. On Direct3D 12 the lines of the camera itself are in `d3d11_log.txt`, if `d3dx.ini` asks for one.
 
+### The input
+
+While the camera flies, the keys and the mouse are kept from the game, as the engine's `qaqr/docs/camera.md` describes under `take_input`. The add-on has no hook for it: it asks ReShade to do what it does for its own overlay (`effect_runtime::block_input_next_frame`), at every present, those of generated frames included (`camera_input.cpp`). What that covers, read from ReShade's source and, where a program can find out by itself, tried with ReShade 6.9.1:
+
+| The game reads | |
+| --- | --- |
+| window messages: keys, characters, mouse buttons, wheel, movement | Kept from it. |
+| raw input of the keyboard and the mouse, by `WM_INPUT` and by `GetRawInputBuffer` | Kept from it. Reports of other devices pass. |
+| `GetAsyncKeyState`, `GetKeyState`, `GetKeyboardState` | No key is down, whoever asks. |
+| XInput | **Not kept.** A gamepad plays the character and, with `pad=on`, flies the camera at the same time. |
+| the libraries for PlayStation and Switch controllers | Not kept. |
+
+* Everybody is told that no key is down, the add-on as well. So the engine and its modules ask through `Mira/Keys.h`, and get what ReShade knows from the messages. The camera's own keys, those of the Mods and the add-on's work as before. Left and right Shift, Ctrl and Alt are not told apart meanwhile.
+* A key that the game saw go down is let go of for it before the input is kept, three presents later. ReShade would pass the real release of a key, but not of a mouse button.
+* The mouse turns the view by the way of the cursor, which ReShade frees and does not let anybody put back. It starts in the middle if the game hides it. At the edge of the screen the view goes on turning until the mouse comes back. On a second screen a click leaves the game.
+* `take_input=keys` is the same as `on`: ReShade keeps everything or nothing.
+* ReShade's setting "Input processing" has to be "Block all input when overlay is visible", its default. With `RESHADE_DISABLE_INPUT_HOOK` in the environment nothing is kept.
+
+Log: `CAMERAINPUT: ReShade keeps the keys and the mouse from the game`, `the game has the keys and the mouse again`, and once `ReShade lets the keys through to the game` if it finds that out.
+
 ## Sounds and videos
 
 The syntax and `mira-media.ini` are those of the engine's `qaqr/docs/media.md`. Sounds have nothing to do with the graphics API.
@@ -130,3 +150,5 @@ Log, every 600 frames with a dancer: `STAGE: 600 frames: 53.0 draws looked at an
 ## Tests
 
 `qaqr/tests/mira.ps1`, after the Release build: the add-on's objects on the software adapter with a made-up game. `control` has a client on the pipe, hides and shows Mods and has settings read again, `scripts` reads every line of several loads of changing length while the text is there and asks for it again when it is gone, and has a buffer evicted that a command had bound, `textures` has textures with the same file loaded, made smaller, let go of and brought back with one of them on the screen, `match` moves a skinned mesh to another hash and has that forgotten while three threads draw it, `camera` reads the changed constants back from the card, `stage` draws with a table bound in place of the game's, `dance` has four threads record five passes of four characters and reads back where the card put their vertices, `media` puts a video into a slot of the game's and binds another, and plays silence. `-Hardware` runs `camera`, `dance` and `media` on the graphics card, with its upload heaps and its video engine. With `MIRA_DEBUG_LAYER=1` in the environment, what the debug layer of Direct3D complains about fails the test; Windows has it as the optional feature Graphics Tools.
+
+`qaqr/tests/input.ps1` is a program beside a real ReShade that flies the camera by window messages alone and looks at which of them reach its window.

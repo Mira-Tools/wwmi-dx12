@@ -57,6 +57,9 @@ void NotePipeline(uint32_t count, const reshade::api::pipeline_subobject* subobj
 void ForgetPipeline(reshade::api::pipeline pipeline);
 void ForgetResource(ID3D12Resource* res);
 
+// ---- camera_input.cpp: the keys and the mouse for the camera alone, while it flies ----
+void RegisterInputEvents();
+
 // ---- stage.cpp: characters that dance to motions (Mira/Stage.h), while kWatchStage is set ----
 // The game has written the constants this draw has bound and is about to record it. What is bound here in place of the
 // game's tables is what the Mods, the scripts and the game's own draw read.

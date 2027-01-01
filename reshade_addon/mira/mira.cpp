@@ -40,6 +40,7 @@ void Step()
     (void)s_told;
     HideStep();
     MatchStep();
+    InputStep();
     const uint32_t meshes = Mira::Match::filter.watching() ? kWatchMeshes : 0u;
     g_watch.store(meshes | CameraStep() | StageStep(), std::memory_order_relaxed);
 }
