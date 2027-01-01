@@ -143,6 +143,8 @@ void RunListUnhooked(CommandList* list, CommandListState* state, bool recursive)
 
 // The variables of the expressions of every command, one after the other, while the scripts are loaded.
 std::vector<const float*> g_expression_vars;
+// Every copy, as their optimiser forgets the lists it went through.
+std::vector<ResourceCopyOperation*> g_copies;
 
 void CollectVars(const CommandListEvaluatable* e, bool& only)
 {
@@ -254,8 +256,10 @@ public:
         const CommandListExpression* e = nullptr;
         if (const auto* i = known_cast<const IfCommand*>(inner.get()))
             e = &i->expression;
-        else if (const auto* rc = known_cast<const ResourceCopyOperation*>(inner.get()))
+        else if (auto* rc = known_cast<ResourceCopyOperation*>(inner.get())) {
             e = rc->src.pool_dynamic_index_expression.get();
+            g_copies.push_back(rc);
+        }
         if (e && e->evaluatable) {
             vars = (uint32_t)g_expression_vars.size();
             only_vars = true;
@@ -395,6 +399,11 @@ ExpressionReads CommandObserver::Reads(const CommandListCommand* cmd) const
     const ObservedCommand* o = known_cast<const ObservedCommand*>(cmd);
     if (!o) return {};
     return { { g_expression_vars.data() + o->vars, o->var_count }, o->only_vars };
+}
+
+const std::vector<ResourceCopyOperation*>& CommandObserver::Copies() const
+{
+    return g_copies;
 }
 
 void CommandObserver::ClearBoundLoading()
@@ -663,12 +672,14 @@ void ObservedCommand::NoteVarWrite(uint32_t before)
 void WrapObservedCommands(std::vector<CommandList*>& lists)
 {
     g_expression_vars.clear();
+    g_copies.clear();
     g_command_observer.WrapAll(lists);
 }
 
 void ObservedCommandsSealed()
 {
     g_expression_vars.shrink_to_fit();
+    g_copies.shrink_to_fit();
 }
 
 void WrapObservedList(CommandList* list)

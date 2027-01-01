@@ -4,6 +4,7 @@
 #include "globals.h"
 #include "IniHandler.h"
 #include "CommandList.h"
+#include "ResourceLoading.h"
 #include "dx12_wrap.h"
 #include "dx12_pipeline.h"
 #include "command_observer.h"
@@ -536,26 +537,6 @@ bool SwapTextureResource(const wchar_t* fq_name, ID3D11Resource* was, ID3D11Reso
     return true;
 }
 
-// This ini load's resource copies, unwrapped and out of the optimiser's batches, under the engine lock.
-static const std::vector<ResourceCopyOperation*>& ResourceCopies()
-{
-    static std::vector<ResourceCopyOperation*> s_ops;
-    static unsigned s_gen = ~0u;
-    if (s_gen != g_generation) {
-        s_gen = g_generation;
-        s_ops.clear();
-        for (CommandList* cl : registered_command_lists)
-            for (const auto& c : cl->commands) {
-                CommandListCommand* cmd = MigotoPort::g_command_observer.Unwrap(c.get());
-                if (auto* op = dynamic_cast<ResourceCopyOperation*>(cmd))
-                    s_ops.push_back(op);
-                else if (auto* batch = dynamic_cast<ShaderResourceBatch*>(cmd))
-                    for (const auto& o : batch->operations) s_ops.push_back(o.get());
-            }
-    }
-    return s_ops;
-}
-
 void ReleaseOldTextures(const std::unordered_map<ID3D11Resource*, ID3D11Resource*>& old_to_new)
 {
     std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
@@ -572,7 +553,7 @@ void ReleaseOldTextures(const std::unordered_map<ID3D11Resource*, ID3D11Resource
             r.view = nullptr;
         }
     }
-    for (ResourceCopyOperation* op : ResourceCopies()) {
+    for (ResourceCopyOperation* op : MigotoPort::g_command_observer.Copies()) {
         if (!op->cached_view) continue;
         ID3D11Resource* res = nullptr;
         op->cached_view->GetResource(&res);
@@ -583,6 +564,10 @@ void ReleaseOldTextures(const std::unordered_map<ID3D11Resource*, ID3D11Resource
         op->cached_view->Release();
         op->cached_view = nullptr;
     }
+    // Their register of files keeps what it loaded for the next load, which would leave all of it on the card.
+    std::unordered_set<ID3D11Resource*> was;
+    for (const auto& [res, now] : old_to_new) was.insert(res);
+    ReleaseUnusedFileResources(was);
 }
 
 std::unordered_set<ID3D11Resource*> HeldByRef(const std::vector<std::pair<std::wstring, ID3D11Resource*>>& textures)

@@ -22,3 +22,7 @@ The file is replaced while it is mapped, which NTFS allows. On a file system tha
 ## The readback
 
 Textures the add-on can only identify from a copy on the card use a buffer of 48 MB while the game loads. It goes after 30 seconds without use; the next one has 16 MB.
+
+## Textures and buffers that are given up
+
+A `[Resource]` that lets go of its texture or buffer is not the last to hold it: a copy command keeps the view it bound (`ResourceCopyOperation::cached_view`). `PortApi::ReleaseOldTextures` goes through the copies for those. It gets them from `CommandObserver::Copies`, because the engine forgets its lists of commands when a load is over.

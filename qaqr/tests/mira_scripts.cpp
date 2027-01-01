@@ -1,8 +1,13 @@
 // What a load leaves behind. The text of the scripts lies in blocks that go as a whole when the add-on has read it, so a
-// piece that somebody kept is not merely out of date: the memory is no longer there.
+// piece that somebody kept is not merely out of date: the memory is no longer there. And a buffer that a Mod gives up
+// has to go too, whoever bound it last.
 #include "mira_table.h"
 #include "../../reshade_addon/mods/component_table.h"
 #include <map>
+
+namespace MigotoPort {
+void FlushPendingUploads(ID3D12GraphicsCommandList* cl);
+}
 
 namespace {
 using Lines = std::vector<std::wstring>;
@@ -93,6 +98,65 @@ void Reload(Gpu& gpu)
     for (int i = 0; i < 20 && PortApi::LoadGeneration() == before; ++i) Frame(gpu);
     REQUIRE(PortApi::LoadGeneration() != before);
 }
+
+// Counts an object that goes, whoever held it last.
+struct Gone final : IUnknown {
+    ULONG users = 1;
+    int* count;
+    explicit Gone(int* c)
+        : count(c)
+    {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void** out) override
+    {
+        *out = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++users; }
+    ULONG STDMETHODCALLTYPE Release() override
+    {
+        const ULONG left = --users;
+        if (!left) {
+            ++*count;
+            delete this;
+        }
+        return left;
+    }
+};
+
+void Watch(ID3D12Resource* res, int* count)
+{
+    static constexpr GUID kGuid = { 0x52d6c1a0, 0x7b0e, 0x4b39, { 0x9a, 0x11, 0x3c, 0x60, 0x0d, 0x8e, 0x52, 0x17 } };
+    Gone* const watch = new Gone(count);
+    REQUIRE(SUCCEEDED(res->SetPrivateDataInterface(kGuid, watch)));
+    watch->Release();
+}
+
+void Evicted(Gpu& gpu)
+{
+    const std::wstring name = L"resource\\mod\\mesh"; // as their table has it
+    const std::wstring part = Section(L"mod", L"part");
+    const PortApi::ModDraw draw{ true, 300, 0, 0, 1, 0, true };
+    const auto bind = [&] {
+        auto info = draw.Info();
+        REQUIRE(PortApi::RunSectionByName(part.c_str(), &info));
+        PortApi::RunPendingPost();
+        PortApi::BufferResourceInfo of;
+        REQUIRE(PortApi::GetBufferResource(name.c_str(), &of) && of.dx12);
+        return of.dx12;
+    };
+    int gone = 0;
+    for (int i = 1; i <= 3; ++i) { // bound, given up, and bound again from its file
+        Watch(bind(), &gone);
+        gpu.Begin(); // what is in the file goes to the buffer with the first draw, and holds it until then
+        MigotoPort::FlushPendingUploads(gpu.list.Get());
+        gpu.Submit();
+        Frame(gpu);
+        CHECK(gone == i - 1);
+        CHECK(PortApi::EvictBuffers({ name }) == 1);
+        for (int f = 0; f < 6; ++f) Frame(gpu);
+        CHECK(gone == i);
+    }
+}
 } // namespace
 
 void TestScripts()
@@ -104,7 +168,14 @@ void TestScripts()
             { "Mods/mod.ini", R"(namespace = mod
 [TextureOverridePart]
 hash = 11112222
-)" } });
+vs-t7 = ResourceMesh
+vs-t7 = null
+[ResourceMesh]
+type = Buffer
+format = R32G32B32A32_FLOAT
+filename = mesh.buf
+)" },
+            { "Mods/mesh.buf", std::string(4096, 1) } });
     FakeApi fake(gpu.device.Get());
     g_mod_textures.Init(fake.Device());
     g_mod_textures.LoadTextureOverrides();
@@ -137,5 +208,6 @@ hash = 11112222
     }
     printf("  %zu lines of 6 loads read and let go\n", lines);
     PortApi::SetParseObserver(&BuildModSet, nullptr);
+    Evicted(gpu);
     MiraDx12::Shutdown();
 }

@@ -15,6 +15,7 @@ class CommandList;
 class CommandListCommand;
 class CommandListState;
 class CustomResource;
+class ResourceCopyOperation;
 
 namespace MigotoPort {
 
@@ -73,6 +74,8 @@ public:
     void WrapAll(std::vector<CommandList*>& lists);
     CommandListCommand* Unwrap(CommandListCommand* cmd);
     ExpressionReads Reads(const CommandListCommand* cmd) const;
+    // The resource copies of every list of this load. Engine lock.
+    const std::vector<ResourceCopyOperation*>& Copies() const;
 
     // This thread's section run bound a slot to a texture still loading in the background. Cleared as a run starts.
     void ClearBoundLoading();
