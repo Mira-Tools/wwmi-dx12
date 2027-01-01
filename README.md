@@ -133,7 +133,7 @@ needed, and what is not used costs nothing. [mira.md](qaqr/docs/mira.md) says wh
 
 | | |
 |---|---|
-| [Control channel](https://github.com/Mira-Tools/XXMI-Libs-Package/blob/master/qaqr/docs/control.md) | a pipe for a program beside the game: list and press a mod's keys, set its variables, hide the mods, reload, and see which sections match |
+| [Control channel](https://github.com/Mira-Tools/XXMI-Libs-Package/blob/master/qaqr/docs/control.md) | a pipe for a program beside the game: list and press a mod's keys, set its variables, hide the mods, reload, apply changed settings files, and see which sections match |
 | [Options and keys](https://github.com/Mira-Tools/XXMI-Libs-Package/blob/master/qaqr/docs/options.md) | `mira-options.ini` and `mira-binds.ini`: a key that hides the mods, other keys for what a mod binds |
 | [Animations](https://github.com/Mira-Tools/XXMI-Libs-Package/blob/master/qaqr/docs/animation.md) | sections that move a mod's variables over time |
 | [New hashes](https://github.com/Mira-Tools/XXMI-Libs-Package/blob/master/qaqr/docs/match.md) | after a game update, a mesh that was exported again is found by its parts and its bones, and the mod goes on |

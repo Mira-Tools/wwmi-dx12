@@ -2,13 +2,6 @@
 #include "mira_table.h"
 
 namespace {
-bool Has(const std::string& reply, std::string_view what)
-{
-    if (reply.find(what) != reply.npos) return true;
-    printf("  no %.*s in %s\n", (int)what.size(), what.data(), reply.c_str());
-    return false;
-}
-
 float Var(const wchar_t* name)
 {
     return PortApi::GetVarNs(L"mod", name, -1.f);
@@ -26,6 +19,37 @@ std::string Dds(char color)
     h[26] = 0xFF000000;
     h[27] = 0x1000;
     return std::string(reinterpret_cast<const char*>(h), sizeof h) + std::string(16 * 16 * 4, color);
+}
+
+// Settings files that are read again at a tool's request, without the scripts.
+void Settings(Gpu& gpu, const Client& client, const std::filesystem::path& root)
+{
+    const auto save = [&](const char* name, std::string_view text) {
+        std::ofstream(root / name, std::ios::binary) << text;
+    };
+    const auto ask = [&](const char* names) { return Ask(gpu, client, std::string("settings") + names); };
+    const unsigned generation = PortApi::LoadGeneration();
+    // No script has a sound or a video, so nobody has looked for mira-media.ini yet.
+    CHECK(Has(ask(""), R"("read":["media"],"unchanged":["camera","match","stage"],"failed":[],"reload":false)"));
+    CHECK(Has(ask(""), R"("read":[],"unchanged":["camera","match","media","stage"],"failed":[],"reload":false)"));
+    for (const char* const of_direct3d_11 : { " display", " video" })
+        CHECK(Has(ask(of_direct3d_11), "\"error\":\"not_found\""));
+
+    save("mira-camera.ini", "[camera]\nenabled=on\n");
+    save("mira-stage.ini", "[stage]\nenabled=on\n");
+    save("mira-media.ini", "[Audio]\nvolume=0.5\n");
+    CHECK(Has(ask(" camera"), R"("read":["camera"],"unchanged":[])"));
+    CHECK(Has(ask(""), R"("read":["media","stage"],"unchanged":["camera","match"])"));
+    CHECK(Has(Ask(gpu, client, "camera"), "\"enabled\":true") && Has(Ask(gpu, client, "motion"), "\"enabled\":true"));
+    CHECK(Has(Ask(gpu, client, "camera on"), "\"error\":\"unavailable\"")); // there is no game to look at
+    save("mira-camera.ini", "[camera]\nenabled=on\n\nfov=x\n");
+    CHECK(Has(ask(" camera"), R"("failed":[{"file":"mira-camera.ini","line":4,)"));
+    CHECK(Has(Ask(gpu, client, "camera"), "\"enabled\":true")); // the ones before stay
+    save("mira-camera.ini", "[camera]\nenabled=off\n");
+    save("mira-stage.ini", "[stage]\nenabled=off\n");
+    CHECK(Has(ask(""), R"("read":["camera","stage"],"unchanged":["match","media"],"failed":[])"));
+    CHECK(Has(Ask(gpu, client, "camera"), "\"enabled\":false") && Has(Ask(gpu, client, "motion"), "\"enabled\":false"));
+    CHECK(PortApi::LoadGeneration() == generation);
 }
 } // namespace
 
@@ -91,7 +115,9 @@ endif
     Client client;
     REQUIRE(client.Open());
     const std::string status = Ask(gpu, client, "status");
-    for (const char* const feature : { "\"dx12\"", "\"camera\"", "\"matches\"", "\"motion\"" }) CHECK(Has(status, feature));
+    for (const char* const feature :
+        { "\"dx12\"", "\"camera\"", "\"matches\"", "\"matches_forget\"", "\"motion\"", "\"settings\"" })
+        CHECK(Has(status, feature));
     CHECK(Has(Ask(gpu, client, "motion"), "\"enabled\":false")); // no mira-stage.ini
     CHECK(Has(Ask(gpu, client, "camera"), "\"enabled\":false"));
     CHECK(Has(Ask(gpu, client, "camera on"), "\"error\":\"unsupported\"")); // no mira-camera.ini
@@ -172,6 +198,8 @@ endif
     PortApi::SaveSettingsOnExit();
     std::ifstream saved(root / "d3dx_user.ini");
     CHECK(Has(std::string((std::istreambuf_iterator<char>(saved)), {}), "$\\mod\\kept = 7"));
+
+    Settings(gpu, client, root);
 
     // A redraw for a generated frame is none of the modules' business.
     const float time = Var(L"seen");

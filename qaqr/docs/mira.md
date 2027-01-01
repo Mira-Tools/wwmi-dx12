@@ -31,6 +31,8 @@ While the add-on is switched off (F6) it does not step, the control channel does
 
 `version` in `status` is that of WWMI-DX12, not of the engine. `camera` and `matches` are as on Direct3D 11. `motion` is there as well, see [Stage](#stage).
 
+`settings` knows `camera`, `match`, `media` and `stage`. `display` and `video` are settings of the Direct3D 11 runtime and give `not_found`; the add-on's own are in `wwmi_dx12.ini`.
+
 ## Hiding the Mods
 
 `mods hide`, `mods_key` and holding `show_original` leave the add-on running, unlike F6: uploads are still recognised, and what the game binds is still written down. In the engine no section runs for a draw, a dispatch or a texture while `G->fix_enabled` is false. The draw and dispatch hooks return early, which stops mesh replacement, skeletons, shape keys, RabbitFX and the textures of a part. Mod textures are taken out of the game's descriptor heaps, as the C1 switch does, and every slot is written down; so is every texture of the game that arrives meanwhile. When the Mods are shown again, all of these slots are looked at once.
@@ -51,6 +53,8 @@ The rules that decide when a mesh goes by a new hash are the engine's (`MatchRul
 
 A mesh that goes by a new hash has the scripts' hash for the whole add-on: `MiraDx12::IniHash` stands where hashes are computed (`draw_claim.cpp`), so the component table, the registry of Mods, the sets of meshes to skip and the look-alike tables need no change. Scripts under the same hash are judged one by one; the sections of those that do not fit do not run for the mesh.
 
+`matches forget`, a reload, and `settings` with another `mira-match.ini` start the rules over. The present that answers the command then takes back every hash that stood in for another (`MatchFrame`) and drops the reads of bones that are under way (`MatchStep`). Draws are recorded meanwhile: whoever still looks at what was there before finds it unchanged, and an answer that was asked for before (`MatchStarts`) no longer counts.
+
 The bones of up to eight meshes that the scripts still match are counted as well, to see whether the numbers in scripts hold for this game (`bones` in `matches`).
 
 The add-on also claims a mesh when all index ranges of a Mod turn up in one frame, without looking at its hash. That is older than this and unchanged: such a Mod may already work after an update, and is counted as matched.
@@ -68,7 +72,7 @@ Only what the bound shaders declare is looked at, by the size their DXIL states,
 
 Constant buffers that are bound through descriptor tables are not seen; this game binds root addresses.
 
-What compute shaders declare is read when their pipelines are made, and only if `mira-camera.ini` or `mira-stage.ini` exists at the start. When the file is made later and read with F10, View constants that only compute shaders use keep the game's camera until the next start.
+What compute shaders declare is read when their pipelines are made, and only if `mira-camera.ini` or `mira-stage.ini` exists at the start. When the file is made later and read with F10 or `settings`, View constants that only compute shaders use keep the game's camera until the next start.
 
 Log, every 600 frames with another camera and when it ends: `CAMERA: 600 frame(s): a frame has 2.0 View(s) and 1.0 other constants written, 3.0 buffers read, 16.4 KB in all, in 40 us`. On Direct3D 12 the lines of the camera itself are in `d3d11_log.txt`, if `d3dx.ini` asks for one.
 
@@ -124,4 +128,4 @@ Log, every 600 frames with a dancer: `STAGE: 600 frames: 53.0 draws looked at an
 
 ## Tests
 
-`qaqr/tests/mira.ps1`, after the Release build: the add-on's objects on the software adapter with a made-up game. `control` has a client on the pipe and hides and shows Mods, `match` moves a skinned mesh to another hash, `camera` reads the changed constants back from the card, `stage` draws with a table bound in place of the game's, `dance` has four threads record five passes of four characters and reads back where the card put their vertices, `media` puts a video into a slot of the game's and binds another, and plays silence. `-Hardware` runs `camera`, `dance` and `media` on the graphics card, with its upload heaps and its video engine. With `MIRA_DEBUG_LAYER=1` in the environment, what the debug layer of Direct3D complains about fails the test; Windows has it as the optional feature Graphics Tools.
+`qaqr/tests/mira.ps1`, after the Release build: the add-on's objects on the software adapter with a made-up game. `control` has a client on the pipe, hides and shows Mods and has settings read again, `match` moves a skinned mesh to another hash and has that forgotten while three threads draw it, `camera` reads the changed constants back from the card, `stage` draws with a table bound in place of the game's, `dance` has four threads record five passes of four characters and reads back where the card put their vertices, `media` puts a video into a slot of the game's and binds another, and plays silence. `-Hardware` runs `camera`, `dance` and `media` on the graphics card, with its upload heaps and its video engine. With `MIRA_DEBUG_LAYER=1` in the environment, what the debug layer of Direct3D complains about fails the test; Windows has it as the optional feature Graphics Tools.

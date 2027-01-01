@@ -47,6 +47,7 @@ std::map<uint64_t, Mesh> g_meshes; // by the address of the first vertex stream
 std::map<uint32_t, std::vector<Segment>> g_lost; // meshes whose bones are to be read again, by hash
 std::atomic<bool> g_any{ false }; // of either, or a copy under way
 MeshReader g_reader;
+unsigned g_start = 0; // MiraPort::MatchStarts(), for the thread that steps
 
 // As draw_claim.cpp's ToldVertexCount: streams lie one after the other, each from a 256-byte boundary.
 bool Fits(uint64_t vb, const Mesh& m, uint32_t vertices)
@@ -73,14 +74,14 @@ void OnReach(uint64_t vb, uint32_t reach, uint32_t vertices)
     Close(m);
 }
 
-void OnBones(uint32_t hash, std::span<const uint32_t> counts, bool lost)
+void OnBones(unsigned start, uint32_t hash, std::span<const uint32_t> counts, bool lost)
 {
-    if (lost) return; // g_lost has it, for the mesh's next draw
+    if (lost || start != g_start) return; // g_lost has it, for the mesh's next draw
     {
         std::lock_guard l(g_mutex);
         g_lost.erase(hash);
     }
-    MiraPort::Bones(hash, counts);
+    MiraPort::Bones(start, hash, counts);
 }
 
 // Its vertices, or 0 while they are not known. Under g_mutex.
@@ -108,13 +109,13 @@ uint32_t VerticesOf(uint64_t vb, Mesh& m, const CmdState& st, Segment s)
     return 0;
 }
 
-void ReadBones(uint32_t hash, const CmdState& st, const MeshReader::Indices& ib, std::vector<Segment> segments,
-    int32_t base_vertex)
+void ReadBones(unsigned start, uint32_t hash, const CmdState& st, const MeshReader::Indices& ib,
+    std::vector<Segment> segments, int32_t base_vertex)
 {
     const std::vector<MiraPort::BlendIndices> blend = MiraPort::BlendOf(st.gfx_pso);
     const VertexBind* const b = blend.empty() || blend.front().slot >= 16 ? nullptr : &st.vb[blend.front().slot];
     if (!b || !b->res || !b->va || !b->stride) {
-        MiraPort::Bones(hash, {});
+        MiraPort::Bones(start, hash, {});
         return;
     }
     {
@@ -122,7 +123,7 @@ void ReadBones(uint32_t hash, const CmdState& st, const MeshReader::Indices& ib,
         g_lost[hash] = segments;
         g_any.store(true, std::memory_order_relaxed);
     }
-    g_reader.Bones(hash, ib, { b->res, b->va, b->stride }, blend, std::move(segments), base_vertex);
+    g_reader.Bones(start, hash, ib, { b->res, b->va, b->stride }, blend, std::move(segments), base_vertex);
 }
 } // namespace
 
@@ -133,6 +134,7 @@ void NoteMeshDraw(reshade::api::command_list* cmd_list, uint32_t index_count, ui
     const Segment segment{ first_index, index_count };
     const void* const buffer = reinterpret_cast<const void*>(vb);
     if (!vb || !st.ib.va || !st.ib.res || !st.vb[0].res || !st.vb[0].stride) return;
+    const unsigned start = MiraPort::MatchStarts();
     const bool wanted = MiraPort::Wanted(segment, buffer);
     if (!wanted && !g_open_meshes.load(std::memory_order_relaxed)) return;
     MeshReader::Indices ib{ st.ib.res, st.ib.va, st.ib.index_bytes ? st.ib.index_bytes : 2u };
@@ -167,7 +169,7 @@ void NoteMeshDraw(reshade::api::command_list* cmd_list, uint32_t index_count, ui
         std::lock_guard l(g_mutex);
         if (const auto lost = g_lost.find(hash); lost != g_lost.end()) segments = lost->second;
     }
-    if (!segments.empty()) ReadBones(hash, st, ib, std::move(segments), base_vertex);
+    if (!segments.empty()) ReadBones(start, hash, st, ib, std::move(segments), base_vertex);
 }
 
 void NoteShapeKeys(reshade::api::command_list* cmd_list, const SkU0Ident& u0)
@@ -199,6 +201,12 @@ void MatchStep()
     if (!g_reader.on_reach) {
         g_reader.on_reach = OnReach;
         g_reader.on_bones = OnBones;
+    }
+    if (const unsigned start = MiraPort::MatchStarts(); start != g_start) {
+        g_start = start;
+        g_reader.DropBones();
+        std::lock_guard l(g_mutex);
+        g_lost.clear();
     }
     g_reader.Poll();
     if (g_frame_id % 256u) return;

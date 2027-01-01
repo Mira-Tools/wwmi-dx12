@@ -7,6 +7,7 @@
 #include "../mods/mod_set.h"
 #include "../present/frame_sync.h"
 #include "Mira/Control.h"
+#include "Mira/SettingsFiles.h"
 
 namespace MiraDx12 {
 
@@ -31,6 +32,8 @@ std::optional<std::string> Dx12Reply(const Mira::Control::Call& call)
 void Step()
 {
     static const bool s_told = [] {
+        // It comes along with the engine's loader of files, which the add-on gives its textures without.
+        std::erase_if(Mira::SettingsFiles::Modules(), [](const auto& module) { return module->name == "video"; });
         Mira::Control::add_feature("dx12");
         return Mira::Control::add_command("dx12", Dx12Reply);
     }();

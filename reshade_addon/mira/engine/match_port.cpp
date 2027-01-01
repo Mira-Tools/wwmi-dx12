@@ -1,10 +1,27 @@
 // See match_port.h. Mira/Match.cpp is part of this file: what it keeps to itself is what a draw of the add-on has to
 // go to.
 
+#include "Mira/MatchMesh.h"
+
+namespace Mira::Match {
+// Match.cpp empties it whenever its rules start over, as what was asked for the ones before is of no use to them. It is
+// never filled here, but the add-on has reads of its own under way.
+struct RestartedReader : MeshReader {
+    std::atomic<unsigned> starts{ 0 };
+    void clear()
+    {
+        MeshReader::clear();
+        starts.fetch_add(1, std::memory_order_release);
+    }
+};
+}
+
 // The checks that scripts do on Direct3D 12 see stand-ins for the game's buffers, whose hashes are made up where the
 // add-on did not know better. Nothing may be learnt from them, so Match.cpp's own look at a draw stays unused.
 #define Observe ObserveD3D11
+#define MeshReader RestartedReader
 #include "Mira/Match.cpp"
+#undef MeshReader
 #undef Observe
 
 #include "match_port.h"
@@ -31,6 +48,7 @@ std::atomic<bool> g_any_noted{ false };
 std::vector<uint32_t> g_mesh_hashes; // of sections that name an index range; under the engine lock
 unsigned g_gen = ~0u; // of the scripts they are from
 unsigned g_saves = 0; // Match.cpp saves whenever a mesh got or lost a hash
+unsigned g_starts = 0;
 bool g_watching = false;
 constexpr uint32_t kLookAgain = 600; // frames, should a save not have begun
 
@@ -114,6 +132,11 @@ bool Refused(const TextureOverride& section)
     return n && std::ranges::find(n->refused, &section) != n->refused.end();
 }
 
+unsigned MatchStarts()
+{
+    return reader.starts.load(std::memory_order_acquire);
+}
+
 bool Wanted(Segment segment, const void* buffer)
 {
     const Rules::Slot* const slot = rules.find(segment);
@@ -128,9 +151,9 @@ std::vector<Segment> Drawn(uint32_t raw_hash, Segment segment, const void* buffe
     return rules.draw({ raw_hash, segment, buffer, indices }) ? rules.wanted_bones(raw_hash) : std::vector<Segment>();
 }
 
-void Bones(uint32_t raw_hash, std::span<const uint32_t> counts)
+void Bones(unsigned start, uint32_t raw_hash, std::span<const uint32_t> counts)
 {
-    rules.bones(raw_hash, counts);
+    if (start == MatchStarts()) rules.bones(raw_hash, counts);
 }
 
 bool WantsShapes(uint32_t hash)
@@ -182,8 +205,11 @@ void MatchFrame()
             if (std::ranges::any_of(sections, names_mesh)) g_mesh_hashes.push_back(hash);
     }
     const bool watching = filter.watching();
-    if (g_saves == saves && g_watching == watching && !(watching && G->frame_no % kLookAgain == 0)) return;
+    if (g_saves == saves && g_starts == MatchStarts() && g_watching == watching &&
+        !(watching && G->frame_no % kLookAgain == 0))
+        return;
     g_saves = saves;
+    g_starts = MatchStarts();
     g_watching = watching;
     ReadNames();
 }

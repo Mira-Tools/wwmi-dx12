@@ -16,11 +16,14 @@
 #include "../mods/game_cb_reader.h"
 #include "../mods/layout_registry.h"
 #include "../shapekeys/shapekey_chain.h"
+#include "Mira/SettingsFiles.h"
 #include "Mira/Stage.h"
 #include "Mira/StageHost.h"
+#include "Mira/motion/library.h"
 #include "Mira/stage/director.h"
 #include "Mira/stage/faces.h"
 #include <chrono>
+#include <filesystem>
 #include <immintrin.h>
 #include <mutex>
 
@@ -478,7 +481,38 @@ void StageReload()
     if (!h || !h->director) return;
     std::lock_guard l(h->lock);
     h->director->reload();
+    // Only now it is known which files there are.
+    SettingsFiles::Outcome& outcome = SettingsFiles::Begin("stage");
+    if (!h->director->settings().valid) {
+        outcome.refuse("mira-stage.ini", "it is not understood");
+        outcome.problems.back().line = h->director->settings().line;
+    }
     if (h->on.load(std::memory_order_relaxed)) h->faces.load(h->director->performances(), MiraDx12::Log);
 }
+
+namespace {
+// As stage_files() of the engine's StageD3D11.cpp: the settings, and what tells that a performance came, went or has
+// other files.
+std::vector<std::filesystem::path> StageFiles()
+{
+    namespace fs = std::filesystem;
+    MiraDx12::Host* const h = MiraDx12::g_host;
+    if (!h || !h->director) return {};
+    std::vector<fs::path> out{ fs::path(g_addon.wwmi_dir) / "mira-stage.ini" };
+    if (!h->director->on()) return out;
+    const fs::path root = h->director->performances();
+    out.push_back(root);
+    out.push_back(root / "faces.ini");
+    std::error_code error;
+    for (fs::directory_iterator it(root, error), end;
+         !error && it != end && out.size() < 2 * mira::motion::maxSets; it.increment(error)) {
+        if (!it->is_directory(error)) continue;
+        out.push_back(it->path());
+        out.push_back(it->path() / "set.ini");
+    }
+    return out;
+}
+const bool s_settings_known = SettingsFiles::Add("stage", StageFiles, StageReload);
+} // namespace
 
 } // namespace Mira

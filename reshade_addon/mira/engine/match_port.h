@@ -53,14 +53,18 @@ const std::wstring& ScriptPath(const TextureOverride& section);
 // Of "<kind>\<namespace>\<name>".
 std::wstring NamespaceOf(const std::wstring& section);
 
+// How often the rules started over: with every load of the scripts, when a tool has what they found forgotten
+// (`matches forget`) and when their settings change. What was asked for before that is not to be answered any more.
+unsigned MatchStarts();
 // A draw of these indices, from the vertex buffer at this address, may tell the rules something new. After
 // Mira::Match::filter let it pass.
 bool Wanted(Segment segment, const void* buffer);
 // What it told: the mesh's own hash, and the indices its index buffer has, or 0. Returns the segments whose bones are
 // to be counted now, for Bones().
 std::vector<Segment> Drawn(uint32_t raw_hash, Segment segment, const void* buffer, uint64_t indices);
-// The highest bone of each segment plus one, or nothing if they could not be read.
-void Bones(uint32_t raw_hash, std::span<const uint32_t> counts);
+// The highest bone of each segment plus one, or nothing if they could not be read. `start` is MatchStarts() from before
+// Wanted().
+void Bones(unsigned start, uint32_t raw_hash, std::span<const uint32_t> counts);
 // A dispatch of the game's shape key loader into the buffer this is the hash of, with its constants.
 inline constexpr uint32_t kShapeRows = 66;
 bool WantsShapes(uint32_t hash);

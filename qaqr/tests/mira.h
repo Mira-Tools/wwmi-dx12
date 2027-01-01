@@ -93,3 +93,9 @@ struct Client {
 };
 // Asks on a thread of its own while frames go on, as a tool beside the game does.
 std::string Ask(Gpu& gpu, const Client& client, const std::string& words);
+inline bool Has(const std::string& reply, std::string_view what)
+{
+    if (reply.find(what) != reply.npos) return true;
+    printf("  no %.*s in %s\n", (int)what.size(), what.data(), reply.c_str());
+    return false;
+}

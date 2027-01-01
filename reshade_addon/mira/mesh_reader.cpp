@@ -60,11 +60,12 @@ void MeshReader::Reach(uint64_t mesh, const Indices& ib, uint32_t reach)
     Add(std::move(job));
 }
 
-void MeshReader::Bones(uint32_t hash, const Indices& ib, const Vertices& vb,
+void MeshReader::Bones(unsigned start, uint32_t hash, const Indices& ib, const Vertices& vb,
     std::span<const MiraPort::BlendIndices> blend, std::vector<MiraPort::Segment> segments, int32_t base_vertex)
 {
     Job job;
     job.bones = true;
+    job.start = start;
     job.hash = hash;
     job.indices = ib;
     job.vertices = vb;
@@ -152,6 +153,16 @@ void MeshReader::Forget(uint64_t va, uint64_t bytes)
     for (Job& job : jobs_) job.lost |= job.Needs({ va, bytes }, copied_ && &job == &jobs_.front());
 }
 
+void MeshReader::DropBones()
+{
+    if (!Busy()) return;
+    std::lock_guard l(mutex_);
+    // The one whose copy is under way goes with its fence.
+    if (jobs_.empty()) return;
+    jobs_.front().lost |= jobs_.front().bones;
+    jobs_.erase(std::remove_if(jobs_.begin() + 1, jobs_.end(), [](const Job& job) { return job.bones; }), jobs_.end());
+}
+
 bool MeshReader::Read(Job& job, const uint8_t* data)
 {
     const uint32_t width = job.indices.bytes;
@@ -235,7 +246,7 @@ void MeshReader::Poll()
     if (!job.bones)
         on_reach(job.mesh, job.reach, ok ? job.counts.front() : 0);
     else
-        on_bones(job.hash, ok ? job.counts : std::vector<uint32_t>(), job.lost);
+        on_bones(job.start, job.hash, ok ? job.counts : std::vector<uint32_t>(), job.lost);
 }
 
 } // namespace MiraDx12

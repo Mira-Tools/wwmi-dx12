@@ -11,6 +11,7 @@
 #include <array>
 #include <chrono>
 #include <numeric>
+#include <thread>
 
 namespace {
 constexpr uint32_t kParts = 4;
@@ -245,12 +246,7 @@ void TestMatch()
     }
     Client tool;
     REQUIRE(tool.Open());
-    const auto matches = [&](const char* row) {
-        const std::string reply = Ask(gpu, tool, "matches");
-        if (reply.find(row) != reply.npos) return true;
-        printf("  no %s in %s\n", row, reply.c_str());
-        return false;
-    };
+    const auto matches = [&](const char* row) { return Has(Ask(gpu, tool, "matches"), row); };
     CHECK(matches(R"("path":"Mods\\a\\fits.ini","meshes":4,"meshHits":2,"remapped":4,"suspected":0,)"));
     CHECK(matches(R"("path":"Mods\\b\\bones.ini","meshes":4,"meshHits":0,"remapped":0,"suspected":4,)"
                   R"("textures":0,"textureHits":0,"doubt":"bones")"));
@@ -275,6 +271,48 @@ void TestMatch()
     PortApi::RequestReload();
     for (int i = 0; i < 3; ++i) Frame(gpu);
     CHECK(MiraDx12::IniHash(told.hash) == old.hash && std::filesystem::exists(root / "mira-remap.txt"));
+
+    // A tool has all of it forgotten. The scripts' sections are nobody's until their mesh is found anew.
+    const auto goes_by = [&](const Mesh& mesh, uint32_t hash) { return MiraDx12::IniHash(mesh.hash) == hash; };
+    CHECK(Has(Ask(gpu, tool, "matches forget"), R"("undone":2)"));
+    CHECK(goes_by(told, told.hash) && goes_by(shaped, shaped.hash) && MiraPort::Follows(old.hash, L"bones"));
+    CHECK(!is(told, old.hash) && !std::filesystem::exists(root / "mira-remap.txt"));
+    CHECK(frames_until([&] { Draw(told); }, [&] { return goes_by(told, old.hash); }) >= 0);
+    CHECK(!MiraPort::Follows(old.hash, L"bones"));
+    // The file is written by another thread.
+    CHECK(frames_until([] { Sleep(1); }, [&] { return std::filesystem::exists(root / "mira-remap.txt"); }) >= 0);
+    // So it is at any step of the reads that are under way, while the game records on other threads.
+    {
+        std::atomic<bool> stop{ false };
+        std::atomic<int> drawn{ 0 };
+        std::vector<std::thread> recorders;
+        static const int s_lists[3] = {};
+        for (const int& list_of : s_lists)
+            recorders.emplace_back([&] {
+                DrawArgs own = args;
+                own.cmd_list = (command_list*)&list_of;
+                while (!stop) {
+                    Draw(told, &list_of);
+                    DrawMesh m;
+                    m.Is(own, old.hash, First(told.cut, kParts));
+                    ++drawn;
+                }
+            });
+        for (int i = 0; i < 40; ++i) {
+            CHECK(Has(Ask(gpu, tool, "matches forget"), R"("undone":)"));
+            for (int k = 0; k < i % 8; ++k) Frame(gpu);
+        }
+        const int found = frames_until([] { Sleep(1); }, [&] { return goes_by(told, old.hash); });
+        stop = true;
+        for (auto& r : recorders) r.join();
+        printf("  found again after %d frames, %d times drawn while it was forgotten 40 times\n", found, drawn.load());
+        CHECK(found >= 0);
+    }
+    // Its settings, without the scripts: what was found is not used for a while.
+    std::ofstream(root / "mira-match.ini") << "remap = 0\n";
+    CHECK(Has(Ask(gpu, tool, "settings match"), R"("read":["match"])") && goes_by(told, told.hash));
+    std::ofstream(root / "mira-match.ini") << "remap = 1\n\n";
+    CHECK(Has(Ask(gpu, tool, "settings match"), R"("read":["match"])") && goes_by(told, old.hash));
 
     // The scripts' own mesh is in the game after all.
     CHECK(frames_until([&] { Draw(old); }, [&] { return MiraDx12::IniHash(told.hash) == told.hash; }) >= 0);
