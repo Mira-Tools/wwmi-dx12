@@ -63,6 +63,7 @@ struct Options {
     int dispatches = 200;
     int characters = 3;
     int modded = 3; // the first of them have a mod
+    int char_threads = 1; // that record the characters' passes, each pass in a list of its own if there is more than one
     int idle_mods = 40; // mods of characters that are never drawn, listed before the others
     int idle_kb = 0; // a further buffer file in each of those mods, as shape keys are
     int churn = 24; // buffers and views made and destroyed a frame
@@ -678,7 +679,7 @@ struct Renderer {
     ComPtr<ID3D12Resource> depth;
     ComPtr<ID3D12Resource> scene_target;
     ComPtr<ID3D12Resource> stream_upload; // a texture streamed in again and again
-    std::vector<Recorder> rec; // scene threads, then characters, compute, ui
+    std::vector<Recorder> rec; // scene threads, then characters, compute, ui; the characters' passes if on threads
     ComPtr<ID3D12CommandAllocator> up_alloc;
     ComPtr<ID3D12GraphicsCommandList> up;
     std::vector<ComPtr<ID3D12Resource>> up_keep;
@@ -843,7 +844,17 @@ struct Renderer {
     void Assets(const std::vector<CharacterData>& game, const std::vector<std::vector<Texture>>& textures);
     void Begin(Recorder& r, bool compute = false);
     void RecordScene(Recorder& r, int thread, int frame, int draws);
-    void RecordChars(Recorder& r, int frame, int* draws);
+    // What a frame's draws of the characters share, whichever list they are in.
+    struct CharFrame {
+        int n = 0; // characters drawn
+        uint64_t view_cb = 0;
+        uint64_t light_cb = 0;
+        std::vector<uint64_t> bones; // by character and component, this frame's pose and the last one's
+    };
+    static constexpr int kCharPasses = 5;
+    CharFrame PrepareChars(Recorder& r, int frame) const;
+    void BeginChars(Recorder& r, bool clear);
+    int RecordCharPass(Recorder& r, const CharFrame& f, int pass); // the draws
     void RecordCompute(Recorder& r, int frame);
     void RecordUi(Recorder& r, int frame, int draws, ID3D12Resource* back, D3D12_CPU_DESCRIPTOR_HANDLE back_rtv);
     void SaveImage(const std::string& path);
@@ -904,7 +915,7 @@ void Renderer::Init()
     CHECK(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&up_alloc)));
     CHECK(dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, up_alloc.Get(), nullptr, IID_PPV_ARGS(&up)));
 
-    const uint32_t recorders = (uint32_t)g_opt.threads + 3;
+    const uint32_t recorders = (uint32_t)g_opt.threads + 3 + (g_opt.char_threads > 1 ? kCharPasses : 0);
     rec.resize(recorders);
     for (uint32_t i = 0; i < recorders; ++i) {
         Recorder& r = rec[i];
@@ -1243,26 +1254,30 @@ void Renderer::RecordScene(Recorder& r, int thread, int frame, int draws)
     }
 }
 
-void Renderer::RecordChars(Recorder& r, int frame, int* draws)
+void Renderer::BeginChars(Recorder& r, bool clear)
 {
     ID3D12GraphicsCommandList* const cl = r.cl.Get();
-    D3D12_CPU_DESCRIPTOR_HANDLE rt[3];
-    for (int i = 0; i < 3; ++i) rt[i] = { rtv->GetCPUDescriptorHandleForHeapStart().ptr + (SIZE_T)i * rtv_inc };
-    const D3D12_CPU_DESCRIPTOR_HANDLE ds = dsv->GetCPUDescriptorHandleForHeapStart();
     const D3D12_VIEWPORT vp{ 0, 0, kTarget, kTarget, 0, 1 };
     const D3D12_RECT sc{ 0, 0, kTarget, kTarget };
     cl->RSSetViewports(1, &vp);
     cl->RSSetScissorRects(1, &sc);
     const float black[4] = {};
-    for (const auto& h : rt) cl->ClearRenderTargetView(h, black, 0, nullptr);
+    for (int i = 0; clear && i < 3; ++i)
+        cl->ClearRenderTargetView({ rtv->GetCPUDescriptorHandleForHeapStart().ptr + (SIZE_T)i * rtv_inc }, black, 0, nullptr);
+}
+
+Renderer::CharFrame Renderer::PrepareChars(Recorder& r, int frame) const
+{
+    CharFrame f;
     const ViewCb view = ViewMatrix(1.6f);
-    const uint64_t view_cb = r.ring.Push(&view, sizeof view);
+    f.view_cb = r.ring.Push(&view, sizeof view);
     const float light[64] = { 0.3f, 0.2f, 0.9f, 0 };
-    const uint64_t light_cb = r.ring.Push(light, sizeof light);
+    f.light_cb = r.ring.Push(light, sizeof light);
     const bool hidden = g_opt.hide_from >= 0 && frame >= g_opt.hide_from && (g_opt.show_from < 0 || frame < g_opt.show_from);
-    const int n = hidden ? 1 : (int)chars.size();
+    const int n = f.n = hidden ? (std::min)(1, (int)chars.size()) : (int)chars.size();
     // Skeletons: one constant buffer per character and component, this frame's pose and the last one's.
-    std::vector<uint64_t> bones((size_t)n * kComps * 2);
+    std::vector<uint64_t>& bones = f.bones;
+    bones.resize((size_t)n * kComps * 2);
     static thread_local std::vector<float> pose(768 * 4);
     for (int c = 0; c < n; ++c)
         for (uint32_t k = 0; k < kComps; ++k)
@@ -1275,28 +1290,38 @@ void Renderer::RecordChars(Recorder& r, int frame, int* draws)
                 }
                 bones[((size_t)c * kComps + k) * 2 + (size_t)prev] = r.ring.Push(pose.data(), 12288);
             }
-    // Shadow, depth, the base pass, outline: the passes a character takes.
-    for (int pass = 0; pass < 5; ++pass) {
+    return f;
+}
+
+// Shadow, depth, the base pass, outline: the passes a character takes.
+int Renderer::RecordCharPass(Recorder& r, const CharFrame& f, int pass)
+{
+    ID3D12GraphicsCommandList* const cl = r.cl.Get();
+    D3D12_CPU_DESCRIPTOR_HANDLE rt[3];
+    for (int i = 0; i < 3; ++i) rt[i] = { rtv->GetCPUDescriptorHandleForHeapStart().ptr + (SIZE_T)i * rtv_inc };
+    const D3D12_CPU_DESCRIPTOR_HANDLE ds = dsv->GetCPUDescriptorHandleForHeapStart();
+    int draws = 0;
+    {
         const bool depth_only = pass < 3;
         if (pass != 4) cl->ClearDepthStencilView(ds, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0, nullptr);
         cl->OMSetRenderTargets(depth_only ? 0 : 3, depth_only ? nullptr : rt, FALSE, &ds);
         const float scale[32] = { 1.0f };
         const uint64_t pass_cb = r.ring.Push(scale, sizeof scale);
-        for (int c = 0; c < n; ++c) {
+        for (int c = 0; c < f.n; ++c) {
             const Character& ch = chars[(size_t)c];
             const float x = ((float)c - (float)(chars.size() - 1) * 0.5f) * 0.42f;
             float prim[128] = { x, 0, 0, 1 };
             const uint64_t prim_cb = r.ring.Push(prim, sizeof prim);
             for (uint32_t k = 0; k < kComps; ++k) {
                 cl->SetPipelineState(depth_only ? depth_pso.Get() : pass == 3 ? base_pso.Get() : outline_pso.Get());
-                cl->SetGraphicsRootConstantBufferView(kRootVsB0, view_cb);
+                cl->SetGraphicsRootConstantBufferView(kRootVsB0, f.view_cb);
                 cl->SetGraphicsRootConstantBufferView(kRootVsB1, pass_cb);
                 cl->SetGraphicsRootConstantBufferView(kRootVsB2, prim_cb);
-                cl->SetGraphicsRootConstantBufferView(kRootVsB3, bones[((size_t)c * kComps + k) * 2 + 1]);
-                cl->SetGraphicsRootConstantBufferView(kRootVsB4, bones[((size_t)c * kComps + k) * 2]);
+                cl->SetGraphicsRootConstantBufferView(kRootVsB3, f.bones[((size_t)c * kComps + k) * 2 + 1]);
+                cl->SetGraphicsRootConstantBufferView(kRootVsB4, f.bones[((size_t)c * kComps + k) * 2]);
                 if (!depth_only) {
                     const float tint[64] = { 1, 1, 1, 1 };
-                    cl->SetGraphicsRootConstantBufferView(kRootPsB0, light_cb);
+                    cl->SetGraphicsRootConstantBufferView(kRootPsB0, f.light_cb);
                     cl->SetGraphicsRootConstantBufferView(kRootPsB2, r.ring.Push(tint, sizeof tint));
                     uint32_t srv[8];
                     for (uint32_t t = 0; t < 8; ++t) srv[t] = t < kCharTextures ? ch.srv[k * kCharTextures + t] : scene_srv[t];
@@ -1313,10 +1338,11 @@ void Renderer::RecordChars(Recorder& r, int frame, int* draws)
                 const D3D12_INDEX_BUFFER_VIEW ib{ ch.ib.va, ch.ib.bytes, DXGI_FORMAT_R32_UINT };
                 cl->IASetIndexBuffer(&ib);
                 cl->DrawIndexedInstanced(ch.data.count[k], 1, ch.data.first[k], 0, 0);
-                ++*draws;
+                ++draws;
             }
         }
     }
+    return draws;
 }
 
 void Renderer::RecordCompute(Recorder& r, int frame)
@@ -1572,18 +1598,27 @@ struct Sampler {
     struct Sym {
         uint64_t rva;
         std::string name;
+        std::string file; // <library:><object file>
     };
     std::vector<Sym> syms; // of the add-on, from its .map
     uint8_t* addon = nullptr;
     size_t addon_size = 0;
+    bool lined = false; // its .pdb was read
     std::vector<DWORD> tids;
     std::vector<std::atomic<bool>> busy; // per thread: between the clock reads of its job
     std::vector<int> group; // per thread: whose report its samples go to
     std::atomic<bool> on{ false };
     std::atomic<bool> stop{ false };
     std::thread th;
+    struct Node { // a function of the add-on, or the module it called last, and what ran below it
+        uint32_t n = 0;
+        std::map<std::string, Node> below;
+    };
     struct Report {
+        Node tree; // from the outermost call of the add-on on; a function that is on the path already is gone back to
         std::map<std::string, uint32_t> self; // module!function
+        std::map<std::string, uint32_t> files; // ... the same by object file of the add-on
+        std::map<std::string, uint32_t> lines; // ... by line of its source, if its .pdb lies beside the .map
         std::map<std::string, uint32_t> incl; // each add-on function on the stack, once per sample
         std::map<std::string, uint32_t> under; // <add-on function nearest the leaf> > <leaf outside it>
         uint32_t samples = 0;
@@ -1606,9 +1641,16 @@ struct Sampler {
             char name[2048];
             unsigned seg = 0;
             unsigned long long off = 0, va = 0;
-            if (base && sscanf_s(l.c_str(), " %x:%llx %2047s %llx", &seg, &off, name, (unsigned)sizeof name, &va) == 4 && seg == 1) syms.push_back({ va - base, name });
+            if (base && sscanf_s(l.c_str(), " %x:%llx %2047s %llx", &seg, &off, name, (unsigned)sizeof name, &va) == 4 && seg == 1)
+                syms.push_back({ va - base, name, l.substr(l.find_last_of(' ') + 1) });
         }
         std::sort(syms.begin(), syms.end(), [](const Sym& a, const Sym& b) { return a.rva < b.rva; });
+        fs::path pdb = g_opt.map;
+        pdb.replace_extension(L".pdb");
+        if (!fs::exists(pdb)) return;
+        SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_EXACT_SYMBOLS);
+        SymInitializeW(GetCurrentProcess(), pdb.parent_path().c_str(), FALSE);
+        lined = SymLoadModuleExW(GetCurrentProcess(), nullptr, pdb.c_str(), nullptr, (DWORD64)addon, (DWORD)addon_size, nullptr, 0) != 0;
     }
     std::unordered_map<uint64_t, std::pair<std::string, bool>> names;
     const std::string& Name(uint64_t ip, bool* ours)
@@ -1617,6 +1659,23 @@ struct Sampler {
         if (added) i->second.first = FindName(ip, &i->second.second);
         *ours = i->second.second;
         return i->second.first;
+    }
+    std::string LineOf(uint64_t ip) const
+    {
+        if (!lined || ip < (uint64_t)addon || ip >= (uint64_t)addon + addon_size) return {};
+        IMAGEHLP_LINE64 line{ sizeof line };
+        DWORD into = 0;
+        if (!SymGetLineFromAddr64(GetCurrentProcess(), ip, &into, &line)) return {};
+        return fs::path(line.FileName).filename().string() + ":" + std::to_string(line.LineNumber);
+    }
+    // The object file the code at ip came from; a module's name for what is not the add-on's.
+    std::string FileOf(uint64_t ip)
+    {
+        bool ours = false;
+        const std::string& name = Name(ip, &ours);
+        if (!ours) return name;
+        const auto it = std::upper_bound(syms.begin(), syms.end(), ip - (uint64_t)addon, [](uint64_t v, const Sym& s) { return v < s.rva; });
+        return it == syms.begin() ? "addon" : std::prev(it)->file;
     }
     std::string FindName(uint64_t ip, bool* ours)
     {
@@ -1682,8 +1741,11 @@ struct Sampler {
         }
         for (HANDLE h : hs) CloseHandle(h);
         for (const auto& [g, s] : kept) {
-            auto& [self, incl, under, samples, in_addon, in_modules] = reports[g];
+            auto& [tree, self, files, lines, incl, under, samples, in_addon, in_modules] = reports[g];
             ++samples;
+            if (const std::string at = LineOf(s[0]); !at.empty()) ++lines[at];
+            ++files[FileOf(s[0])];
+            NoteTree(tree, s);
             bool ours = false;
             const std::string leaf = Name(s[0], &ours);
             ++self[(ours ? "addon!" : "") + leaf];
@@ -1723,7 +1785,7 @@ struct Sampler {
     }
     static void WriteOne(const std::string& path, const Report& r)
     {
-        const auto& [self, incl, under, samples, in_addon, in_modules] = r;
+        const auto& [tree, self, files, lines, incl, under, samples, in_addon, in_modules] = r;
         std::ofstream f(path);
         f << samples << " samples while recording, " << in_addon << " with the add-on on the stack, " << in_modules << " in a module of Mira\n";
         const auto dump = [&](const char* title, const std::map<std::string, uint32_t>& m, size_t top) {
@@ -1738,8 +1800,54 @@ struct Sampler {
             }
         };
         dump("self", self, 70);
+        dump("self, by object file", files, 60);
+        if (!lines.empty()) dump("self, by line", lines, 120);
         dump("inclusive, add-on functions", incl, 90);
         dump("called from the add-on", under, 60);
+        f << "\n== tree\n";
+        WriteTree(f, tree, samples, 0);
+    }
+    void NoteTree(Node& tree, const std::vector<uint64_t>& stack)
+    {
+        std::vector<std::pair<const std::string*, Node*>> path;
+        Node* at = &tree;
+        ++at->n;
+        for (size_t i = stack.size(); i-- > 0;) {
+            bool ours = false;
+            const std::string& name = Name(stack[i], &ours);
+            if (!ours && (i || path.empty())) continue;
+            const auto seen = std::find_if(path.begin(), path.end(), [&](const auto& p) { return *p.first == name; });
+            if (seen != path.end()) {
+                at = seen->second;
+                path.erase(seen + 1, path.end());
+                continue;
+            }
+            at = &at->below[name];
+            path.emplace_back(&name, at);
+        }
+        for (const auto& [name, node] : path) ++node->n;
+    }
+    static void WriteTree(std::ofstream& f, const Node& node, uint32_t samples, int depth)
+    {
+        std::vector<std::pair<const std::string*, const Node*>> order;
+        uint32_t self = node.n;
+        for (const auto& [name, below] : node.below) {
+            self -= (std::min)(self, below.n);
+            order.emplace_back(&name, &below);
+        }
+        std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.second->n > b.second->n; });
+        char line[64];
+        const auto head = [&](uint32_t n) {
+            snprintf(line, sizeof line, "%6.2f%%  %*s", 100.0 * n / (std::max)(1u, samples), depth * 2, "");
+            f << line;
+        };
+        if (depth && !order.empty() && self * 400ull >= samples) head(self), f << "(itself)\n";
+        for (const auto& [name, below] : order) {
+            if (below->n * 400ull < samples) continue;
+            head(below->n);
+            f << name->substr(0, 110) << "\n";
+            WriteTree(f, *below, samples, depth + 1);
+        }
     }
 };
 
@@ -2134,11 +2242,13 @@ static int Main()
     AnswerImports();
 
     const int T = g_opt.threads;
-    Pool pool((size_t)T + 3);
+    const int C = g_opt.char_threads;
+    const size_t workers = (size_t)T + 3 + (size_t)(C - 1); // the further threads of the characters are the last ones
+    Pool pool(workers);
     Sampler sampler;
     const bool sampling = !g_opt.sample.empty();
     ThreadNs(); // measures its rate
-    std::vector<double> wall((size_t)T + 3);
+    std::vector<double> wall(workers);
     const auto timed = [&](size_t k, int over, const auto& record) {
         if (sampling) sampler.busy[k] = true;
         const double w = NowNs();
@@ -2155,13 +2265,15 @@ static int Main()
         sampler.tids = pool.tids;
         sampler.tids.push_back(GetCurrentThreadId());
         sampler.busy = std::vector<std::atomic<bool>>(sampler.tids.size());
-        for (int k = 0; k < T + 3; ++k) sampler.group.push_back(k < T ? kScene : k == T ? kChars : k == T + 1 ? kCompute : ::kUi);
+        for (int k = 0; k < (int)workers; ++k)
+            sampler.group.push_back(k < T ? kScene : k == T || k > T + 2 ? kChars : k == T + 1 ? kCompute : ::kUi);
         sampler.group.push_back(kPresent);
         sampler.th = std::thread([&] { sampler.Run(); });
     }
     std::vector<double> ns[kCategories];
     std::vector<double> frame_ms;
     std::vector<double> scene_walls; // the same as ns[kScene], waits and all
+    std::vector<double> char_walls; // ... and as ns[kChars]
     std::vector<double> present_ms; // of every frame: the scripts are loaded in one of them
     std::vector<ComPtr<ID3D12Resource>> churn_old;
     ComPtr<ID3D12Heap> churn_heap;
@@ -2183,7 +2295,7 @@ static int Main()
         ComPtr<ID3D12Resource> back;
         CHECK(r.swap->GetBuffer(bi, IID_PPV_ARGS(&back)));
         const D3D12_CPU_DESCRIPTOR_HANDLE back_rtv{ r.rtv->GetCPUDescriptorHandleForHeapStart().ptr + (SIZE_T)(4 + bi) * r.rtv_inc };
-        std::vector<double> took((size_t)T + 3);
+        std::vector<double> took(workers);
         const int per = g_opt.draws / T;
         for (int t = 0; t < T; ++t)
             pool.jobs[(size_t)t] = [&, t] {
@@ -2192,14 +2304,37 @@ static int Main()
                 took[(size_t)t] = timed((size_t)t, per, [&] { r.RecordScene(rc, t, f, per); });
                 CHECK(rc.cl->Close());
             };
-        pool.jobs[(size_t)T] = [&] {
-            Recorder& rc = r.rec[(size_t)T];
-            r.Begin(rc);
-            char_draws = 0;
-            const double all = timed((size_t)T, 1, [&] { r.RecordChars(rc, f, &char_draws); });
-            took[(size_t)T] = all / (std::max)(1, char_draws);
-            CHECK(rc.cl->Close());
-        };
+        const auto pass_list = [&](int pass) -> Recorder& { return r.rec[(size_t)(T + 3 + pass)]; };
+        std::atomic<int> drawn{ 0 };
+        Renderer::CharFrame shared; // what the threads of the characters' passes draw with
+        if (C == 1)
+            pool.jobs[(size_t)T] = [&] {
+                Recorder& rc = r.rec[(size_t)T];
+                r.Begin(rc);
+                took[(size_t)T] = timed((size_t)T, 1, [&] {
+                    r.BeginChars(rc, true);
+                    const Renderer::CharFrame cf = r.PrepareChars(rc, f);
+                    for (int pass = 0; pass < Renderer::kCharPasses; ++pass) drawn += r.RecordCharPass(rc, cf, pass);
+                });
+                CHECK(rc.cl->Close());
+            };
+        else {
+            shared = r.PrepareChars(pass_list(0), f);
+            for (int c = 0; c < C; ++c) {
+                const size_t w = c ? (size_t)(T + 2 + c) : (size_t)T;
+                pool.jobs[w] = [&, c, w] {
+                    for (int pass = c; pass < Renderer::kCharPasses; pass += C) {
+                        r.Begin(pass_list(pass));
+                        r.BeginChars(pass_list(pass), pass == 0);
+                    }
+                    took[w] = timed(w, 1, [&] {
+                        for (int pass = c; pass < Renderer::kCharPasses; pass += C)
+                            drawn += r.RecordCharPass(pass_list(pass), shared, pass);
+                    });
+                    for (int pass = c; pass < Renderer::kCharPasses; pass += C) CHECK(pass_list(pass).cl->Close());
+                };
+            }
+        }
         pool.jobs[(size_t)T + 1] = [&] {
             Recorder& rc = r.rec[(size_t)T + 1];
             r.Begin(rc, true);
@@ -2218,6 +2353,7 @@ static int Main()
         sampler.on = sampling && f >= g_opt.warm && !g_opt.sample_loads;
         pool.Go();
         sampler.on = false;
+        char_draws = drawn;
         const double t1 = NowNs();
         const double c1 = ThreadNs();
         // What the game makes and frees while it streams: buffers with a view each.
@@ -2243,7 +2379,8 @@ static int Main()
         ls.push_back(r.rec[(size_t)T + 1].cl.Get());
         if (f < 4 || f % 16 == 0) // WARP takes tens of ms for them; the other frames' are recorded and dropped
             for (int t = 0; t < T; ++t) ls.push_back(r.rec[(size_t)t].cl.Get());
-        ls.push_back(r.rec[(size_t)T].cl.Get());
+        if (C == 1) ls.push_back(r.rec[(size_t)T].cl.Get());
+        for (int pass = 0; C > 1 && pass < Renderer::kCharPasses; ++pass) ls.push_back(pass_list(pass).cl.Get());
         ls.push_back(r.rec[(size_t)T + 2].cl.Get());
         const double t3 = NowNs();
         const double c3 = ThreadNs();
@@ -2272,7 +2409,14 @@ static int Main()
         }
         ns[kScene].push_back(scene / T);
         scene_walls.push_back(scene_wall / T);
-        ns[kChars].push_back(took[(size_t)T]);
+        double chars = took[(size_t)T];
+        double char_wall = wall[(size_t)T];
+        for (size_t w = (size_t)T + 3; w < workers; ++w) {
+            chars += took[w];
+            char_wall += wall[w];
+        }
+        ns[kChars].push_back(chars / (std::max)(1, char_draws));
+        char_walls.push_back(char_wall / (std::max)(1, char_draws));
         ns[kCompute].push_back(took[(size_t)T + 1]);
         ns[::kUi].push_back(took[(size_t)T + 2]);
         ns[kChurn].push_back((c2 - c1) / (std::max)(1, g_opt.churn));
@@ -2294,7 +2438,7 @@ static int Main()
         GetModuleHandleW(L"wwmi_dx12.addon64") ? "true" : "false", (unsigned long long)hash, char_draws, (double)pm.PrivateUsage / 1048576.0,
         (double)pm.WorkingSetSize / 1048576.0, Median(frame_ms));
     for (int c = 0; c < kCategories; ++c) printf(",\"%s_ns\":%.1f", kCategoryNames[c], Median(ns[c]));
-    printf(",\"scene_draw_wall_ns\":%.1f", Median(scene_walls));
+    printf(",\"scene_draw_wall_ns\":%.1f,\"char_draw_wall_ns\":%.1f", Median(scene_walls), Median(char_walls));
     std::vector<double> reloads;
     size_t until = present_ms.size();
     for (auto key = g_opt.keys.rbegin(); key != g_opt.keys.rend(); ++key) {
@@ -2347,6 +2491,7 @@ int wmain(int argc, wchar_t** argv)
         else if (a == L"--dispatches") g_opt.dispatches = num();
         else if (a == L"--characters") g_opt.characters = num();
         else if (a == L"--modded") g_opt.modded = num();
+        else if (a == L"--char-threads") g_opt.char_threads = std::clamp(num(), 1, (int)Renderer::kCharPasses);
         else if (a == L"--idle-mods") g_opt.idle_mods = num();
         else if (a == L"--idle-kb") g_opt.idle_kb = num();
         else if (a == L"--mod-kb") g_opt.mod_kb = num();

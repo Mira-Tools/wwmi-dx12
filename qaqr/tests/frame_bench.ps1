@@ -50,6 +50,9 @@ if ($Library) {
 $config = ($config -replace '(?m)^[ \t]*show_warnings[ \t]*=.*\n', '') -replace '(?m)^(\[Logging\][ \t]*)(\r?)$', "`$1`$2`nshow_warnings = 0`$2"
 if ($config -notmatch '(?m)^show_warnings = 0') { throw 'The d3dx.ini of the package has no [Logging]' }
 [IO.File]::WriteAllText("$Stage/WWMI/d3dx.ini", $config)
+# WWMI writes its version on the screen for half a minute after the start. The bench stands for the hours after that.
+$gui = "$Stage/WWMI/Core/WWMI/GUI.ini"
+if (Test-Path $gui) { [IO.File]::WriteAllText($gui, ([IO.File]::ReadAllText($gui) -replace 'if time > 30\b', 'if time > 0')) }
 Copy-Item -Force $exe "$bin/frame_bench.exe"
 Copy-Item -Force $ReShade "$bin/dxgi.dll"
 Copy-Item -Force "$root/shaders_cso/*.cso" "$bin/wwmi_dx12/"

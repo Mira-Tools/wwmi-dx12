@@ -50,8 +50,8 @@ if (Wanted 'keys') {
     $dev = Run 'dev' $Addon '' "$mods --keys 60:$Ctrl+$F12"
     $n = [Picture]::Differ($plain.back, $guide.back, 24, 0, 0, 640, 360)
     Check "F12 shows the user guide ($n pixels)" ($n -gt 3000)
-    # Below it, WWMI's startup line comes and goes by the clock.
-    Check 'F12 again hides it' ([Picture]::Differ($plain.back, $closed.back, 24, 180, 0, 640, 300) -eq 0)
+    # Above it, a line in ReShade's banner comes and goes by the clock.
+    Check 'F12 again hides it' ([Picture]::Differ($plain.back, $closed.back, 24, 180, 70, 640, 300) -eq 0)
     $m = [Picture]::Differ($guide.back, $dev.back, 24, 0, 0, 640, 360)
     Check "Ctrl+F12 shows the other guide ($m pixels from the first)" ($m -gt 1500)
     Check 'the characters are as without it' ($plain.hash -eq $guide.hash)
