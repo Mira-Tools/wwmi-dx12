@@ -3,6 +3,7 @@
 #include "port_api.h"
 #include "port_api_internal.h" // LoadDeferredNow
 #include "dx12_pipeline.h" // NoteTextureUse
+#include "dx12_wrap.h"
 #include "prof_core.h"
 #include "port_toggles.h" // g_own_command_run
 #include "CommandList.h" // the parsed command types the typed observer reads (theirs, unmodified)
@@ -39,6 +40,8 @@ thread_local void* t_observer_user = nullptr;
 // Same thread-locality requirement, same reason: it points at the caller's stack frame.
 thread_local TypedCommandObserverFn t_typed = nullptr;
 thread_local void* t_typed_user = nullptr;
+thread_local bool t_typed_learns = false;
+thread_local bool t_typed_waits = false;
 thread_local const CommandListCommand* t_running = nullptr;
 thread_local bool t_in_store = false;
 thread_local uint64_t t_cmd_child = 0;
@@ -63,6 +66,7 @@ bool ClassifyCommand(const CommandListCommand* cmd, ::CommandListState* state, O
                                              : UINT_MAX;
         o.dst_custom = state ? (const void*)const_cast<ResourceCopyTarget&>(c->dst).GetCustomResource(state) : nullptr;
         o.src_type = (int)c->src.type;
+        o.fixed = !c->dst.custom_resource_pool && !c->dst.pool_dynamic_index_expression;
         o.src_custom = state ? (const void*)const_cast<ResourceCopyTarget&>(c->src).GetCustomResource(state) : nullptr;
     } else {
         return false; // nothing the addon acts on
@@ -118,21 +122,6 @@ bool TheirHooksIdle()
         Profiling::mode == Profiling::Mode::NONE;
 }
 
-void RunListUnhooked(CommandList* list, CommandListState* state, bool recursive)
-{
-    if (!list) return;
-    list = list->ResolveCommandList();
-    if (state->recursion > MAX_COMMAND_LIST_RECURSION) {
-        LogOverlayW(LOG_WARNING, L"Command list recursion limit exceeded! Circular reference?\n - [%ls]\n",
-            list->ini_section.c_str());
-        return;
-    }
-    if (recursive) ++state->recursion;
-    for (size_t i = 0; i < list->commands.size() && !state->aborted; ++i)
-        list->commands[i]->run(state);
-    if (recursive) --state->recursion;
-}
-
 // The variables of the expressions of every command, one after the other, while the scripts are loaded.
 std::vector<const float*> g_expression_vars;
 // Every copy, as their optimiser forgets the lists it went through.
@@ -176,10 +165,14 @@ public:
     bool writes_res : 1 = false;
     bool file_to_slot : 1 = false; // `file` goes into a draw's slot, not somewhere a draw does not sample it
     bool file_to_custom : 1 = false; // ... but into a custom resource, which can wait for the background load
+    bool file_to_mesh : 1 = false; // ... but is a draw's vertex or index buffer
     bool to_this : 1 = false; // the copy is `this = ...`
     bool is_run : 1 = false;
     bool is_store : 1 = false;
     bool sounds : 1 = false; // plays, stops or changes a sound, which happens once per frame of the game
+    bool unheard : 1 = false; // the observer that learns has no use for it
+    bool unheard_post : 1 = false; // ... and none when it runs after the draw
+    bool bare : 1 = false; // nothing is to be done around its run but to tell the observers of it
 
     explicit ObservedCommand(std::shared_ptr<CommandListCommand> c)
         : inner(std::move(c))
@@ -226,12 +219,31 @@ public:
                     file_to_slot = to_this ||
                         (rc->dst.type == ResourceCopyTargetType::SHADER_RESOURCE && rc->dst.shader_type != L'c');
                     file_to_custom = rc->dst.type == ResourceCopyTargetType::CUSTOM_RESOURCE;
+                    file_to_mesh = rc->dst.type == ResourceCopyTargetType::VERTEX_BUFFER ||
+                        rc->dst.type == ResourceCopyTargetType::INDEX_BUFFER;
                 }
             }
         }
         relevant = is_run || known_cast<RunLinkedCommandList*>(ic) || known_cast<ResourceCopyOperation*>(ic);
+        bare = !is_run && !is_store && !sounds && !sel_always && !sel_var && !to_this &&
+            (!file || file_to_mesh); // a mesh buffer is asked for by the command itself
     }
     bool RunOwn(CommandListState* state);
+    void RunAsOwn(CommandListState* state);
+    void RunWatched(CommandListState* state);
+    // The observer that learns is to hear of it in this run.
+    bool Told(const CommandListState* state) const
+    {
+        if (t_typed_waits || !t_typed_learns) return true;
+        if (state->post ? unheard_post : unheard) return false;
+        // All it asks of a mesh buffer is whether it is there.
+        return !file_to_mesh || !HasBuffer(file);
+    }
+    static bool HasBuffer(const CustomResource* r)
+    {
+        const WrapResource* const w = r->substantiated && r->resource ? AsWrapResource(r->resource) : nullptr;
+        return w && w->dx12;
+    }
     void NoteVarWrite(uint32_t before);
     void run(CommandListState* state) override;
     bool optimise(HackerDevice* device) override { return inner->optimise(device); }
@@ -302,10 +314,17 @@ void CommandObserver::SetObserver(CommandObserverFn fn, void* user)
     t_observer_user = user;
 }
 
-void CommandObserver::SetTypedObserver(TypedCommandObserverFn fn, void* user)
+void CommandObserver::SetTypedObserver(TypedCommandObserverFn fn, void* user, bool learns)
 {
     t_typed = fn;
     t_typed_user = user;
+    t_typed_learns = learns;
+    t_typed_waits = false;
+}
+
+void CommandObserver::TypedObserverWaits(bool on)
+{
+    t_typed_waits = on;
 }
 
 void CommandObserver::Observe(const wchar_t* ini_line)
@@ -485,6 +504,30 @@ void CommandObserver::CostReport(FILE* f, int frames)
 }
 
 namespace {
+// From within a command that ran as own, so the same goes for what it runs.
+void RunListUnhooked(CommandList* list, CommandListState* state, bool recursive)
+{
+    if (!list) return;
+    list = list->ResolveCommandList();
+    if (state->recursion > MAX_COMMAND_LIST_RECURSION) {
+        LogOverlayW(LOG_WARNING, L"Command list recursion limit exceeded! Circular reference?\n - [%ls]\n",
+            list->ini_section.c_str());
+        return;
+    }
+    if (recursive) ++state->recursion;
+    for (size_t i = 0; i < list->commands.size() && !state->aborted; ++i) {
+        CommandListCommand* const command = list->commands[i].get();
+        ObservedCommand* const o = known_cast<ObservedCommand*>(command);
+        if (!o)
+            command->run(state);
+        else if (o->own_run != OwnRunKind::None)
+            o->RunAsOwn(state);
+        else
+            o->RunWatched(state);
+    }
+    if (recursive) --state->recursion;
+}
+
 // theirs: invalidate_resolved_resources. What this run resolved for `this` answers for the resource before.
 void DropResolved(CommandListState* state)
 {
@@ -543,22 +586,38 @@ bool ObservedCommand::RunOwn(CommandListState* state)
 
 void ObservedCommand::run(CommandListState* state)
 {
-    if (own_run != OwnRunKind::None && !g_prof_enabled && !t_observer && TheirHooksIdle()) {
+    if (own_run != OwnRunKind::None && !g_prof_enabled && !t_observer && TheirHooksIdle())
+        RunAsOwn(state);
+    else
+        RunWatched(state);
+}
+
+void ObservedCommand::RunAsOwn(CommandListState* state)
+{
+    const CommandListCommand* const outer = t_running;
+    t_running = inner.get();
+    uint32_t before = 0;
+    if (sel_var) memcpy(&before, sel_var, sizeof before);
+    if (!RunOwn(state)) inner->run(state);
+    if (assign_tag >= 0) g_command_observer.Assigned(assign_tag, const_cast<float*>(sel_var));
+    t_running = outer;
+    if (sel_always)
+        g_selection_watch.BumpInputs();
+    else if (sel_var)
+        NoteVarWrite(before);
+}
+
+void ObservedCommand::RunWatched(CommandListState* state)
+{
+    const bool timed = g_prof_enabled;
+    if (bare && !timed && !t_observer && !(t_typed && relevant && Told(state))) {
         const CommandListCommand* const outer = t_running;
         t_running = inner.get();
-        uint32_t before = 0;
-        if (sel_var) memcpy(&before, sel_var, sizeof before);
-        if (!RunOwn(state)) inner->run(state);
-        if (assign_tag >= 0) g_command_observer.Assigned(assign_tag, const_cast<float*>(sel_var));
+        inner->run(state);
         t_running = outer;
-        if (sel_always)
-            g_selection_watch.BumpInputs();
-        else if (sel_var)
-            NoteVarWrite(before);
         return;
     }
     if (sounds && g_present_redraw) return;
-    const bool timed = g_prof_enabled;
     uint64_t saved = 0;
     int64_t t0 = 0;
     if (timed) {
@@ -567,10 +626,11 @@ void ObservedCommand::run(CommandListState* state)
         t0 = prof_qpc_now();
     }
     if (t_observer) t_observer(inner->ini_line.c_str(), t_observer_user);
-    if (t_typed && relevant) {
+    if (t_typed && relevant && Told(state)) {
         ObservedCmd o;
         o.post = state->post;
-        if (ClassifyCommand(inner.get(), state, o)) t_typed(o, t_typed_user);
+        if (ClassifyCommand(inner.get(), state, o) && !t_typed(o, t_typed_user) && t_typed_learns && o.fixed)
+            (o.post ? unheard_post : unheard) = true;
     }
     const CommandListCommand* const outer = t_running;
     t_running = inner.get();

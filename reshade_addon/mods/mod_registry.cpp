@@ -174,7 +174,7 @@ void ModRegistry::Build()
             const auto& gm = units_[i];
             if (gm.mod.comps.empty()) continue;
             const WwmiMod::Component& c0 = gm.mod.comps.front();
-            const std::wstring fq = PortComponentSection((int)i, c0.index, c0.tail, gm.wcl_ns);
+            const std::wstring& fq = PortComponentSection((int)i, c0.index, c0.tail, gm.wcl_ns).name;
             if (!fq.empty()) {
                 ++reachable;
                 continue;
@@ -225,7 +225,7 @@ void ModRegistry::Build()
         auto section = [this](int s) {
             const MergedComp& m = Comps().At(s);
             const WwmiMod::Component* c = Comp(m.mod_id, m.comp_idx);
-            return c ? PortComponentSection(m.mod_id, c->index, c->tail, units_[m.mod_id].wcl_ns) : std::wstring();
+            return c ? PortComponentSection(m.mod_id, c->index, c->tail, units_[m.mod_id].wcl_ns).name : std::wstring();
         };
         for (size_t a = 0; a < Comps().Count(); ++a) {
             MergedComp& mc = Comps().At(a);

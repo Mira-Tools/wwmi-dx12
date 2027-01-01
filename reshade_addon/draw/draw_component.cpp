@@ -39,6 +39,7 @@
 #include "../mods/mod_set.h"
 #include "../mira/mira.h"
 #include <array>
+#include <utility>
 
 static std::wstring s_rfx_glowmap_fq; // last GlowMap ref no Run has consumed yet
 static std::wstring s_rfx_fxmap_fq; // last FXMap ref: the cutout's input
@@ -62,7 +63,7 @@ static void PublishDrawShaders(reshade::api::command_list* cmd_list, uint64_t vs
     PortApi::SetBoundShader('v', AliasShaderHash(vs_hash));
     PortApi::SetBoundShader('p', ps);
     {
-        const DxilSrvRegs pr = g_pipelines.SrvRegs(g_command_lists.Gfx(cmd_list).gfx_pso, 'p');
+        const DxilSrvRegs& pr = g_pipelines.SrvRegs(g_command_lists.Gfx(cmd_list).gfx_pso, 'p');
         PortApi::SetPixelShaderTextures(ps, pr.lo, pr.hi, pr.parsed && !pr.unbounded);
     }
     if (!g_rfx_toggles.patch || !ps || PortApi::ShaderRegexLinked(ps) ||
@@ -163,17 +164,66 @@ static void InstallRfxHooks(ComponentRun& run)
     };
 }
 
-// What their engine's restore callback puts back after each of the section's own dispatches and draws.
+// What their engine's restore callback puts back after each of the section's own dispatches and draws. Most sections
+// issue none, so it is gathered when it is first called for: the game binds nothing while a section runs.
 struct PortRestore {
-    reshade::api::command_list* game = nullptr;
-    ID3D12GraphicsCommandList* cl = nullptr;
+    DrawContext* ctx = nullptr; // X32: x32_mid raised around the inner call so RestoreGameState knows it is mid-section
+    bool gathered = false;
     ID3D12DescriptorHeap* srv = nullptr;
     ID3D12DescriptorHeap* smp = nullptr;
     std::array<std::pair<UINT, uint64_t>, D3D12_MAX_ROOT_COST> tables;
     unsigned n_tables = 0;
-    DrawContext* ctx = nullptr; // X32: x32_mid raised around the inner call so RestoreGameState knows it is mid-section
     ID3D12PipelineState* pso = nullptr;
+    void Gather();
+    static void Run(void* self); // the callback
 };
+void PortRestore::Gather()
+{
+    if (gathered) return;
+    gathered = true;
+    reshade::api::command_list* const cmd_list = ctx->args.cmd_list;
+    const auto& root = g_command_lists.Gfx(cmd_list).root;
+    if (const uint64_t layh = g_command_lists.GfxLayout(cmd_list))
+        g_layouts.WithTables(layh, [&](const std::vector<LayoutTableParam>& declared) {
+            for (const LayoutTableParam& t : declared) {
+                const TableStart ts = TableStartOf(cmd_list->get_device(), root[t.param].table);
+                if (!ts) continue;
+                auto* hp = ts.Heap();
+                if (t.kind == 1 && !srv) srv = hp;
+                if (t.kind == 0 && !smp) smp = hp;
+                if (n_tables < tables.size())
+                    tables[n_tables++] = { (UINT)t.param, (uint64_t)root[t.param].table.handle };
+            }
+        });
+    if (ID3D12DescriptorHeap* gh = GameHeap(cmd_list, 0)) srv = gh;
+    if (ID3D12DescriptorHeap* gh = GameHeap(cmd_list, 1)) smp = gh;
+    pso = reinterpret_cast<ID3D12PipelineState*>(g_command_lists.Gfx(cmd_list).gfx_restore());
+}
+void PortRestore::Run(void* self)
+{
+    auto* const r = static_cast<PortRestore*>(self);
+    ID3D12GraphicsCommandList* const cl = r->ctx->args.d3d12_cl;
+    r->Gather();
+    if (r->pso) cl->SetPipelineState(r->pso);
+    if (MigotoPort::TakeHeapsChanged()) {
+        if (r->srv) {
+            ID3D12DescriptorHeap* h[2] = { r->srv, r->smp };
+            cl->SetDescriptorHeaps(r->smp ? 2 : 1, h);
+        } else if (g_debug && DiagOnce("HEAPRESTORE-NOSRV", 0)) {
+            logger::write("HEAPRESTORE: our heaps were set on this list and the game's CBV_SRV_UAV heap is unknown -- "
+                          "ours stay set");
+        }
+    }
+    const bool root = MigotoPort::g_touched_root_sig && RestoreGameRoot(r->ctx->args.cmd_list, cl);
+    MigotoPort::g_touched_root_sig = false;
+    if (!root)
+        for (unsigned i = 0; i < r->n_tables; ++i)
+            cl->SetGraphicsRootDescriptorTable(
+                r->tables[i].first, D3D12_GPU_DESCRIPTOR_HANDLE{ r->tables[i].second });
+    r->ctx->x32_mid = true;
+    RestoreGameState(*r->ctx);
+    r->ctx->x32_mid = false;
+}
 struct PushCbGuard {
     uint16_t vs = 0; // the vs-cbN pushed from the game's draw, but the skeleton and object ones
     uint16_t ps = 0; // the ps-cbN pushed from the game's draw
@@ -198,68 +248,20 @@ struct SectionScopes {
     std::optional<PushCbGuard> push_guard;
 };
 
+// The engine scope is open.
 static void EnterSectionScopes(ComponentRun& run, SectionScopes& sc)
 {
     DrawContext& ctx = run.ctx;
     reshade::api::command_list* const cmd_list = ctx.args.cmd_list;
-    {
-        PROF(PROF_DI_EngLock);
-        sc.engine.emplace();
-    }
     PROF(PROF_CS_Restore);
-    PortRestore& port_restore = sc.port_restore;
-    {
-        const auto& root = g_command_lists.Gfx(cmd_list).root;
-        const uint64_t layh = g_command_lists.GfxLayout(cmd_list);
-        thread_local std::vector<LayoutTableParam> t_ltabs;
-        t_ltabs.clear();
-        if (layh)
-            g_layouts.WithTables(
-                layh, [&](const std::vector<LayoutTableParam>& t) { t_ltabs.assign(t.begin(), t.end()); });
-        for (const auto& t : t_ltabs) {
-            const TableStart ts = TableStartOf(cmd_list->get_device(), root[t.param].table);
-            if (!ts) continue;
-            auto* hp = ts.Heap();
-            if (t.kind == 1 && !port_restore.srv) port_restore.srv = hp;
-            if (t.kind == 0 && !port_restore.smp) port_restore.smp = hp;
-            if (port_restore.n_tables < port_restore.tables.size())
-                port_restore.tables[port_restore.n_tables++] = { (UINT)t.param, (uint64_t)root[t.param].table.handle };
-        }
-        if (ID3D12DescriptorHeap* gh = GameHeap(cmd_list, 0)) port_restore.srv = gh;
-        if (ID3D12DescriptorHeap* gh = GameHeap(cmd_list, 1)) port_restore.smp = gh;
-        port_restore.game = cmd_list;
-        port_restore.cl = ctx.args.d3d12_cl;
-        port_restore.ctx = &ctx;
-        port_restore.pso = reinterpret_cast<ID3D12PipelineState*>(g_command_lists.Gfx(cmd_list).gfx_restore());
-    }
+    sc.port_restore.ctx = &ctx;
     t_b4_root = ctx.claim.b4_root;
     t_b3_root = ctx.claim.b3_root;
     if (g_draw_toggles.port_draw_list)
         sc.list.emplace(
             ctx.args.d3d12_cl,
-            [](void* u) {
-                auto* r = static_cast<PortRestore*>(u);
-                if (r->pso) r->cl->SetPipelineState(r->pso);
-                if (MigotoPort::TakeHeapsChanged()) {
-                    if (r->srv) {
-                        ID3D12DescriptorHeap* h[2] = { r->srv, r->smp };
-                        r->cl->SetDescriptorHeaps(r->smp ? 2 : 1, h);
-                    } else if (g_debug && DiagOnce("HEAPRESTORE-NOSRV", 0)) {
-                        logger::write(
-                            "HEAPRESTORE: our heaps were set on this list and the game's CBV_SRV_UAV heap is unknown -- ours stay set");
-                    }
-                }
-                const bool root = MigotoPort::g_touched_root_sig && RestoreGameRoot(r->game, r->cl);
-                MigotoPort::g_touched_root_sig = false;
-                if (!root)
-                    for (unsigned i = 0; i < r->n_tables; ++i)
-                        r->cl->SetGraphicsRootDescriptorTable(
-                            r->tables[i].first, D3D12_GPU_DESCRIPTOR_HANDLE{ r->tables[i].second });
-                r->ctx->x32_mid = true;
-                RestoreGameState(*r->ctx);
-                r->ctx->x32_mid = false;
-            },
-            &port_restore,
+            PortRestore::Run,
+            &sc.port_restore,
             [](void*, unsigned slot) -> int { return slot == 4 ? t_b4_root
                                                   : slot == 3  ? t_b3_root
                                                                : -1; }, nullptr);
@@ -274,11 +276,9 @@ static void EnterSectionScopes(ComponentRun& run, SectionScopes& sc)
 // declarations were not read. Afterimages and ult overlays keep the palette in vs-cb3 and other constants in vs-cb4.
 static uint8_t BonePalettes(const DrawContext& ctx)
 {
-    const uint64_t pso = g_command_lists.Gfx(ctx.args.cmd_list).gfx_pso;
-    uint32_t b3 = 0;
-    uint32_t b4 = 0;
-    if (!g_pipelines.VsCbufferBytes(pso, 3, b3) || !g_pipelines.VsCbufferBytes(pso, 4, b4)) return 3;
-    return (b3 == kBoneCBBytes ? 1 : 0) | (b4 == kBoneCBBytes ? 2 : 0);
+    const CbSizes* const vs = g_pipelines.Cbuffers(g_command_lists.Gfx(ctx.args.cmd_list).gfx_pso, 'v');
+    if (!vs) return 3;
+    return ((*vs)[3] == kBoneCBBytes ? 1 : 0) | ((*vs)[4] == kBoneCBBytes ? 2 : 0);
 }
 
 // The game's skeleton CBs (vs-cb4 / vs-cb3), the per-object CB (vs-cb2) and vb0 pushed to their engine, as the
@@ -302,14 +302,14 @@ static void PushGameBindings(ComponentRun& run)
             dc.b4_cb.res ? "" : "*** NO BONE CB -- vs-cb4 will read UNBOUND ***");
     }
     const uint64_t draw_pso = g_command_lists.Gfx(cmd_list).gfx_pso;
+    const CbSizes* const vs_cbs = g_pipelines.Cbuffers(draw_pso, 'v'); // null: its declarations were not read
     auto cb_width = [&](unsigned reg) -> unsigned {
-        uint32_t decl = 0;
-        if (!g_pipelines.VsCbufferBytes(draw_pso, reg, decl)) return kDx11SkeletonCbByteWidth;
+        const uint32_t decl = vs_cbs ? (*vs_cbs)[reg] : kBoneCBBytes;
         return decl == kBoneCBBytes ? kDx11SkeletonCbByteWidth : decl;
     };
     auto cb_exact = [&](unsigned reg) {
-        uint32_t decl = 0;
-        return g_pipelines.VsCbufferBytes(draw_pso, reg, decl) && decl && decl != kBoneCBBytes;
+        const uint32_t decl = vs_cbs ? (*vs_cbs)[reg] : 0;
+        return decl && decl != kBoneCBBytes;
     };
     const RtPalResult pal = g_rt_draw.PalPublish(draw_pso, dm, wc, dc.b4_cb.va);
     if (pal.published) {
@@ -339,32 +339,16 @@ static void PushGameBindings(ComponentRun& run)
     }
 
     if (g_draw_toggles.push_game_vb) {
-        uint64_t gva[8] = {};
-        uint32_t gsz[8] = {};
-        uint32_t gstr[8] = {};
-        ID3D12Resource* gres[8] = {};
-        {
-            auto const& gs = g_command_lists.Gfx(cmd_list);
-            for (unsigned s = 0; s < 8; ++s) {
-                gva[s] = gs.vb[s].va;
-                gsz[s] = gs.vb[s].Size();
-                gstr[s] = gs.vb[s].stride;
-                gres[s] = gs.vb[s].res;
-            }
-        }
-        for (unsigned s = 0; s < 1; ++s) {
-            if (!gres[s] || !gva[s]) {
-                PortApi::PushGameVertexBuffer(s, nullptr, 0, 0, 0, 0);
-                continue;
-            }
-            const uint64_t base = gres[s]->GetGPUVirtualAddress();
-            const unsigned off = (gva[s] >= base) ? (unsigned)(gva[s] - base) : 0u;
-            PortApi::PushGameVertexBuffer(s, gres[s], base, gsz[s] + off, gstr[s], off);
-        }
+        const VertexBind& vb0 = g_command_lists.Gfx(cmd_list).vb[0];
+        if (vb0.res && vb0.va)
+            PortApi::PushGameVertexBuffer(
+                0, vb0.res, vb0.va - vb0.offset, vb0.Size() + (unsigned)vb0.offset, vb0.stride, (unsigned)vb0.offset);
+        else
+            PortApi::PushGameVertexBuffer(0, nullptr, 0, 0, 0, 0);
         if (logger::enabled(1) && ProbeArmed() && DiagOnce("PORTVB", CompKey(dm, wc ? wc->index : 0))) {
             logger::write("PORTVB mod=%d comp=%d vb0res=%p va=%llx size=%u stride=%u %s", dm, wc ? wc->index : -1,
-                (void*)gres[0], (unsigned long long)gva[0], gsz[0], gstr[0],
-                gres[0] ? "" : "*** NO vb0 -- `ref vb0` will capture NOTHING ***");
+                (void*)vb0.res, (unsigned long long)vb0.va, vb0.Size(), vb0.stride,
+                vb0.res ? "" : "*** NO vb0 -- `ref vb0` will capture NOTHING ***");
         }
     }
 }
@@ -431,9 +415,17 @@ static void BindRelocatedBuffers(ComponentRun& run, ID3D12Resource* sk_inst)
         ctx.reloc_xit[ctx.reloc_xit_n++] = { r, MigotoPort::OwnedTransition(d3d12_cl, r, to) };
         return true;
     };
-    SkBufferBinding my_u0b{};
-    const bool have_my_u0 = SkGetBinding(run.ns, sk_inst, TargetClass::UnorderedAccessView, 0, &my_u0b);
-    ID3D12Resource* const my_u0 = my_u0b.res;
+    const bool i8 = MorphDump::Armed();
+    bool have_my_u0 = false;
+    ID3D12Resource* my_u0 = nullptr;
+    bool asked_my_u0 = false;
+    const auto ask_my_u0 = [&] { // few of the game's buffers are relocated
+        if (std::exchange(asked_my_u0, true)) return;
+        SkBufferBinding b{};
+        have_my_u0 = SkGetBinding(run.ns, sk_inst, TargetClass::UnorderedAccessView, 0, &b);
+        my_u0 = b.res;
+    };
+    if (i8) ask_my_u0();
     uint8_t v6 = 3;
     uint64_t v6_sub_va = 0;
     uint32_t v6_sub_bytes = 0;
@@ -446,6 +438,7 @@ static void BindRelocatedBuffers(ComponentRun& run, ID3D12Resource* sk_inst)
             if (q == 6) v6 = gstr[q] ? 0 : 3;
             continue;
         }
+        ask_my_u0();
         if (!have_my_u0 || rb.res != my_u0) {
             if (q == 6) v6 = 2;
             if (logger::enabled(1)) {
@@ -493,7 +486,6 @@ static void BindRelocatedBuffers(ComponentRun& run, ID3D12Resource* sk_inst)
         RemovalPin::Refs(d3d12_cl, rb.res, "relocated index buffer");
         d3d12_cl->IASetIndexBuffer(&ni);
     }
-    const bool i8 = MorphDump::Armed();
     const bool i9 = (v6 == 1) && v6_sub_res && MigotoPort::SkCapArmed();
     if (i8 || i9) {
         const uint8_t is_depth = (da.draw_rt.rtv_count == 0 && da.draw_rt.has_dsv) ? 1 : 0;
@@ -616,8 +608,13 @@ bool DrawComponent(DrawContext& ctx, int dm, const WwmiMod::Component* wc)
     ProfScope _di_compsetup(PROF_DI_CompSetup);
     ProfScope _cs_prep(PROF_CS_Prep);
     const std::wstring& uns = Mods().At(dm).wcl_ns;
-    const std::wstring& fq = PortComponentSection(dm, wc->index, wc->tail, uns);
-    if (fq.empty()) return false;
+    SectionScopes scopes;
+    {
+        PROF(PROF_DI_EngLock);
+        scopes.engine.emplace();
+    }
+    PortApi::NamedSection& section = PortComponentSection(dm, wc->index, wc->tail, uns);
+    if (section.name.empty()) return false;
     bool skip_orig = false;
     ComponentRun run(ctx, dm, wc);
     run.hk.handling_skip = [&skip_orig] { skip_orig = true; };
@@ -626,10 +623,10 @@ bool DrawComponent(DrawContext& ctx, int dm, const WwmiMod::Component* wc)
     {
         static std::atomic<bool> once{ false };
         if (!once.load(std::memory_order_relaxed) && !once.exchange(true))
-            logger::write("PORTDRAW first component dispatch: mod=%d comp=%d fq='%ls'", dm, wc->index, fq.c_str());
+            logger::write("PORTDRAW first component dispatch: mod=%d comp=%d fq='%ls'", dm, wc->index,
+                section.name.c_str());
     }
     _cs_prep.End();
-    SectionScopes scopes;
     EnterSectionScopes(run, scopes);
     ID3D12Resource* sk_inst = nullptr;
     unsigned sk_copy = 0;
@@ -699,7 +696,7 @@ bool DrawComponent(DrawContext& ctx, int dm, const WwmiMod::Component* wc)
 #endif
         auto di = da.Info();
         di.pso = g_command_lists.Gfx(cmd_list).gfx_pso;
-        ran = PortRunSection(fq, run.hk, di, skip_orig);
+        ran = PortRunSection(section, run.hk, di, skip_orig);
         t_trace_binds = false;
     }
     for (unsigned r = 0; r < kSectionTexRegs; ++r)

@@ -5,6 +5,7 @@
 #include "../instrumentation/chain_trace.h" // g_chain_trace -- PortRunSection writes the K8 trace as it runs
 #include "../instrumentation/crash_handler.h"
 #include "../migoto/dx12_pipeline.h"
+#include "../migoto/dx12_context_impl.h" // SrvWriteGen
 #include "../migoto/port_api.h"
 #include "../migoto/shim_unmet.h"
 #include "../core/fold_case.h"
@@ -16,31 +17,34 @@ std::shared_ptr<const std::vector<CsTrig>> g_cs_trigs_snap;
 namespace {
 std::atomic<int> g_chain_budget{ 400 };
 
-struct ComponentSections : SetState {
-    std::mutex mtx;
-    std::map<std::pair<int, int>, std::wstring> by_comp;
+struct ComponentSections : SetState { // under the engine lock
+    std::vector<std::vector<std::unique_ptr<PortApi::NamedSection>>> by_mod; // and component
 };
 } // namespace
 
-const std::wstring& PortComponentSection(int mod_id, int comp_index, const std::wstring& tail, const std::wstring& ns)
+PortApi::NamedSection& PortComponentSection(
+    int mod_id, int comp_index, const std::wstring& tail, const std::wstring& ns)
 {
-    static const std::wstring kNone;
-    if (ns.empty() || tail.empty()) return kNone;
+    static PortApi::NamedSection none;
+    if (ns.empty() || tail.empty() || mod_id < 0 || comp_index < 0) return none;
     PortApi::EngineScope engine; // outermost, as everywhere: ResolveSection takes it again inside
-    ComponentSections& sections = CurrentSet().State<ComponentSections>();
-    std::lock_guard<std::mutex> lk(sections.mtx);
-    auto key = std::make_pair(mod_id, comp_index);
-    auto it = sections.by_comp.find(key);
-    if (it == sections.by_comp.end()) {
+    auto& by_mod = CurrentSet().State<ComponentSections>().by_mod;
+    if ((size_t)mod_id >= by_mod.size()) by_mod.resize((size_t)mod_id + 1);
+    auto& by_comp = by_mod[(size_t)mod_id];
+    if ((size_t)comp_index >= by_comp.size()) by_comp.resize((size_t)comp_index + 1);
+    std::unique_ptr<PortApi::NamedSection>& section = by_comp[(size_t)comp_index];
+    if (!section) {
         wchar_t buf[512] = {};
         PortApi::ResolveSection(ns.c_str(), nullptr, tail.c_str(), buf, std::size(buf));
-        it = sections.by_comp.emplace(key, std::wstring(buf)).first;
+        section = std::make_unique<PortApi::NamedSection>();
+        section->name = buf;
     }
-    return it->second;
+    return *section;
 }
 
-bool PortRunSection(const std::wstring& fq_section, PortHooks& hk, PortApi::DrawInfo di, bool& skip_orig)
+bool PortRunSection(PortApi::NamedSection& section, PortHooks& hk, PortApi::DrawInfo di, bool& skip_orig)
 {
+    const std::wstring& fq_section = section.name;
 #define PORT_STAGE(n, msg) \
     do { \
         static std::atomic<bool> _s{ false }; \
@@ -58,24 +62,32 @@ bool PortRunSection(const std::wstring& fq_section, PortHooks& hk, PortApi::Draw
         bool ib_unmet = false;
         std::wstring unmet_res; // the last such resource, for the log
         unsigned suppressed = 0; // draws not issued because of it
-        std::vector<uint32_t> this_pre; // ps-tN write generations when a `this =` began; empty = none pending
+        bool in_this = false; // a `this =` began, and what it writes up to the next command is its own
+        uint32_t this_from = 0; // the write generation then
         void OpenThis()
         {
             PortApi::SendHeldBinds();
-            const MigotoPort::PipeState& st = MigotoPort::State();
-            const int si = MigotoPort::StageIndex('p');
-            this_pre.assign(st.srv_gen[si], st.srv_gen[si] + MigotoPort::kMaxSRV);
+            this_from = MigotoPort::SrvWriteGen();
+            in_this = true;
+            Wait();
         }
+        // The next command ends a `this =`, and the next bind may be the one that was missing.
+        void Wait() const { PortApi::TypedObserverWaits(in_this || vb0_unmet || ib_unmet); }
         void CloseThis()
         {
-            if (this_pre.empty()) return;
+            if (!in_this) return;
+            in_this = false;
+            Wait();
             PortApi::SendHeldBinds();
+            const uint32_t now = MigotoPort::SrvWriteGen();
+            if (now == this_from) return;
+            PortHooks::ThisWrites& to = hk->by_this;
+            static_assert(std::size(to.gen) == MigotoPort::kMaxSRV);
+            if (!to.any) std::fill(std::begin(to.gen), std::end(to.gen), 0u);
+            to.any = true;
             const MigotoPort::PipeState& st = MigotoPort::State();
-            const int si = MigotoPort::StageIndex('p');
-            hk->this_gen.resize(MigotoPort::kMaxSRV, 0);
-            for (unsigned r = 0; r < MigotoPort::kMaxSRV; ++r)
-                if (st.srv_gen[si][r] != this_pre[r]) hk->this_gen[r] = st.srv_gen[si][r];
-            this_pre.clear();
+            const int ps = MigotoPort::StageIndex('p');
+            MigotoPort::ForEachWrittenSrv(st, ps, this_from, now, [&](unsigned r) { to.gen[r] = st.srv_gen[ps][r]; });
         }
     } ctx{ fq_section, &hk, di };
 
@@ -114,43 +126,55 @@ bool PortRunSection(const std::wstring& fq_section, PortHooks& hk, PortApi::Draw
             &ctx);
 
     PortApi::SetTypedObserver(
-        [](const PortApi::ObservedCommand& oc, void* user) {
+        [](const PortApi::ObservedCommand& oc, void* user) -> bool {
             Ctx* c = (Ctx*)user;
             c->CloseThis();
-            if (oc.kind == PortApi::ObservedCommand::Kind::ResourceCopy && oc.dst_is_this) c->OpenThis();
-            if (oc.post) return;
+            if (oc.kind == PortApi::ObservedCommand::Kind::ResourceCopy && oc.dst_is_this) {
+                c->OpenThis();
+                return true;
+            }
+            if (oc.post) return false;
 
             if (oc.kind == PortApi::ObservedCommand::Kind::RunList) {
-                if (!oc.run_target) return;
+                if (!oc.run_target) return false;
                 if (wcsncmp(oc.run_target, L"customshader", 12) == 0) {
                     if (c->hk->cs_enter) c->hk->cs_enter(std::wstring(), std::wstring(oc.run_target));
-                } else if (c->hk->run_cmd && wcsstr(oc.run_target, L"rabbitfx")) {
-                    c->hk->run_cmd(std::wstring(), std::wstring(oc.run_target));
+                    return true;
                 }
-                return;
+                if (!wcsstr(oc.run_target, L"rabbitfx")) return false;
+                if (c->hk->run_cmd) c->hk->run_cmd(std::wstring(), std::wstring(oc.run_target));
+                return true;
             }
-            if (oc.kind != PortApi::ObservedCommand::Kind::ResourceCopy) return;
+            if (oc.kind != PortApi::ObservedCommand::Kind::ResourceCopy) return false;
 
-            if (oc.dst_is_srv) return; // `ps-tN = <resource|null>`: not a geometry bind, nothing applies it
+            if (oc.dst_is_srv) return false; // `ps-tN = <resource|null>`: not a geometry bind, nothing applies it
             if (oc.dst_is_vb || oc.dst_is_ib) {
-                const bool unmet = oc.src_is_custom && oc.src_resource && !PortApi::CustomResourceDx12(oc.src_custom);
+                const wchar_t* const name = oc.src_is_custom && !PortApi::CustomResourceDx12(oc.src_custom)
+                    ? PortApi::CustomResourceName(oc.src_custom)
+                    : nullptr;
+                const bool unmet = name != nullptr;
                 if (unmet) {
-                    MigotoPort::g_shim_unmet.Note(
-                        oc.dst_is_ib ? L"ib = <resource with no DX12 object>" : L"vbN = <resource with no DX12 object>",
-                        oc.src_resource);
-                    c->unmet_res = oc.src_resource;
+                    MigotoPort::g_shim_unmet.Note(oc.dst_is_ib ? L"ib = <resource with no DX12 object>"
+                                                               : L"vbN = <resource with no DX12 object>",
+                        name);
+                    c->unmet_res = name;
                 }
                 if (oc.dst_is_ib)
                     c->ib_unmet = unmet;
                 else if (oc.dst_slot == 0)
                     c->vb0_unmet = unmet;
+                c->Wait();
+                return true;
             }
             // A hand-over into a [Resource*] section -- how RabbitFX passes its GlowMap and base maps.
-            if (oc.dst_is_custom && oc.dst_resource && c->hk->resource_ref && wcsstr(oc.dst_resource, L"rabbitfx"))
-                c->hk->resource_ref(
-                    std::wstring(oc.dst_resource), oc.src_resource ? std::wstring(oc.src_resource) : std::wstring());
+            if (!oc.dst_is_custom || !oc.dst_resource || !wcsstr(oc.dst_resource, L"rabbitfx")) return false;
+            if (c->hk->resource_ref) {
+                const wchar_t* const name = PortApi::CustomResourceName(oc.src_custom);
+                c->hk->resource_ref(std::wstring(oc.dst_resource), name ? std::wstring(name) : std::wstring());
+            }
+            return true;
         },
-        &ctx);
+        &ctx, /*learns*/ true);
 
     PortApi::SetDrawCallback(
         [](const PortApi::ModDraw& d, void* user) {
@@ -166,7 +190,7 @@ bool PortRunSection(const std::wstring& fq_section, PortHooks& hk, PortApi::Draw
 
     PORT_STAGE(2, "callbacks installed, about to run their section");
     CrashHandler::ScopedContext crumb(fq_section.c_str());
-    const bool ran = PortApi::RunSectionThenPost(fq_section.c_str(), &di);
+    const bool ran = PortApi::RunSectionThenPost(section, &di);
     PORT_STAGE(3, "their section returned");
 
     PortApi::SetCommandObserver(nullptr, nullptr);

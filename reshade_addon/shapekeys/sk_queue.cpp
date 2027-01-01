@@ -67,8 +67,8 @@ void ShapekeyQueue::BeginDispatchScope(uint64_t cs_hash, uint32_t group_count_y,
     t_sk_cur_inst = ck.inst;
     if (ck.shapekey)
         PortApi::SetTypedObserver(
-            [](const PortApi::ObservedCommand& oc, void*) {
-                if (oc.post || oc.kind != PortApi::ObservedCommand::Kind::RunList || !oc.run_explicit) return;
+            [](const PortApi::ObservedCommand& oc, void*) -> bool {
+                if (oc.post || oc.kind != PortApi::ObservedCommand::Kind::RunList || !oc.run_explicit) return true;
                 std::wstring owner = oc.run_target ? oc.run_target : std::wstring();
                 const int cur_owner = OwnerOfList(*t_sk_cur_ident, owner);
                 const uint64_t cur_owner_hash =
@@ -82,7 +82,7 @@ void ShapekeyQueue::BeginDispatchScope(uint64_t cs_hash, uint32_t group_count_y,
                 for (const auto& e : q.pending_)
                     if (e.list == oc.run_explicit && e.tgy == cur_tgy && e.inst == cur_inst) {
                         if (!t_q_count) t_q_reason = 4;
-                        return;
+                        return true;
                     } // already queued
                 for (const auto& e : q.pending_) {
                     if ((!shared_list && e.owner_ns_hash != cur_owner_hash) || e.inst != cur_inst) continue;
@@ -93,12 +93,13 @@ void ShapekeyQueue::BeginDispatchScope(uint64_t cs_hash, uint32_t group_count_y,
                                       "same owner (mod %d) reaches it, so it runs through that one at the drain",
                             oc.run_explicit, e.list, cur_owner);
                     }
-                    return;
+                    return true;
                 }
                 q.pending_.push_back(SkPendingList{ std::move(owner), oc.run_explicit, t_sk_cur_cs, t_sk_cur_u0hash,
                     t_sk_cur_tgy, cur_owner_hash, cur_inst });
                 ++t_q_count;
                 t_q_reason = 0; // 0 = queued, which is the success case
+                return true;
             },
             nullptr);
 }

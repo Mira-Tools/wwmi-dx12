@@ -308,7 +308,7 @@ void SectionDraw(ComponentRun& run, const PortApi::ModDraw& draw)
                 dm, wc ? (int)wc->index : -1);
     }
     const SectionPsStamps sect_ps =
-        g_ps_stamps.Plan(cmd_list, run.hk.srv_gen0, run.hk.this_gen, dm, wc ? (int)wc->index : -1);
+        g_ps_stamps.Plan(cmd_list, run.hk.srv_gen0, run.hk.by_this, dm, wc ? (int)wc->index : -1);
     sect_ps.QueueForShadow();
     if (!sect_ps.shared) g_ps_stamps.StampInPlace(sect_ps);
     ID3D12PipelineState* rfxp_pso = nullptr;
@@ -385,7 +385,7 @@ void SectionDraw(ComponentRun& run, const PortApi::ModDraw& draw)
     RfxBindState tbind{};
     if (rfx_tex.d.ptr || rfx_tex.n.ptr || rfx_tex.l.ptr || rfx_tex.m.ptr) {
         PROF(PROF_DI_RfxDecide);
-        const DxilSrvRegs ps_regs = g_pipelines.SrvRegs(g_command_lists.Gfx(cmd_list).gfx_pso, 'p');
+        const DxilSrvRegs& ps_regs = g_pipelines.SrvRegs(g_command_lists.Gfx(cmd_list).gfx_pso, 'p');
         uint8_t ps_reads = 0;
         for (unsigned r = 0; r < 4; ++r)
             if (ps_regs.reads(r)) ps_reads |= (uint8_t)(1u << r);

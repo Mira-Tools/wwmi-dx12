@@ -206,6 +206,14 @@ int DispatchTextureOverride(uint32_t texture_hash, DrawInfo* draw);
 
 bool RunSectionByName(const wchar_t* fq_section, DrawInfo* draw);
 bool RunSectionThenPost(const wchar_t* fq_section, DrawInfo* draw);
+// A section that is run again and again, looked up by its name once per load. Used under the engine lock.
+struct NamedSection {
+    std::wstring name;
+    unsigned generation = ~0u; // the load the two below are of (LoadGeneration)
+    void* texture_override = nullptr;
+    void* command_list = nullptr;
+};
+bool RunSectionThenPost(NamedSection& section, DrawInfo* draw);
 
 // Does a section of that name exist? The name index behind it is built once per load generation.
 bool HasSection(const wchar_t* fq_section);
@@ -414,10 +422,14 @@ struct ObservedCommand {
     unsigned dst_slot = 0;
     const wchar_t* dst_resource = nullptr;
     bool src_is_custom = false;
-    const wchar_t* src_resource = nullptr; // null for `= null` (an unbind, which is meaningful)
-    const void* src_custom = nullptr;
+    const void* src_custom = nullptr; // CustomResourceName has its name; null for `= null` (an unbind, which is meaningful)
 };
-void SetTypedObserver(void (*fn)(const ObservedCommand&, void* user), void* user);
+// It answers false for a command that is nothing to it whenever that runs. With `learns`, for the draws alone, it is not
+// told of such a command again until the scripts are loaded anew, nor of a vertex or index buffer bound from a file
+// that has its DX12 object; but of every command while it `waits`.
+void SetTypedObserver(bool (*fn)(const ObservedCommand&, void* user), void* user, bool learns = false);
+void TypedObserverWaits(bool on);
+const wchar_t* CustomResourceName(const void* custom); // null for one without
 
 void RunResolvedCommandList(const void* explicit_section, DrawInfo* draw);
 

@@ -33,9 +33,11 @@ struct ObservedCmd {
     const void* dst_custom = nullptr;
     int src_type = 0;
     const void* src_custom = nullptr;
+    bool fixed = true; // all but src_custom and dst_slot is the same each time the command runs
 };
 
-typedef void (*TypedCommandObserverFn)(const ObservedCmd& cmd, void* user);
+// False: this command, which is `fixed`, is nothing to this observer whenever it runs.
+typedef bool (*TypedCommandObserverFn)(const ObservedCmd& cmd, void* user);
 
 // What the condition of an `if`, or the index into the pool a copy reads, is made of. Noted before their optimiser is
 // done: it turns the expression into steps nothing can be read from.
@@ -53,7 +55,10 @@ public:
     };
 
     void SetObserver(CommandObserverFn fn, void* user);
-    void SetTypedObserver(TypedCommandObserverFn fn, void* user);
+    // `learns`: what the observer answers is kept with the command, and it is not told of one that is nothing to it
+    // again, nor of a mesh buffer bound that has its DX12 object. For one observer alone, as there is one answer.
+    void SetTypedObserver(TypedCommandObserverFn fn, void* user, bool learns);
+    void TypedObserverWaits(bool on); // ... but of the next command, whichever it is
     void Observe(const wchar_t* ini_line);
     // The ini line of the command this thread is running, or null between commands (COPY-WHAT names its copy).
     const wchar_t* CurrentIniLine() const;

@@ -100,10 +100,14 @@ private:
     int64_t t0_;
 };
 
-void RunList(CommandList* list, DrawCallInfo* ci, bool post)
+// What the lists of one draw read and hold back of its slots goes from one to the next of them, as it does in their own
+// draw hooks. Whoever runs lists so ends the scope after the last one, before anything else looks at the slots.
+enum class SlotScope { End, Keep };
+void RunList(CommandList* list, DrawCallInfo* ci, bool post, SlotScope scope = SlotScope::End)
 {
     ListRunTimer timer(list, post);
-    RunCommandList(&g_dev, &g_ctx, list, ci, post);
+    RunCommandListInScope(&g_dev, &g_ctx, list, ci, post);
+    if (scope == SlotScope::End) EndSlotCacheScope(&g_ctx);
 }
 
 bool RunExplicitHook(CommandListCommand* inner, CommandListState* state)
@@ -188,11 +192,15 @@ void RunQueuedPosts()
 {
     t_posts_queued = false;
     std::lock_guard<EngineMutex> engine_lk(EngineLock());
-    std::vector<PendingPost> run;
+    static thread_local std::vector<PendingPost> t_spare; // its memory goes round; empty inside a list that gets here again
+    std::vector<PendingPost> run = std::move(t_spare);
     run.swap(t_pending_post);
     run.insert(run.end(), t_late_post.begin(), t_late_post.end());
     t_late_post.clear();
-    for (PendingPost& p : run) RunList(p.list, &p.ci, true);
+    for (PendingPost& p : run) RunList(p.list, &p.ci, true, SlotScope::Keep);
+    EndSlotCacheScope(&g_ctx);
+    run.clear();
+    t_spare = std::move(run);
 }
 
 void RunResolvedCommandList(const void* explicit_section, DrawInfo* draw)
@@ -497,34 +505,42 @@ SectionHit FindSection(const wchar_t* fq)
 }
 } // namespace
 
-bool RunSectionByName(const wchar_t* fq_section, DrawInfo* draw)
+namespace {
+// `find` names the section, once it is known that it is to run. Engine lock held.
+template <class Find> bool RunSection(Find&& find, DrawInfo* draw, SlotScope scope)
 {
-    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (draw)
         draw->srv_gen_at_entry = MigotoPort::SrvWriteGen(); // under the lock: nothing of another section's can follow
-    if (!g_loaded || !fq_section) return false;
+    if (!g_loaded) return false;
     if (!G->fix_enabled) return false; // the Mods are hidden
     g_ctx.RestoreInputLayout();
     g_ctx.mDrawPipeline = draw ? draw->pso : 0;
     ProfScope lookup_scope(PL_DI_PsLookup); // name -> section, ended before the list runs
     DrawCallInfo ci = ToCallInfo(draw);
-    const SectionHit hit = FindSection(fq_section);
+    const SectionHit hit = find();
     lookup_scope.End();
     if (hit.to) {
         if (MiraPort::Refused(*hit.to)) return false;
         if (draw) hit.to->tally.hit(G->frame_no);
-        RunList(&hit.to->command_list, &ci, false);
+        RunList(&hit.to->command_list, &ci, false, scope);
         QueuePost(&hit.to->post_command_list, ci); // runs in RunPendingPost, after the draw
         if (draw && ci.skip) draw->skip = true;
         return true;
     }
     if (hit.ex) {
-        RunList(&hit.ex->command_list, &ci, false);
+        RunList(&hit.ex->command_list, &ci, false, scope);
         QueuePost(&hit.ex->post_command_list, ci); // runs in RunPendingPost, after the draw
         if (draw && ci.skip) draw->skip = true;
         return true;
     }
     return false;
+}
+} // namespace
+
+bool RunSectionByName(const wchar_t* fq_section, DrawInfo* draw)
+{
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
+    return RunSection([&] { return fq_section ? FindSection(fq_section) : SectionHit{}; }, draw, SlotScope::End);
 }
 
 bool RunSectionThenPost(const wchar_t* fq_section, DrawInfo* draw)
@@ -532,6 +548,26 @@ bool RunSectionThenPost(const wchar_t* fq_section, DrawInfo* draw)
     std::lock_guard<EngineMutex> engine_lk(EngineLock());
     const bool ran = RunSectionByName(fq_section, draw);
     RunPendingPost();
+    return ran;
+}
+
+bool RunSectionThenPost(NamedSection& section, DrawInfo* draw)
+{
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
+    const bool ran = RunSection(
+        [&]() -> SectionHit {
+            if (section.generation != LoadGeneration()) {
+                const SectionHit hit = FindSection(section.name.c_str());
+                section.texture_override = hit.to;
+                section.command_list = hit.ex;
+                section.generation = LoadGeneration();
+            }
+            return { static_cast<TextureOverride*>(section.texture_override),
+                static_cast<ExplicitCommandListSection*>(section.command_list) };
+        },
+        draw, SlotScope::Keep);
+    RunPendingPost();
+    EndSlotCacheScope(&g_ctx);
     return ran;
 }
 
@@ -555,25 +591,27 @@ void SetCommandObserver(void (*fn)(const wchar_t* ini_line, void* user), void* u
 }
 
 namespace {
-thread_local void (*g_typed_cb)(const ObservedCommand&, void*) = nullptr;
+thread_local bool (*g_typed_cb)(const ObservedCommand&, void*) = nullptr;
 thread_local void* g_typed_cb_user = nullptr;
 
-void TypedTrampoline(const MigotoPort::ObservedCmd& in, void*)
+const wchar_t* NameIn(std::unordered_map<const void*, const std::wstring*>& idx, const void* p)
 {
-    if (!g_typed_cb) return;
+    if (!p) return nullptr;
+    auto it = idx.find(p);
+    return (it == idx.end() || it->second->empty()) ? nullptr : it->second->c_str();
+}
+
+bool TypedTrampoline(const MigotoPort::ObservedCmd& in, void*)
+{
+    if (!g_typed_cb) return true;
     PROF(PL_PS_Observe);
-    auto key_of = [](std::unordered_map<const void*, const std::wstring*>& idx, const void* p) -> const wchar_t* {
-        if (!p) return nullptr;
-        auto it = idx.find(p);
-        return (it == idx.end() || it->second->empty()) ? nullptr : it->second->c_str();
-    };
     ObservedCommand o;
     if (in.kind == MigotoPort::ObservedCmd::Kind::RunList)
         o.kind = ObservedCommand::Kind::RunList;
     else if (in.kind == MigotoPort::ObservedCmd::Kind::ResourceCopy)
         o.kind = ObservedCommand::Kind::ResourceCopy;
     else
-        return;
+        return true;
 
     o.run_explicit = in.run_explicit; // their resolved section, for RunResolvedCommandList
     // THEIR enum, evaluated HERE, so the addon never carries a copy of the constants that could drift.
@@ -587,15 +625,13 @@ void TypedTrampoline(const MigotoPort::ObservedCmd& in, void*)
     o.dst_slot = in.dst_slot;
     o.post = in.post;
     if (o.kind == ObservedCommand::Kind::RunList) {
-        o.run_target = key_of(ExplicitNameIndex(), in.run_explicit);
+        o.run_target = NameIn(ExplicitNameIndex(), in.run_explicit);
         if (!o.run_target && in.run_target && *in.run_target) o.run_target = in.run_target;
     } else {
-        if (o.dst_is_custom) o.dst_resource = key_of(CustomResourceNameIndex(), in.dst_custom);
-        if (o.dst_is_custom || o.dst_is_vb || o.dst_is_ib)
-            o.src_resource = key_of(CustomResourceNameIndex(), in.src_custom);
+        if (o.dst_is_custom) o.dst_resource = NameIn(CustomResourceNameIndex(), in.dst_custom);
         o.src_custom = in.src_custom;
     }
-    g_typed_cb(o, g_typed_cb_user);
+    return g_typed_cb(o, g_typed_cb_user);
 }
 } // namespace
 
@@ -604,11 +640,22 @@ void SendHeldBinds()
     FlushSlotCache(&g_ctx);
 }
 
-void SetTypedObserver(void (*fn)(const ObservedCommand&, void* user), void* user)
+void SetTypedObserver(bool (*fn)(const ObservedCommand&, void* user), void* user, bool learns)
 {
     g_typed_cb = fn;
     g_typed_cb_user = user;
-    MigotoPort::g_command_observer.SetTypedObserver(fn ? &TypedTrampoline : nullptr, nullptr);
+    MigotoPort::g_command_observer.SetTypedObserver(fn ? &TypedTrampoline : nullptr, nullptr, learns);
+}
+
+void TypedObserverWaits(bool on)
+{
+    MigotoPort::g_command_observer.TypedObserverWaits(on);
+}
+
+const wchar_t* CustomResourceName(const void* custom)
+{
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
+    return NameIn(CustomResourceNameIndex(), custom);
 }
 
 void SetDrawCallback(void (*fn)(const ModDraw&, void* user), void* user)

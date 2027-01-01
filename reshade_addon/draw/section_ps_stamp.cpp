@@ -9,6 +9,7 @@
 #include "../textures/tex_defer.h" // a mod's textures still loading: its null is "not yet", not "unbind"
 #include "../rabbitfx/rabbitfx_bind.h"
 #include <algorithm>
+#include <bit>
 #include "../addon/settings.h"
 #include "draw_toggles.h"
 #include "../textures/tex_toggles.h"
@@ -22,13 +23,6 @@ SectionPsStamper g_ps_stamps;
 struct SectionPsStamper::PerSet : SetState {
     std::unordered_map<uint64_t, uint64_t> game_side; // (mod, component, ps register)
 };
-
-void SectionPsStamper::ForThisFrame()
-{
-    if (stamped_frame_ == g_frame_id) return;
-    stamped_.clear();
-    stamped_frame_ = g_frame_id;
-}
 
 // A20: how many mips below the largest it has had there the game draws the texture it bound at `at`.
 unsigned SectionPsStamper::GameMip(int dm, int comp, unsigned reg, const HeapKey& at)
@@ -57,14 +51,14 @@ unsigned SectionPsStamper::GameMip(int dm, int comp, unsigned reg, const HeapKey
     return k;
 }
 
-void SectionPsStamper::PlanStamps(SectionPsStamps& out, device* dev, const RootParam* root, const RegBind* t_ps,
-    uint64_t pso, uint64_t layh, uint32_t gen0, const std::vector<uint32_t>& this_gen)
+void SectionPsStamper::PlanStamps(SectionPsStamps& out, device* dev, const RootParam* root, const RegFile& t_ps,
+    uint64_t pso, uint64_t layh, uint32_t gen0, const PortHooks::ThisWrites& by_this)
 {
     const int dm = out.dm;
     const int comp = out.comp;
     const MigotoPort::PipeState& st = MigotoPort::State();
     const int si = MigotoPort::StageIndex('p');
-    const DxilSrvRegs ps_regs = g_pipelines.SrvRegs(pso, 'p');
+    const DxilSrvRegs& ps_regs = g_pipelines.SrvRegs(pso, 'p');
     for (unsigned r = 0; r < MigotoPort::kMaxSRV; ++r) {
         if (!MigotoPort::SetSince(st.srv_gen[si][r], gen0)) continue;
         if (!ps_regs.reads(r)) {
@@ -73,7 +67,7 @@ void SectionPsStamper::PlanStamps(SectionPsStamps& out, device* dev, const RootP
                     dm, comp, r);
             continue;
         }
-        if (r < this_gen.size() && this_gen[r] && st.srv_gen[si][r] == this_gen[r]) {
+        if (by_this.Last(r, st.srv_gen[si][r])) {
             if (g_debug && DiagOnce("PS-SLOT-THIS", CompKey(dm, comp) * 128 + (int)r))
                 logger::write("PS-SLOT-STAMP mod=%d comp=%d ps-t%u: bound by a texture section's `this =` -- not "
                               "stamped, the texture module places texture swaps",
@@ -97,7 +91,7 @@ void SectionPsStamper::PlanStamps(SectionPsStamps& out, device* dev, const RootP
             src = g_stamps.NullSrv(g_addon.d3d12_device, ps_regs.parsed ? ps_regs.kind[r] : 0);
             if (!src.ptr) continue;
         }
-        const RegBind& b = t_ps[r];
+        const RegBind b = t_ps[r];
         if (b.param == 0xFF || b.param >= 64 || !b.is_table) {
             if (g_debug && DiagOnce("PS-SLOT-UNDECLARED", (int)((layh ^ (layh >> 32)) * 131u + r)))
                 logger::write(
@@ -123,50 +117,86 @@ void SectionPsStamper::PlanStamps(SectionPsStamps& out, device* dev, const RootP
     }
 }
 
+// The slots that a draw reads as the game bound them are written down: a later draw that is to read something else there
+// needs a table of its own.
+void SectionPsStamper::NoteReads(
+    SectionPsStamps& out, device* dev, const CmdState& gs, const RegFile& t_ps, uint64_t layh, uint64_t reads)
+{
+    // What this thread wrote down last. A mod's part is often several draws on the same tables, and the slots stay
+    // written down until the frame is over.
+    struct Noted {
+        uint64_t pso = 0;
+        uint64_t layout = 0;
+        uint32_t frame = 0;
+        uint32_t tables = 0;
+        struct {
+            uint32_t param;
+            uint64_t handle;
+        } table[4];
+    };
+    thread_local Noted t_noted;
+    const bool all = out.slots.empty(); // every register is read as it is bound
+    if (all && t_noted.tables && t_noted.frame == g_frame_id && t_noted.pso == gs.gfx_pso && t_noted.layout == layh &&
+        std::all_of(t_noted.table, t_noted.table + t_noted.tables,
+            [&](const auto& t) { return gs.root[t.param].table.handle == t.handle; }))
+        return;
+    Noted now;
+    now.pso = gs.gfx_pso;
+    now.layout = layh;
+    bool fits = all;
+    HeapKey read_as_bound[64];
+    size_t n = 0;
+    for (uint64_t left = reads; left; left &= left - 1) {
+        const unsigned r = (unsigned)std::countr_zero(left);
+        if (std::any_of(out.slots.begin(), out.slots.end(), [r](const SectionPsSlot& s) { return s.reg == r; }))
+            continue;
+        const RegBind b = t_ps[r];
+        if (b.param == 0xFF || b.param >= 64 || !b.is_table) continue;
+        const descriptor_table table = gs.root[b.param].table;
+        if (fits && std::none_of(now.table, now.table + now.tables, [&](const auto& t) { return t.param == b.param; })) {
+            if (now.tables < std::size(now.table))
+                now.table[now.tables++] = { b.param, table.handle };
+            else
+                fits = false;
+        }
+        const TableStart ts = TableStartOf(dev, table);
+        if (ts) read_as_bound[n++] = HeapKey{ ts.heap, ts.base + b.offset };
+    }
+    now.frame = g_frame_id;
+    {
+        std::lock_guard l(stamped_mutex_);
+        stamped_.Begin(now.frame);
+        for (const SectionPsSlot& s : out.slots)
+            if (const uint64_t* const view = stamped_.Find({ s.heap, s.slot }); view && *view != s.src.ptr)
+                out.shared = true;
+        for (size_t i = 0; i < n; ++i) stamped_.Get(read_as_bound[i], kReadAsBound);
+    }
+    t_noted = fits ? now : Noted{};
+}
+
 SectionPsStamps SectionPsStamper::Plan(
-    command_list* cmd_list, uint32_t gen0, const std::vector<uint32_t>& this_gen, int dm, int comp)
+    command_list* cmd_list, uint32_t gen0, const PortHooks::ThisWrites& by_this, int dm, int comp)
 {
     SectionPsStamps out;
     out.dm = dm;
     out.comp = comp;
     if (!g_draw_toggles.ps_slot_stamp || g_tex_toggles.disable || !g_addon.d3d12_device || !cmd_list) return out;
     const MigotoPort::PipeState& st = MigotoPort::State();
-    const int si = MigotoPort::StageIndex('p');
-    bool any = false;
-    for (unsigned r = 0; r < MigotoPort::kMaxSRV && !any; ++r) any = MigotoPort::SetSince(st.srv_gen[si][r], gen0);
+    const bool any = MigotoPort::SetSince(st.srv_stage_gen[MigotoPort::StageIndex('p')], gen0);
     device* dev = cmd_list->get_device();
     const uint64_t layh = g_command_lists.GfxLayout(cmd_list);
-    static_assert(MigotoPort::kMaxSRV == RegisterFileWidth(TargetClass::ShaderResource),
-        "PipeState and the register map disagree on the SRV file width");
-    RegBind t_ps[MigotoPort::kMaxSRV];
-    if (!g_layouts.WithRegMap(layh, [&](const LayoutRegMap& m) { m.t_ps.CopyTo(t_ps, MigotoPort::kMaxSRV); })) {
+    const CmdState& gs = g_command_lists.Gfx(cmd_list);
+    const uint64_t reads = g_pipelines.PsReadMask(gs.gfx_pso);
+    if (!any && !reads) return out;
+    if (!g_layouts.WithRegMap(layh, [&](const LayoutRegMap& m) {
+            if (any) PlanStamps(out, dev, gs.root, m.t_ps, gs.gfx_pso, layh, gen0, by_this);
+            if (reads || !out.slots.empty()) NoteReads(out, dev, gs, m.t_ps, layh, reads);
+        })) {
         if (any && g_debug && DiagOnce("PS-SLOT-NOMAP", (int)(layh ^ (layh >> 32))))
             logger::write(
                 "PS-SLOT-STAMP mod=%d comp=%d: no register map for layout %llx -- the section's ps-tN not applied", dm,
                 comp, (unsigned long long)layh);
         return out;
-    }
-    const CmdState& gs = g_command_lists.Gfx(cmd_list);
-    if (any) PlanStamps(out, dev, gs.root, t_ps, gs.gfx_pso, layh, gen0, this_gen);
-    std::vector<HeapKey> read_as_bound;
-    const uint64_t reads = g_pipelines.PsReadMask(gs.gfx_pso);
-    for (unsigned r = 0; r < 64; ++r) {
-        if (!((reads >> r) & 1u)) continue;
-        if (std::any_of(out.slots.begin(), out.slots.end(), [r](const SectionPsSlot& s) { return s.reg == r; }))
-            continue;
-        const RegBind& b = t_ps[r];
-        if (b.param == 0xFF || b.param >= 64 || !b.is_table) continue;
-        const TableStart ts = TableStartOf(dev, gs.root[b.param].table);
-        if (ts) read_as_bound.push_back(HeapKey{ ts.heap, ts.base + b.offset });
-    }
-    {
-        std::lock_guard l(stamped_mutex_);
-        ForThisFrame();
-        for (const SectionPsSlot& s : out.slots) {
-            auto it = stamped_.find({ s.heap, s.slot });
-            if (it != stamped_.end() && it->second.src != s.src.ptr) out.shared = true;
-        }
-        for (const HeapKey& k : read_as_bound) stamped_.emplace(k, StampedSlot{ kReadAsBound, g_frame_id });
     }
     if (out.shared && g_debug && DiagOnce("PS-SLOT-SHARED", CompKey(dm, comp)))
         logger::write(
@@ -183,14 +213,14 @@ void SectionPsStamper::StampInPlace(const SectionPsStamps& stamps)
     const int comp = stamps.comp;
     const UINT inc = g_addon.d3d12_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     std::lock_guard<std::mutex> l(stamped_mutex_);
-    ForThisFrame();
+    stamped_.Begin(g_frame_id);
     for (const SectionPsSlot& s : stamps.slots) {
         ID3D12DescriptorHeap* heap = reinterpret_cast<ID3D12DescriptorHeap*>(s.heap);
         const D3D12_CPU_DESCRIPTOR_HANDLE dst{ heap->GetCPUDescriptorHandleForHeapStart().ptr + (SIZE_T)s.slot * inc };
         g_addon.d3d12_device->CopyDescriptorsSimple(1, dst, s.src, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         if (s.res) g_descriptors.SetSwapped({ s.heap, s.slot }, s.res); // the frame dump publishes what the GPU reads
         if (s.stored) g_stamps.StampedStoreTexture(s.heap, s.slot, s.res);
-        stamped_[{ s.heap, s.slot }] = StampedSlot{ s.src.ptr, g_frame_id };
+        stamped_.Get({ s.heap, s.slot }, s.src.ptr) = s.src.ptr;
         g_draw_stats.ps_slot_stamp_count.fetch_add(1, std::memory_order_relaxed);
         if (g_debug &&
             DiagChanged("PS-SLOT-STAMP", CompKey(dm, comp) * 128 + (int)s.reg, (unsigned long long)s.src.ptr))
@@ -202,6 +232,7 @@ void SectionPsStamper::StampInPlace(const SectionPsStamps& stamps)
 
 void SectionPsStamps::QueueForShadow() const
 {
+    if (slots.empty()) return;
     std::vector<ShadowSlotOvr> extra;
     extra.reserve(slots.size());
     for (const SectionPsSlot& s : slots) extra.push_back(ShadowSlotOvr{ s.param, s.offset, s.src });

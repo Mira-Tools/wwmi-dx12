@@ -19,6 +19,7 @@
 #include "../core/fold_case.h"
 
 #include <algorithm>
+#include <bit>
 #include <atomic>
 #include <cfloat>
 #include <cstdio>
@@ -101,7 +102,26 @@ struct SkIndex {
     std::unordered_map<unsigned, std::vector<uint32_t>> by_hash; // hash -> row indices
     std::unordered_set<unsigned> callback_hashes;
     std::unordered_map<uint32_t, std::vector<ShapeKeySet>> sets_by_ns; // ns_id -> one per callback hash
+    // The hashes alone, each at its own place or right behind, as a draw asks for several that most often are none of
+    // these. Two to four places for each; 0 = free.
+    std::vector<unsigned> named;
+    bool names_zero = false;
 
+    void FillNamed()
+    {
+        named.assign(std::bit_ceil(by_hash.size() * 2 + 2), 0);
+        for (const auto& [hash, in] : by_hash) {
+            names_zero |= !hash;
+            if (hash) named[PlaceOf(hash)] = hash;
+        }
+    }
+    bool Names(unsigned hash) const { return hash ? named[PlaceOf(hash)] == hash : names_zero; }
+    size_t PlaceOf(unsigned hash) const
+    {
+        size_t i = hash * 0x9E3779B1u >> 7;
+        while (named[i &= named.size() - 1] && named[i] != hash) ++i;
+        return i;
+    }
     uint32_t FindNs(const wchar_t* want) const
     {
         auto it = ns_by_name.find(want);
@@ -186,6 +206,7 @@ static void RebuildShapeKeyIndex()
         sets.push_back({ c.hash, scale });
         ++n_sets;
     }
+    ix->FillNamed();
     g_sk_index.Publish(ix);
     logger::write("PORT: shapekey section index rebuilt: %zu sections, %zu namespaces, %zu hashes, "
                   "%zu callback hashes, %zu shapekey sets in %zu namespaces",
@@ -195,7 +216,7 @@ static void RebuildShapeKeyIndex()
 bool TextureOverrideHashKnown(uint32_t h)
 {
     const SkIndex* ix = g_sk_index.Get();
-    return !ix || ix->by_hash.find(h) != ix->by_hash.end();
+    return !ix || ix->Names(h);
 }
 
 void RebuildParseSnapshots()
@@ -435,9 +456,17 @@ bool ShaderRegexGroupLoaded(const wchar_t* ns, const wchar_t* group)
 {
     if (!g_loaded || !ns || !group) return false;
     std::lock_guard<EngineMutex> engine_lk(EngineLock());
+    static struct {
+        const wchar_t* ns;
+        const wchar_t* group;
+        unsigned gen;
+        bool loaded;
+    } s_asked{}; // every draw of a Mod asks for the same group, by the same two constants
+    if (s_asked.ns == ns && s_asked.group == group && s_asked.gen == g_generation) return s_asked.loaded;
     std::lock_guard<std::mutex> l(g_regex_links.mtx);
     g_regex_links.ForReload();
-    return g_regex_links.loaded.count(GroupId(ns, group)) != 0;
+    s_asked = { ns, group, g_generation, g_regex_links.loaded.count(GroupId(ns, group)) != 0 };
+    return s_asked.loaded;
 }
 
 bool ShaderRegexLinked(uint64_t ini_hash)
