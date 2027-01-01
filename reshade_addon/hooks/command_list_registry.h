@@ -126,6 +126,7 @@ struct CmdState {
     VertexBind vb[16];
     IndexBind ib;
     BoundShaders shaders;
+    bool skinned = false; // the bound graphics pipeline takes bone indices per vertex
     uint64_t gfx_pso = 0; // currently-bound graphics PSO (reshade pipeline handle == ID3D12PipelineState*)
     uint64_t gfx_set = 0; // what is actually set in its place (the UID-cut or decensor variant); 0 = gfx_pso itself
     uint64_t gfx_restore() const { return gfx_set ? gfx_set : gfx_pso; }

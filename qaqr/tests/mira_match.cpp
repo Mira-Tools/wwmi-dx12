@@ -78,6 +78,7 @@ struct Mesh {
         CmdState& st = g_command_lists.Gfx(list);
         st = {};
         st.gfx_pso = kPso;
+        st.skinned = true;
         const int slots[3] = { 0, 1, 4 };
         for (int i = 0; i < 3; ++i) {
             VertexBind& b = st.vb[slots[i]];

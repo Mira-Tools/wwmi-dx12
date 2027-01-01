@@ -24,7 +24,7 @@ namespace MiraDx12 {
 
 using MiraPort::Segment;
 
-std::atomic<uint32_t> g_open_meshes{ 0 };
+std::atomic<uint64_t> g_open_meshes{ 0 };
 
 namespace {
 struct Mesh {
@@ -55,11 +55,19 @@ bool Fits(uint64_t vb, const Mesh& m, uint32_t vertices)
     return vertices && m.next_stream == vb + (((uint64_t)vertices * m.stride + 255) & ~255ull);
 }
 
+uint64_t OpenBit(uint64_t vb)
+{
+    return 1ull << (vb * 0x9E3779B97F4A7C15ull >> 58);
+}
+
 void Close(Mesh& m)
 {
     if (!m.open) return;
     m.open = false;
-    g_open_meshes.fetch_sub(1, std::memory_order_relaxed);
+    uint64_t open = 0;
+    for (const auto& [vb, mesh] : g_meshes)
+        if (mesh.open) open |= OpenBit(vb);
+    g_open_meshes.store(open, std::memory_order_relaxed);
 }
 
 void OnReach(uint64_t vb, uint32_t reach, uint32_t vertices)
@@ -99,7 +107,7 @@ uint32_t VerticesOf(uint64_t vb, Mesh& m, const CmdState& st, Segment s)
     }
     if (!m.open && m.read != m.reach) {
         m.open = true;
-        g_open_meshes.fetch_add(1, std::memory_order_relaxed);
+        g_open_meshes.fetch_or(OpenBit(vb), std::memory_order_relaxed);
     }
     if (m.open && m.read != m.reach && g_frame_id - m.grown >= kSettled) {
         m.read = m.reach;
@@ -133,10 +141,11 @@ void NoteMeshDraw(reshade::api::command_list* cmd_list, uint32_t index_count, ui
     const uint64_t vb = st.vb[0].va;
     const Segment segment{ first_index, index_count };
     const void* const buffer = reinterpret_cast<const void*>(vb);
-    if (!vb || !st.ib.va || !st.ib.res || !st.vb[0].res || !st.vb[0].stride) return;
+    if (!vb || !st.ib.va || !st.vb[0].stride) return;
     const unsigned start = MiraPort::MatchStarts();
     const bool wanted = MiraPort::Wanted(segment, buffer);
-    if (!wanted && !g_open_meshes.load(std::memory_order_relaxed)) return;
+    if (!wanted && !(g_open_meshes.load(std::memory_order_relaxed) & OpenBit(vb))) return;
+    if (!st.ib.res || !st.vb[0].res) return;
     MeshReader::Indices ib{ st.ib.res, st.ib.va, st.ib.index_bytes ? st.ib.index_bytes : 2u };
     uint32_t vertices = 0;
     uint32_t reach = 0;
@@ -144,7 +153,6 @@ void NoteMeshDraw(reshade::api::command_list* cmd_list, uint32_t index_count, ui
         std::lock_guard l(g_mutex);
         auto i = g_meshes.find(vb);
         if (!wanted && (i == g_meshes.end() || !i->second.open)) return;
-        if (!g_pipelines.Skinned(st.gfx_pso)) return;
         if (i == g_meshes.end()) {
             if (g_meshes.size() >= kMostMeshes) return;
             i = g_meshes.try_emplace(vb).first;

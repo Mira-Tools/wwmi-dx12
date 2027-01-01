@@ -55,7 +55,8 @@ enum class LampRead : uint8_t { None, All, One };
 class PipelineRegistry {
 public:
     // The shader hashes of a PSO (vs or cs, ps, gs; 0 = none), read without a lock -- the bind hook's path.
-    bool BoundHashes(uint64_t pso, uint64_t* vs_or_cs, uint64_t* ps, uint64_t* gs); // true: a compute pipeline
+    // True: a compute pipeline. `skinned` as Skinned() says.
+    bool BoundHashes(uint64_t pso, uint64_t* vs_or_cs, uint64_t* ps, uint64_t* gs, bool* skinned = nullptr);
     // The PSO's decensor-only variant, lock-free; 0 = none (yet), or its pixel shader has not drawn a character.
     // The first ask queues the build.
     uint64_t DecensorVariant(reshade::api::device* dev, uint64_t pso);

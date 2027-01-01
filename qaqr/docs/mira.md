@@ -47,6 +47,7 @@ Most sections on Direct3D 12 do not run through the engine's `checktextureoverri
 
 The rules that decide when a mesh goes by a new hash are the engine's (`MatchRules.*`, `qaqr/docs/match.md` there). `match_draws.cpp` feeds them the game's draws instead of the engine's checks, whose stand-in buffers have made-up hashes:
 
+* Only draws with a skinned pipeline are looked at, which the bind of the pipeline notes (`CmdState::skinned`). For the rest it is one test.
 * The hash is the one Direct3D 11 would give, over all vertices of the mesh. Draws go by an address in a pool, so the number of vertices comes from the shape key stream bound along, or from every index the mesh's draws use, if that many vertices fill the room up to the next stream. A mesh for which neither works is left alone.
 * Index and blend streams are copied in the add-on's own list at present and read once the card is done with it (`mesh_reader.cpp`). Nobody waits, one copy is under way at a time, and its memory is given back afterwards.
 * The constants of the shape key loader are read where the dispatch is recorded: the game has written them to an upload heap by then.

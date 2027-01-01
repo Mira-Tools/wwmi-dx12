@@ -22,11 +22,13 @@ void on_bind_pipeline(command_list* cmd_list, pipeline_stage type, pipeline pipe
     uint64_t vc = 0;
     uint64_t ps = 0;
     uint64_t gs = 0;
-    const bool compute = g_pipelines.BoundHashes(pipeline.handle, &vc, &ps, &gs); // lock-free
+    bool skinned = false;
+    const bool compute = g_pipelines.BoundHashes(pipeline.handle, &vc, &ps, &gs, &skinned); // lock-free
     const bool ray_tracing = type == pipeline_stage::all_ray_tracing;
     CmdState& st = g_command_lists.Gfx(cmd_list);
     if ((uint32_t)(type & pipeline_stage::vertex_shader) != 0) {
         st.shaders.vs = vc;
+        st.skinned = skinned;
         // Track the bound graphics PSO so the custom-material path can derive a blend variant of it.
         st.gfx_pso = pipeline.handle;
         st.gfx_set = 0;

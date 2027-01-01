@@ -7,6 +7,7 @@
 #include <d3d12.h>
 #include <reshade.hpp>
 #include "engine/match_port.h"
+#include "../hooks/command_list_registry.h"
 
 struct SkU0Ident;
 struct RootCbvBind;
@@ -36,7 +37,7 @@ inline bool Hidden()
 bool NotePlaced(uint64_t heap, uint32_t slot, ID3D12Resource* res);
 
 // ---- match_draws.cpp: the meshes of scripts found again after a game update (Mira/Match.h) ----
-extern std::atomic<uint32_t> g_open_meshes; // every draw is wanted while there is one
+extern std::atomic<uint64_t> g_open_meshes; // every draw of these is wanted: a bit for the address of each, 0 = none
 void NoteMeshDraw(
     reshade::api::command_list* cmd_list, uint32_t index_count, uint32_t first_index, int32_t base_vertex);
 // A dispatch of the game's shape key loader, its output buffer resolved.
@@ -92,7 +93,7 @@ inline void BeforeDrawIndexed(
     if (watch & kWatchCamera) LookAtConstants(cmd_list, false);
     if (watch & kWatchStage) StageDraw(cmd_list, index_count, first_index, base_vertex);
     const Mira::Match::Filter& wanted = Mira::Match::filter;
-    if ((watch & kWatchMeshes) && wanted.watching() &&
+    if ((watch & kWatchMeshes) && wanted.watching() && g_command_lists.Gfx(cmd_list).skinned &&
         (wanted.passes({ first_index, index_count }) || wanted.followed.load(std::memory_order_relaxed) ||
             g_open_meshes.load(std::memory_order_relaxed)))
         NoteMeshDraw(cmd_list, index_count, first_index, base_vertex);

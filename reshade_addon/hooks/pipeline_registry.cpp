@@ -79,10 +79,11 @@ bool PipelineRegistry::CharacterPs(Slot* s, uint64_t ps)
     return s->chr.load(std::memory_order_acquire);
 }
 
-bool PipelineRegistry::BoundHashes(uint64_t pso, uint64_t* vs_or_cs, uint64_t* ps, uint64_t* gs)
+bool PipelineRegistry::BoundHashes(uint64_t pso, uint64_t* vs_or_cs, uint64_t* ps, uint64_t* gs, bool* skinned)
 {
     *vs_or_cs = *ps = *gs = 0;
     const Slot* s = slots_.Find(pso);
+    if (skinned) *skinned = s && s->bones.load(std::memory_order_acquire);
     if (!s) return false;
     *vs_or_cs = s->vc.load(std::memory_order_acquire);
     *ps = s->ps.load(std::memory_order_acquire);
