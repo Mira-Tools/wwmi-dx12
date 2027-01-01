@@ -1,3 +1,4 @@
+# DirectX11\Mira comes along as a whole, see WwmiMira in migoto_engine.vcxproj.
 DirectX11\BindHazards.cpp
 DirectX11\BindHazards.h
 DirectX11\CommandList.cpp

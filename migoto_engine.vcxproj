@@ -68,12 +68,48 @@
     </ClCompile>
   </ItemDefinitionGroup>
 
+  <!-- The engine's Mira folder as a whole: a file added there needs no entry here. Its files know neither the device
+       nor the context of Direct3D 11, but for those named ...11, which hook them: their work is done in
+       reshade_addon\mira. Its subfolders are libraries of their own in plain C++, which do not know the engine either
+       and do without what it is compiled with. -->
+  <ItemGroup Label="Mira: the modules shared with the Direct3D 11 runtime">
+    <WwmiMiraSkip Include="$(WwmiRefDir)\DirectX11\Mira\**\*11.*" />
+    <WwmiMira Include="$(WwmiRefDir)\DirectX11\Mira\**\*" Exclude="@(WwmiMiraSkip)">
+      <Folder>%(RecursiveDir)</Folder>
+    </WwmiMira>
+    <WwmiMiraCpp Include="$(WwmiRefDir)\DirectX11\Mira\*.cpp" Exclude="@(WwmiMiraSkip)" />
+    <WwmiMiraLib Include="$(WwmiRefDir)\DirectX11\Mira\**\*.cpp" Exclude="@(WwmiMiraSkip);$(WwmiRefDir)\DirectX11\Mira\*.cpp">
+      <Folder>%(RecursiveDir)</Folder>
+    </WwmiMiraLib>
+    <ClCompile Include="@(WwmiMiraCpp->'$(WwmiPristineDir)\Mira\%(Filename)%(Extension)')">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <ObjectFileName>$(IntDir)Mira\</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="@(WwmiMiraLib->'$(WwmiPristineDir)\Mira\%(Folder)%(Filename)%(Extension)')">
+      <ForcedIncludeFiles />
+      <PreprocessorDefinitions>NDEBUG;UNICODE;_UNICODE;NOMINMAX</PreprocessorDefinitions>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <ConformanceMode>true</ConformanceMode>
+      <AdditionalOptions>/utf-8 "/d1trimfile:$(WwmiRoot)\"</AdditionalOptions>
+      <ObjectFileName>$(IntDir)Mira\%(Folder)</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="reshade_addon\mira\engine\*.cpp">
+      <ObjectFileName>$(IntDir)Mira\engine\</ObjectFileName>
+    </ClCompile>
+  </ItemGroup>
+
   <Target Name="WwmiPristineSources" BeforeTargets="ClCompile">
     <Copy SkipUnchangedFiles="true" SourceFiles="$(WwmiRoot)third_party\pcre2\src\config.h.generic;$(WwmiRoot)third_party\pcre2\src\pcre2.h.generic;$(WwmiRoot)third_party\pcre2\src\pcre2_chartables.c.dist" DestinationFiles="$(WwmiPcre2Dir)\config.h;$(WwmiPcre2Dir)\pcre2.h;$(WwmiPcre2Dir)\pcre2_chartables.c" />
     <ReadLinesFromFile File="$(WwmiRoot)reshade_addon\migoto\PRISTINE.txt">
       <Output TaskParameter="Lines" ItemName="WwmiPristineLine" />
     </ReadLinesFromFile>
     <Copy SkipUnchangedFiles="true" SourceFiles="$(WwmiRefDir)\%(WwmiPristineLine.Identity)" DestinationFolder="$(WwmiPristineDir)" Condition="!$([System.String]::Copy('%(WwmiPristineLine.Identity)').StartsWith('#'))" />
+    <Copy SkipUnchangedFiles="true" SourceFiles="@(WwmiMira)" DestinationFiles="@(WwmiMira->'$(WwmiPristineDir)\Mira\%(Folder)%(Filename)%(Extension)')" />
+    <ItemGroup>
+      <_WwmiMiraGone Include="$(WwmiPristineDir)\Mira\**\*" Exclude="@(WwmiMira->'$(WwmiPristineDir)\Mira\%(Folder)%(Filename)%(Extension)')" />
+    </ItemGroup>
+    <Delete Files="@(_WwmiMiraGone)" />
     <Exec Command="git -C &quot;$(WwmiRefDir)&quot; describe --tags --match v[0-9]* --abbrev=0" ConsoleToMSBuild="true" StandardOutputImportance="low" StandardErrorImportance="low" IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true">
       <Output TaskParameter="ConsoleOutput" PropertyName="WwmiRefTag" />
     </Exec>

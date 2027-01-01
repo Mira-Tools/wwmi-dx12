@@ -198,6 +198,12 @@ exit /b 0</Command>
     <ClCompile Include="reshade_addon\mods\ib_hash.cpp" />
     <ClCompile Include="reshade_addon\instrumentation\crash_handler.cpp" />
   </ItemGroup>
+  <ItemGroup Label="Mira: the modules shared with the Direct3D 11 runtime, on Direct3D 12">
+    <ClCompile Include="reshade_addon\mira\*.cpp">
+      <ObjectFileName>$(IntDir)mira_%(Filename).obj</ObjectFileName>
+      <PreprocessorDefinitions>NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemGroup>
   <ItemGroup Label="RT stub" Condition="'$(WwmiRT)' == '0'">
     <ClCompile Include="reshade_addon\rt\rt_stub.cpp" />
   </ItemGroup>
