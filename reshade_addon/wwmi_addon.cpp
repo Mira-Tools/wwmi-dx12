@@ -55,6 +55,7 @@
 #include "migoto/dx12_bridge.h"
 #include "migoto/dx12_pipeline.h"
 #include "mods/buffer_relocation.h"
+#include "mods/mod_buffers.h"
 #include "textures/mod_texture_store.h"
 #include "mods/mod_set.h"
 
@@ -90,6 +91,7 @@ static void StopWorkers()
     g_tex_defer.Stop();
     g_tex_gc.Stop();
     g_tex_replace.Stop();
+    g_mod_buffers.Stop();
 }
 
 static void on_destroy_device(device*)

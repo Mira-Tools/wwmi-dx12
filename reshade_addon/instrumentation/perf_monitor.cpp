@@ -12,6 +12,7 @@
 #include "../shapekeys/sk_toggles.h"
 #include "../textures/tex_gc.h"
 #include "../textures/mod_texture_store.h"
+#include "../mods/mod_buffers.h"
 #include "../mods/mod_registry.h"
 #include "../mods/mod_set.h"
 #include "../core/utils.h"
@@ -495,6 +496,9 @@ void PerfMonitor::WriteReport(FILE* f, double seconds) const
 #endif
     std::fprintf(f, "  A23 Texture filters: %s\n", OnOff(g_tex_toggles.dhash_filters));
     std::fprintf(f, "  A24 Background work at low priority: %s\n", OnOff(g_settings.workers_low_priority));
+    const ModBuffers::Totals mesh = g_mod_buffers.Now();
+    std::fprintf(f, "      Mod meshes in memory: %u (%.0f MB); loaded %u times, let go %u times\n", mesh.units,
+        (double)mesh.bytes / kMiB, mesh.loads, mesh.let_go);
     {
         const TexGc::Reading& vr = g_tex_gc.Now();
         if (vr.valid) {

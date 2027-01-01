@@ -8,6 +8,7 @@
 #include "wwmi_mod.h" // WwmiMod::Mod -- GeoMod
 #include "../core/frame_clock.h" // FrameCounter -- GeoMod; g_frame_id -- ClaimAge
 #include "../core/ns_hash.h"
+#include "../migoto/port_api.h" // HeldBuffer
 
 // ONE LOADED CHARACTER MOD, shared by the hook modules.
 struct GeoMod {
@@ -22,6 +23,8 @@ struct GeoMod {
     float det_at_keys = 0.f; // $object_detected sampled at key-poll time, before [Present]'s post pass clears it
     bool geom_enabled = true; // $mod_enabled sampled after [Present]'s post pass; what GeomEnabled answers
     bool reads_ps_cb = false; // a line of its inis reads ps-cbN (`= ref ps-cb4`): A4 pushes the decensored copy
+    std::atomic<uint8_t> buffers{ 0 }; // ModBuffers::State: whether the buffers it ships are loaded
+    std::vector<PortApi::HeldBuffer> held; // those, while they are; the present thread's and the set's destructor's
     // this unit's share of the heartbeat's sect= / skip= / replaced=
     FrameCounter sect_runs;
     FrameCounter skip_orig;

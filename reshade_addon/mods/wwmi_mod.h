@@ -61,7 +61,9 @@ std::unordered_map<std::wstring, NsEntries> GroupByNamespace();
 int ReadMod(const std::wstring& ns, const std::unordered_map<std::wstring, NsEntries>& groups, Mod& out);
 int ReadComponentsFromEngine(const std::wstring& ns, Mod& out);
 
-int LoadResources(Mod& m, std::vector<PortApi::HeldBuffer>& held);
+// The mod's buffers made by their engine, each held; their bytes.
+uint64_t LoadResources(Mod& m, std::vector<PortApi::HeldBuffer>& held);
+bool IsBufferFile(const std::wstring& filename); // a .buf
 
 // Convenience: find a loaded resource by name (case-insensitive), or nullptr.
 const Resource* Find(const Mod& m, const wchar_t* name);

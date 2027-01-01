@@ -23,6 +23,7 @@
 #include "../mods/port_section.h"
 #include "../shapekeys/sk_toggles.h"
 #include "../mods/ib_hash.h"
+#include "../mods/mod_buffers.h"
 #include "../rabbitfx/decensor_rest.h"
 #include "../addon/addon.h"
 #include "../mods/mod_set.h"
@@ -560,7 +561,11 @@ std::optional<bool> ClaimDraw(DrawContext& ctx)
                 const WwmiMod::Component* wcc = Mods().Comp(md, ci);
                 if (wcc && wcc->ib_hash) g_recognition.NoteClaimedIbHash(wcc->ib_hash);
             }
-            if ((is_mod_char || char_vb || char_ibset) && (g_draw_toggles.wcl_draw || Mods().GeomEnabled(md))) {
+            const bool ours =
+                (is_mod_char || char_vb || char_ibset) && (g_draw_toggles.wcl_draw || Mods().GeomEnabled(md));
+            if (ours && !g_mod_buffers.Ready(Mods().At(md), md)) {
+                HoldClaimedDraw(da, Comps().At(mc_slot));
+            } else if (ours) {
                 dc.mc = &Comps().At(mc_slot);
                 if (g_settings.decensor) g_pipelines.NoteCharacterDraw(g_command_lists.Gfx(cmd_list).gfx_pso);
 #ifdef WWMI_DEBUG

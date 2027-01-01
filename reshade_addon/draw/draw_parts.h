@@ -61,5 +61,7 @@ void GameBackBuffer(PortApi::DrawListScope& scope, reshade::api::command_list* c
 void RestoreOverrideDraw(void* user);
 // The game's own descriptors back in every stamped slot of this draw's tables; how many (draw_texswap.cpp).
 unsigned UnstampClaimedTextures(const DrawArgs& da);
+// The draw is this mod's and its buffers are not loaded yet: the mod is told, the game's draw stays (draw_texswap.cpp).
+void HoldClaimedDraw(const DrawArgs& da, const MergedComp& mc);
 // The claimed draw replaced by the mod's geometry; the hook's return value (draw_inject.cpp).
 bool InjectClaimedDraw(DrawContext& ctx);

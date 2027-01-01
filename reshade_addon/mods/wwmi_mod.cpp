@@ -23,8 +23,14 @@ static std::wstring lower(std::wstring s)
     return s;
 }
 
-int LoadResources(Mod& m, std::vector<PortApi::HeldBuffer>& held)
+bool IsBufferFile(const std::wstring& filename)
 {
+    return filename.size() >= 4 && _wcsicmp(filename.c_str() + filename.size() - 4, L".buf") == 0;
+}
+
+uint64_t LoadResources(Mod& m, std::vector<PortApi::HeldBuffer>& held)
+{
+    uint64_t bytes = 0;
     int n = 0;
     int missing = 0;
     for (auto& r : m.resources) {
@@ -34,8 +40,7 @@ int LoadResources(Mod& m, std::vector<PortApi::HeldBuffer>& held)
         if (r.fq.empty()) continue;
         PortApi::BufferResourceInfo bi;
         if (!PortApi::GetBufferResource(r.fq.c_str(), &bi) || !bi.dx12) {
-            const size_t dot = r.filename.find_last_of(L'.');
-            if (dot != std::wstring::npos && _wcsicmp(r.filename.c_str() + dot, L".buf") == 0) ++missing;
+            if (IsBufferFile(r.filename)) ++missing;
             continue;
         }
         void* wrapper = PortApi::AcquireBufferObject(r.fq.c_str());
@@ -44,15 +49,16 @@ int LoadResources(Mod& m, std::vector<PortApi::HeldBuffer>& held)
         r.gpu_va = bi.gpu_va;
         r.size = bi.byte_width;
         r.stride = bi.stride;
+        bytes += bi.byte_width;
         ++n;
     }
     logger::write("WwmiMod: adopted %d buffer(s) from their engine%s", n,
         missing ? " (some file resources had no DX12 buffer -- see below)" : "");
     if (missing)
         for (const auto& r : m.resources)
-            if (!r.res && r.filename.size() >= 4 && _wcsicmp(r.filename.c_str() + r.filename.size() - 4, L".buf") == 0)
+            if (!r.res && IsBufferFile(r.filename))
                 logger::write("  no DX12 buffer for %ls ('%ls')", r.name.c_str(), r.filename.c_str());
-    return n;
+    return bytes;
 }
 
 const Resource* Find(const Mod& m, const wchar_t* name)

@@ -359,6 +359,13 @@ void StampClaimedTextures(DrawContext& ctx)
     }
 }
 
+void HoldClaimedDraw(const DrawArgs& da, const MergedComp& mc)
+{
+    NoteClaimedMod(mc.mod_id);
+    for (const int s : mc.with) NoteClaimedMod(Comps().At(s).mod_id);
+    UnstampClaimedTextures(da);
+}
+
 unsigned UnstampClaimedTextures(const DrawArgs& da)
 {
     reshade::api::command_list* const cmd_list = da.cmd_list;

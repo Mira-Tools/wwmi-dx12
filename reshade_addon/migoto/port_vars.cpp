@@ -602,6 +602,35 @@ bool EvictTexture(const wchar_t* fq_name, ID3D11Resource* was)
     return true;
 }
 
+size_t EvictBuffers(const std::vector<std::wstring>& fq_names)
+{
+    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    if (!g_loaded) return 0;
+    std::unordered_map<ID3D11Resource*, ID3D11Resource*> old_to_none;
+    for (const std::wstring& fq : fq_names) {
+        const auto it = customResources.find(fq);
+        if (it == customResources.end()) continue;
+        CustomResource& r = it->second;
+        // One a list writes into, or a pool deals out, holds more than its file.
+        if (!r.resource || !r.substantiated || r.filename.empty() || r.written_by_command_list || r.pool ||
+            r.pool_index != -2)
+            continue;
+        const MigotoPort::WrapResource* const wr = MigotoPort::AsWrapResource(r.resource);
+        if (!wr || wr->dim != D3D11_RESOURCE_DIMENSION_BUFFER) continue;
+        old_to_none.emplace(r.resource, nullptr);
+        r.resource->Release();
+        r.resource = nullptr;
+        if (r.view) {
+            r.view->Release();
+            r.view = nullptr;
+        }
+        r.is_null = true;
+        r.substantiated = false;
+    }
+    ReleaseOldTextures(old_to_none);
+    return old_to_none.size();
+}
+
 void ForEachCustomResource(void (*cb)(const wchar_t*, const wchar_t*, int, bool, ID3D12Resource*, void*), void* user,
     bool (*want)(ID3D12Resource*, void*))
 {

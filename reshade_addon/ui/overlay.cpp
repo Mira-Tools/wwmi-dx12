@@ -29,6 +29,7 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include "../mods/mod_buffers.h"
 #include "../mods/mod_set.h"
 #include "../draw/draw_sectex.h"
 #include "../rabbitfx/weather_follow.h"
@@ -517,6 +518,9 @@ bool OverlayPanel::DrawMaster()
         }
         if (clear_requested_) ImGui::TextColored({ 1, 1, 0, 1 }, "Caches clear at the next launch.");
     }
+    if (const ModBuffers::Totals t = g_mod_buffers.Now(); t.loads)
+        ImGui::Text("  Mod meshes in memory: %u (%.0f MB); loaded %u times, let go %u times", t.units,
+            (double)t.bytes / kMiB, t.loads, t.let_go);
     ImGui::SeparatorText("Beta features");
     ImGui::Indent();
     if (NCheckbox("A48", "Local character lighting", &g_settings.char_lights))

@@ -36,6 +36,7 @@
 #include "../instrumentation/profiler.h"
 #include "../instrumentation/perf_monitor.h"
 #include "../mods/buffer_relocation.h"
+#include "../mods/mod_buffers.h"
 #include "../mods/mod_set.h"
 #include <share.h>
 #include <thread>
@@ -552,6 +553,7 @@ void EngineFrame::Tick(command_queue* queue, swapchain* sc, bool bind_back_buffe
 #ifdef WWMI_DEBUG
         AbTest::OnFrame(g_perf.ReportRunning());
 #endif
+        if (f.cl) g_mod_buffers.Tick(GetTickCount64());
         PresentPasses(f, cp);
         if (f.cl)
             g_skeleton_dump.ChainTick(
@@ -583,7 +585,10 @@ void EngineFrame::Tick(command_queue* queue, swapchain* sc, bool bind_back_buffe
             }
         }
 
-        if (f.cl) SubmitList(f);
+        if (f.cl) {
+            SubmitList(f);
+            g_mod_buffers.Submitted();
+        }
         {
             PROF(PROF_ET_Presence);
             g_presence.Tick();

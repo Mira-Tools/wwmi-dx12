@@ -136,7 +136,6 @@ void ModRegistry::Build()
                 continue;
             }
             if (gm.mod.dir.empty()) gm.mod.dir = dm.dir; // only if their SectionFolder had none
-            WwmiMod::LoadResources(gm.mod, CurrentSet().held);
             if (!gm.mod.forward_map_file.empty()) {
                 std::wstring rel = gm.mod.forward_map_file;
                 for (auto& c : rel)

@@ -6,6 +6,7 @@
 #include "../draw/draw_toggles.h"
 #include "../hooks/command_list_registry.h"
 #include "../migoto/dx12_context_impl.h"
+#include "mod_buffers.h"
 #include "../textures/mod_texture_store.h"
 #include "../textures/tex_defer.h"
 #include <chrono>
@@ -66,7 +67,8 @@ ModSet::~ModSet()
         retired_frame, pinned_by.load(std::memory_order_relaxed));
     PortApi::EngineScope engine;
     states_.clear();
-    for (const PortApi::HeldBuffer& h : held) MigotoPort::ReleaseShimObject(h.wrapper);
+    for (const GeoMod& unit : mods.Units())
+        for (const PortApi::HeldBuffer& h : unit.held) MigotoPort::ReleaseShimObject(h.wrapper);
 }
 
 void ModSet::BuildStates()
@@ -88,9 +90,10 @@ void BuildModSet(void*)
     if (g_draw_toggles.wwmi_geom && g_addon.d3d12_device && !g_addon.wwmi_dir.empty()) set->mods.Build();
     set->BuildStates();
     t_set = prev;
+    g_mod_buffers.CarryOver(*set, g_mod_sets.Current());
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    logger::report("MODSET: built #%u: %zu units, %zu components, %zu buffers, %.0f ms", set->id, set->mods.Count(),
-        set->comps.Count(), set->held.size(), ms);
+    logger::report("MODSET: built #%u: %zu units, %zu components, %.0f ms", set->id, set->mods.Count(),
+        set->comps.Count(), ms);
     logger::report("RELOAD: parse %.0f ms, build %.0f ms, %zu units, set #%u", PortApi::LastParseMs(), ms,
         set->mods.Count(), set->id);
     const uint64_t stamp = GpuStamp();

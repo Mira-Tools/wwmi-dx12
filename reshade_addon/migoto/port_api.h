@@ -516,6 +516,9 @@ size_t BufferInitialData(const wchar_t* fq_name, void* out, size_t cap);
 bool UploadBufferResource(const wchar_t* fq_name, const void* data, size_t bytes);
 
 void* AcquireBufferObject(const wchar_t* fq_name);
+// Those of these [Resource]s that hold what their file filled them with, as before their first load: the next use
+// loads them again. How many.
+size_t EvictBuffers(const std::vector<std::wstring>& fq_names);
 
 void SetParseObserver(void (*after_parse)(void* user), void* user);
 void SetReloadGate(bool (*may_reload)(void* user), void* user);

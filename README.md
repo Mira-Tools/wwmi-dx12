@@ -190,8 +190,7 @@ brings what was already learned in `<Win64>\wwmi_dx12\texture_matches` (`lods.lo
 ## Plans
 
 - **Ray tracing**, next.
-- **Performance** - less CPU work per modded draw, and video-memory management for mod buffers, as the
-  mod texture budget now does for textures.
+- **Performance** - less CPU work per modded draw.
 - **Easier setup** - a streamlined install and a better launcher.
 - **Shared texture matches** - an automatically updated seed of learned texture matches, so mods look
   right on first launch. Sharing a file by hand works already (see Texture matches).

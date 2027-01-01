@@ -35,7 +35,6 @@ public:
     unsigned retired_frame = 0;
     ModRegistry mods;
     ComponentTable comps;
-    std::vector<PortApi::HeldBuffer> held;
 
 private:
     std::vector<std::unique_ptr<SetState>> states_;

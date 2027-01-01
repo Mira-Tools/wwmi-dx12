@@ -35,6 +35,7 @@
 #include "../migoto/dx12_skcap.h"
 #include "../mods/skeleton_dump.h"
 #include "../mods/buffer_relocation.h"
+#include "../mods/mod_buffers.h"
 #include "../mods/mod_set.h"
 #include <array>
 
@@ -608,6 +609,7 @@ bool DrawComponent(DrawContext& ctx, int dm, const WwmiMod::Component* wc)
     PROF(PROF_DI_DrawComp);
     if (dm < 0 || dm >= (int)Mods().Count()) return false;
     if (!g_draw_toggles.wcl_draw || !wc) return false;
+    if (!g_mod_buffers.Ready(Mods().At(dm), dm)) return false; // another mod's part on this draw
     // DI:CompSetup: everything before PortSect; ended right before it (a span, not a block).
     ProfScope _di_compsetup(PROF_DI_CompSetup);
     ProfScope _cs_prep(PROF_CS_Prep);
