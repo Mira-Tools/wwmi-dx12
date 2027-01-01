@@ -58,6 +58,7 @@
 #include "mods/mod_buffers.h"
 #include "textures/mod_texture_store.h"
 #include "mods/mod_set.h"
+#include "mira/mira.h"
 
 extern HINSTANCE migoto_handle;
 
@@ -577,6 +578,7 @@ extern "C" __declspec(dllexport) void AddonUninit(HMODULE addon_module, HMODULE)
     PortApi::SaveSettingsOnExit();
     g_watchdogs.Stop(); // no thread of this DLL may outlive its mapping
     DebugPipe::Shutdown();
+    MiraDx12::Shutdown();
     StopWorkers();
     CrashHandler::Uninstall(); // the process's previous filter comes back before this code is unmapped
     reshade::unregister_addon(addon_module);

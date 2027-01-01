@@ -39,6 +39,7 @@
 #include "../mods/buffer_relocation.h"
 #include "../mods/mod_buffers.h"
 #include "../mods/mod_set.h"
+#include "../mira/mira.h"
 #include <share.h>
 #include <thread>
 
@@ -401,6 +402,7 @@ void EngineFrame::PresentPasses(Frame& f, std::vector<ChainProf>& cp)
     if (g_tex_trace.Armed()) g_tex_trace.Line("present: the [Present] pre pass runs");
 #endif
     PortApi::PresentPre(); // includes key handling and config reload
+    MiraDx12::Step();
     bool on_screen = false;
     const unsigned gen = Mods().ParseGen();
     {

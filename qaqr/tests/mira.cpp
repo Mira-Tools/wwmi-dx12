@@ -1,0 +1,165 @@
+// The modules shared with the Direct3D 11 runtime, in the add-on. Each part is a run of its own: mira.exe <part>.
+#include "mira.h"
+#include "../../reshade_addon/core/log.h"
+#include <chrono>
+#include <dxgi1_6.h>
+
+int failures = 0;
+extern HMODULE migoto_handle;
+
+Gpu::Gpu(bool hardware)
+{
+    ComPtr<IDXGIFactory4> factory;
+    ComPtr<IDXGIAdapter> adapter;
+    REQUIRE(SUCCEEDED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory))));
+    if (!hardware) REQUIRE(SUCCEEDED(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter))));
+    REQUIRE(SUCCEEDED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&device))));
+    const D3D12_COMMAND_QUEUE_DESC qd{};
+    REQUIRE(SUCCEEDED(device->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue))));
+    REQUIRE(SUCCEEDED(device->CreateCommandAllocator(qd.Type, IID_PPV_ARGS(&allocator))));
+    REQUIRE(SUCCEEDED(device->CreateCommandList(0, qd.Type, allocator.Get(), nullptr, IID_PPV_ARGS(&list))));
+    REQUIRE(SUCCEEDED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence))));
+    list->Close();
+}
+
+void Gpu::Begin()
+{
+    REQUIRE(SUCCEEDED(allocator->Reset()) && SUCCEEDED(list->Reset(allocator.Get(), nullptr)));
+}
+
+void Gpu::Submit()
+{
+    REQUIRE(SUCCEEDED(list->Close()));
+    ID3D12CommandList* const lists[] = { list.Get() };
+    queue->ExecuteCommandLists(1, lists);
+    REQUIRE(SUCCEEDED(queue->Signal(fence.Get(), ++value)));
+    REQUIRE(SUCCEEDED(fence->SetEventOnCompletion(value, event)) && WaitForSingleObject(event, 20000) == WAIT_OBJECT_0);
+    REQUIRE(SUCCEEDED(device->GetDeviceRemovedReason()));
+}
+
+ComPtr<ID3D12Resource> Gpu::Buffer(
+    D3D12_HEAP_TYPE heap, uint64_t bytes, D3D12_RESOURCE_STATES state, D3D12_RESOURCE_FLAGS flags)
+{
+    D3D12_HEAP_PROPERTIES hp{};
+    hp.Type = heap;
+    D3D12_RESOURCE_DESC rd{};
+    rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    rd.Width = bytes;
+    rd.Height = rd.DepthOrArraySize = rd.MipLevels = rd.SampleDesc.Count = 1;
+    rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    rd.Flags = flags;
+    ComPtr<ID3D12Resource> out;
+    REQUIRE(SUCCEEDED(
+        device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, state, nullptr, IID_PPV_ARGS(&out))));
+    return out;
+}
+
+ComPtr<ID3D12Resource> Gpu::Filled(const void* data, uint64_t bytes)
+{
+    const auto up = Buffer(D3D12_HEAP_TYPE_UPLOAD, bytes, D3D12_RESOURCE_STATE_GENERIC_READ);
+    const auto out = Buffer(D3D12_HEAP_TYPE_DEFAULT, bytes, D3D12_RESOURCE_STATE_COMMON);
+    void* to = nullptr;
+    REQUIRE(SUCCEEDED(up->Map(0, nullptr, &to)));
+    memcpy(to, data, bytes);
+    up->Unmap(0, nullptr);
+    Begin();
+    list->CopyBufferRegion(out.Get(), 0, up.Get(), 0, bytes);
+    Submit();
+    return out;
+}
+
+std::vector<uint8_t> Gpu::Bytes(ID3D12Resource* res, uint64_t bytes, D3D12_RESOURCE_STATES state)
+{
+    const auto back = Buffer(D3D12_HEAP_TYPE_READBACK, bytes, D3D12_RESOURCE_STATE_COPY_DEST);
+    Begin();
+    D3D12_RESOURCE_BARRIER b{};
+    b.Transition = { res, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, state, D3D12_RESOURCE_STATE_COPY_SOURCE };
+    list->ResourceBarrier(1, &b);
+    list->CopyBufferRegion(back.Get(), 0, res, 0, bytes);
+    std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
+    list->ResourceBarrier(1, &b);
+    Submit();
+    std::vector<uint8_t> out(bytes);
+    void* from = nullptr;
+    REQUIRE(SUCCEEDED(back->Map(0, nullptr, &from)));
+    memcpy(out.data(), from, bytes);
+    back->Unmap(0, nullptr);
+    return out;
+}
+
+FakeDevice::FakeDevice(ID3D12Device* dev)
+    : native(dev)
+{
+    static const void* const s_table[] = { // api_object, then device
+        reinterpret_cast<const void*>(+[](const FakeDevice* self) { return reinterpret_cast<uint64_t>(self->native); }),
+        nullptr, nullptr, reinterpret_cast<const void*>(+[](const FakeDevice*) { return device_api::d3d12; })
+    };
+    table = s_table;
+}
+
+std::filesystem::path Scripts(
+    Gpu& gpu, const char* name, std::initializer_list<std::pair<const char*, std::string_view>> files)
+{
+    namespace fs = std::filesystem;
+    const fs::path root = fs::absolute(fs::path("build_addon/mira-test") / name);
+    fs::remove_all(root);
+    for (const auto& [file, text] : files) {
+        fs::create_directories((root / file).parent_path());
+        std::ofstream(root / file, std::ios::binary) << text;
+    }
+    InitModSets();
+    g_addon.d3d12_device = gpu.device.Get();
+    g_addon.is_dx12 = true;
+    g_addon.wwmi_dir = root.wstring();
+    g_addon.cso_dir = fs::absolute("shaders_cso").wstring();
+    migoto_handle = GetModuleHandleW(nullptr); // for the redirected module path
+    PortApi::SetParseObserver(&BuildModSet, nullptr);
+    PortApi::EnableShaderRegex(false, true);
+    REQUIRE(PortApi::Load(root.c_str()));
+    return root;
+}
+
+std::wstring Section(const wchar_t* ns, const wchar_t* name)
+{
+    wchar_t out[256] = {};
+    CHECK(PortApi::ResolveSection(ns, nullptr, name, out, std::size(out)));
+    return out;
+}
+
+double Frame(Gpu& gpu)
+{
+    const ModSetStepScope set_scope;
+    gpu.Begin();
+    PortApi::SetFrameContext(gpu.device.Get(), gpu.list.Get(), gpu.queue.Get(), 2560, 1440, DXGI_FORMAT_UNKNOWN,
+        DXGI_FORMAT_UNKNOWN, nullptr, D3D12_RESOURCE_STATE_COMMON, nullptr);
+    PortApi::PresentPre();
+    const auto t0 = std::chrono::steady_clock::now();
+    MiraDx12::Step();
+    const double ms = logger::ms_since(t0);
+    PortApi::PresentPost();
+    IbHash::Record(gpu.list.Get());
+    gpu.Submit(); // the game would not wait
+    IbHash::Submitted(gpu.fence.Get(), gpu.value);
+    PortApi::SetFrameContext(gpu.device.Get(), nullptr, gpu.queue.Get(), 2560, 1440, DXGI_FORMAT_UNKNOWN,
+        DXGI_FORMAT_UNKNOWN, nullptr, D3D12_RESOURCE_STATE_COMMON, nullptr);
+    DrainModSets();
+    ++g_frame_id;
+    IbHash::DrainQueue();
+    return ms;
+}
+
+void TestControl();
+
+int main(int argc, char** argv)
+{
+    const std::string_view part = argc > 1 ? argv[1] : "";
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    if (part == "control")
+        TestControl();
+    else
+        return puts("mira.exe control"), 2;
+    printf("%.*s: %s\n", (int)part.size(), part.data(), failures ? "FAILED" : "passed");
+    fflush(stdout);
+    // Worker threads and engine statics of a program that was never meant to end here.
+    TerminateProcess(GetCurrentProcess(), failures ? 1 : 0);
+}

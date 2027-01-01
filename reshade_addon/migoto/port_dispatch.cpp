@@ -465,6 +465,7 @@ bool RunSectionByName(const wchar_t* fq_section, DrawInfo* draw)
     if (draw)
         draw->srv_gen_at_entry = MigotoPort::SrvWriteGen(); // under the lock: nothing of another section's can follow
     if (!g_loaded || !fq_section) return false;
+    if (!G->fix_enabled) return false; // the Mods are hidden
     g_ctx.RestoreInputLayout();
     g_ctx.mDrawPipeline = draw ? draw->pso : 0;
     ProfScope lookup_scope(PL_DI_PsLookup); // name -> section, ended before the list runs
@@ -580,6 +581,7 @@ int DispatchTextureOverride(uint32_t texture_hash, DrawInfo* draw)
     if (!TextureOverrideHashKnown(texture_hash)) return 0; // no section for this hash: nothing to run, no lock
     std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
     if (!g_loaded) return 0;
+    if (!G->fix_enabled) return 0; // the Mods are hidden
 
     DrawCallInfo ci = ToCallInfo(draw);
 

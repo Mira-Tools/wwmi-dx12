@@ -8,11 +8,13 @@
 #include "dispatch_toggles.h"
 #include "../shapekeys/sk_toggles.h"
 #include "../mods/mod_set.h"
+#include "../mira/mira.h"
 
 using namespace reshade::api;
 
 DispatchVerdict RunDispatchOverrides(const DispatchArgs& da, SkU0Ident& ck)
 {
+    if (MiraDx12::Hidden()) return {};
     reshade::api::command_list* const cmd_list = da.cmd_list;
     const uint64_t cs_hash = da.cs_hash;
     const uint32_t group_count_x = da.group_count_x;

@@ -27,6 +27,7 @@
 #include "../hud/outline_hide.h"
 #include "../addon/settings.h"
 #include "../mods/mod_set.h"
+#include "../mira/mira.h"
 #include <algorithm>
 #include <memory>
 #include <mutex>
@@ -156,6 +157,7 @@ bool on_draw_body(command_list* cmd_list, uint32_t vertex_count, uint32_t instan
     vs_hash = g_command_lists.Shaders(cmd_list).vs;
     auto* cl = reinterpret_cast<ID3D12GraphicsCommandList*>(cmd_list->get_native());
     if (!cl) return false;
+    if (MiraDx12::Hidden()) return false;
 
     MigotoPort::FrameAnalysisDrawScope fa_scope;
     const GameComputeScope game_compute(cmd_list, cl);
@@ -184,6 +186,7 @@ bool on_draw_indexed_body(command_list* cmd_list, uint32_t index_count, uint32_t
 
     auto* d3d12_cl = reinterpret_cast<ID3D12GraphicsCommandList*>(cmd_list->get_native());
     if (!d3d12_cl) return false;
+    if (MiraDx12::Hidden()) return false;
     const GameComputeScope game_compute(cmd_list, d3d12_cl);
     PortApi::DrawCallScope draw_call;
     const CmdRT draw_rt = g_command_lists.Rt(cmd_list); // stable for this draw: only the game's bind hook writes it

@@ -17,6 +17,7 @@
 #include "../core/log.h"
 #include "../migoto/port_api.h"
 #include "../mods/mod_set.h"
+#include "../mira/mira.h"
 #include <chrono>
 #include <cstdio>
 #include <algorithm>
@@ -73,6 +74,7 @@ bool TexPlacement::Swap(ID3D12Device* dev, uint64_t heap_handle, uint32_t slot, 
         strcpy_s(t_tex_decline, "addon disabled");
         return false;
     }
+    if (MiraDx12::Hidden()) return MiraDx12::NotePlaced(heap_handle, slot, res);
     if (!g_tex_toggles.placement_swap || g_tex_toggles.disable || !g_tex_rules.Ready() || !dev || !res ||
         !heap_handle) {
         sprintf_s(t_tex_decline, "global_tex=%d disable_tex=%d texovr_ready=%d", (int)g_tex_toggles.placement_swap,

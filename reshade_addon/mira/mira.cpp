@@ -1,7 +1,45 @@
-// The add-on's side of the modules it shares with the Direct3D 11 runtime.
+// See mira.h.
+#include "mira_parts.h"
+#include "engine/engine_frame.h"
+#include "../addon/addon.h"
 #include "../build_stamp.h"
+#include "../mods/mod_set.h"
+#include "../present/frame_sync.h"
+#include "Mira/Control.h"
 
 namespace MiraDx12 {
+
 extern const char* const kVersion; // for the engine's host.cpp
 const char* const kVersion = WWMI_VERSION;
+
+namespace {
+// What is this add-on's own, for a client that found "dx12" among the features.
+std::optional<std::string> Dx12Reply(const Mira::Control::Call& call)
+{
+    if (!call.args.empty()) return Mira::Control::error_reply(call.id, Mira::Control::Error::Malformed);
+    auto w = Mira::Control::reply_head(call.id, true);
+    w.field("build", WWMI_VERSION " " WWMI_BUILD_SHA)
+        .field("frameGeneration", g_frames.frame_end_armed.load(std::memory_order_relaxed))
+        .field("rayTracing", g_addon.rt_blocked.load())
+        .field("meshMods", (uint32_t)Mods().Count())
+        .field("components", (uint32_t)Comps().Count());
+    return w.close('}').take();
+}
+} // namespace
+
+void Step()
+{
+    static const bool s_told = [] {
+        Mira::Control::add_feature("dx12");
+        return Mira::Control::add_command("dx12", Dx12Reply);
+    }();
+    (void)s_told;
+    HideStep();
+}
+
+void Shutdown()
+{
+    MiraPort::Shutdown();
+}
+
 } // namespace MiraDx12

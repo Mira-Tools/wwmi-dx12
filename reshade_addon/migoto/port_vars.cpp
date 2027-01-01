@@ -144,6 +144,7 @@ bool HideUiUidEnabled()
 {
     std::lock_guard<std::recursive_mutex> lk(EngineLock());
     if (!g_loaded) return false;
+    if (!G->fix_enabled) return false; // the Mods are hidden
     static unsigned generation = ~0u;
     static std::vector<const float*> flags;
     if (generation != g_generation) {

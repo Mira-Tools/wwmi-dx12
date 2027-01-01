@@ -33,6 +33,7 @@
 #include "dx12_present_snap.h"
 #include "dx12_wrap.h"
 #include "../core/log.h"
+#include "../mira/engine/engine_frame.h"
 
 #include <chrono>
 #include <mutex>
@@ -408,6 +409,7 @@ void PresentPre()
     if (!g_loaded) return;
     // Before the first [Present]: their load order is [Constants] then everything else.
     if (!G->constants_run) g_ctx.InitIniParams();
+    MiraPort::FrameBegin();
     G->frame_no++;
     MigotoPort::g_selection_watch.SweepVars();
     g_present_generation = g_generation;
@@ -426,6 +428,7 @@ void PresentPre()
     // Input.cpp applies check_foreground_window and additional_foreground_window itself.
     // Presets and in-flight transitions still advance when keyboard input is suppressed.
     DispatchInputEvents(&g_dev);
+    MiraPort::FrameInput();
     CurrentTransition.UpdatePresets(&g_dev);
     CurrentTransition.UpdateTransitions(&g_dev);
     MigotoPort::g_selection_watch.SweepVars();
@@ -441,6 +444,7 @@ void PresentPost()
     if (g_present_generation == g_generation) MigotoPort::g_present_snapshots.Resume();
     RunCommandList(&g_dev, &g_ctx, &G->post_present_command_list, nullptr, true);
     MigotoPort::g_present_snapshots.End();
+    MiraPort::FrameEnd();
 }
 
 void PresentRedraw()
