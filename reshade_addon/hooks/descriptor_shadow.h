@@ -360,6 +360,22 @@ struct FlatHeapMap {
                 e.vis.load(std::memory_order_relaxed) != 0, e.arr.load(std::memory_order_relaxed));
         });
     }
+    // The live heap a CPU handle points into, and where in it. A game makes its views run after run in one heap.
+    bool slot_at(uint64_t cpu, uint32_t inc, HeapKey* out)
+    {
+        const auto holds = [&](Entry& e) {
+            const uint64_t h = e.id.load(std::memory_order_acquire);
+            const uint64_t lo = e.lo.load(std::memory_order_relaxed);
+            if (h <= kDead || !lo || cpu - lo >= (uint64_t)e.sz.load(std::memory_order_relaxed) * inc) return false;
+            *out = HeapKey{ h, (uint32_t)((cpu - lo) / inc) };
+            return e.id.load(std::memory_order_acquire) == h;
+        };
+        static constinit thread_local Entry* t_last = nullptr;
+        if (t_last && holds(*t_last)) return true;
+        Entry* const e = scan(holds);
+        if (e) t_last = e;
+        return e != nullptr;
+    }
     static const Slot* written(const Entry* e, uint32_t offset, uint32_t* seq, uint64_t* src)
     {
         const Slot* p = at(const_cast<Entry*>(e), offset);
@@ -588,7 +604,7 @@ public:
     void UnwatchAll();
 
 private:
-    void TrackView(reshade::api::device* device, reshade::api::resource_view view);
+    void TrackView(reshade::api::device* device, reshade::api::resource res, reshade::api::resource_view view);
     void RecordViewInTrackedHeap(reshade::api::resource res, reshade::api::resource_view view);
 
     PagedViewMap views_;

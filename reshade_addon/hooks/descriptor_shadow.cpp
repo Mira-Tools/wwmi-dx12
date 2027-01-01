@@ -19,29 +19,23 @@
 
 DescriptorShadow g_descriptors;
 
-void DescriptorShadow::TrackView(device* device, resource_view view)
+// Asked of the resource itself: ReShade's own description also reads its heap, and its view table takes a lock.
+void DescriptorShadow::TrackView(device* device, resource res, resource_view view)
 {
     if (view.handle == 0) return;
     views_.init(reinterpret_cast<ID3D12Device*>(device->get_native())); // once: the page granularity
-    resource res = device->get_resource_from_view(view);
-    if (res.handle == 0) {
-        views_.forget(view.handle);
-        return;
-    }
-    auto res_desc = device->get_resource_desc(res);
     ID3D12Resource* d3d12_res = reinterpret_cast<ID3D12Resource*>(res.handle);
-    if (res_desc.type == resource_type::buffer) {
-        ResInfo info = { (uint32_t)res_desc.buffer.size, d3d12_res, d3d12_res->GetGPUVirtualAddress(), false, 0,
-            view.handle };
-        info.is_buffer = true; // decided HERE, where res_desc.type is authoritative
+    const D3D12_RESOURCE_DESC d = d3d12_res->GetDesc();
+    if (d.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER) {
+        ResInfo info = { (uint32_t)d.Width, d3d12_res, d3d12_res->GetGPUVirtualAddress(), false, 0, view.handle };
+        info.is_buffer = true; // decided HERE, where the dimension is authoritative
         views_.put(view.handle, info);
-    } else if (res_desc.type == resource_type::texture_2d) {
+    } else if (d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D) {
         // Any texture an upload can name (TexInfo::hashable's test), not BC only: a mod may replace an R8 mask.
-        const bool cand =
-            (uint32_t)(res_desc.usage &
-                (resource_usage::render_target | resource_usage::depth_stencil | resource_usage::unordered_access)) ==
-                0 &&
-            (uint64_t)res_desc.texture.width * res_desc.texture.height >= kTexHashFloorPx; // tex_identity.h
+        const bool cand = !(d.Flags &
+                              (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL |
+                                  D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)) &&
+            (uint64_t)d.Width * d.Height >= kTexHashFloorPx; // tex_identity.h
         views_.put(view.handle, { 0, d3d12_res, 0, cand, 0, view.handle });
     } else
         views_.forget(view.handle);
@@ -76,7 +70,7 @@ void DescriptorShadow::RecordViewInTrackedHeap(resource res, resource_view view)
 void DescriptorShadow::ViewCreated(device* device, resource res, resource_view view)
 {
     if (res.handle)
-        TrackView(device, view);
+        TrackView(device, res, view);
     else
         views_.forget(view.handle);
     if (!g_addon.disabled) RecordViewInTrackedHeap(res, view);
@@ -164,49 +158,81 @@ void DescriptorShadow::DescriptorsWritten(device* device, uint32_t count, const 
     }
 }
 
-static inline D3D12_CPU_DESCRIPTOR_HANDLE HeapCpuStart(uint64_t heap_handle)
-{
-    if (!heap_handle) return { 0 };
-    return reinterpret_cast<ID3D12DescriptorHeap*>(heap_handle)->GetCPUDescriptorHandleForHeapStart();
-}
+namespace {
+// The CBV_SRV_UAV heap a table handle lay in. A heap's handles lie one increment apart, so another handle between its
+// first and last belongs to it, and neither its heap nor its offset has to be asked of ReShade: a UE4 draw copies its
+// descriptors in one by one.
+struct HeapWindow {
+    uint64_t heap = 0;
+    uint64_t base = 0; // the table handle of its descriptor 0
+    uint64_t bytes = 0;
+    uint64_t cpu = 0; // its native start
+    FlatHeapMap::Entry* entry = nullptr;
+    uint32_t published = 0; // FlatHeapMap::published when it was looked up: handles are recycled with their heaps
+
+    bool Holds(uint64_t table) const { return table - base < bytes; }
+    // Still the heap it was looked up for. One we do not track gives no sign when it dies.
+    bool Alive(uint32_t now) const
+    {
+        return entry && published == now && entry->id.load(std::memory_order_acquire) == heap;
+    }
+    bool LookUp(device* device, uint64_t table, uint32_t inc, uint32_t* offset)
+    {
+        descriptor_heap h = { 0 };
+        device->get_descriptor_heap_offset({ table }, 0, 0, &h, offset);
+        *this = {};
+        if (!h.handle) return false;
+        heap = h.handle;
+        auto* const dh = reinterpret_cast<ID3D12DescriptorHeap*>(h.handle);
+        const D3D12_DESCRIPTOR_HEAP_DESC d = dh->GetDesc();
+        if (d.Type != D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) return true; // holds nothing of ours, and no window
+        base = table - (uint64_t)*offset * inc;
+        bytes = (uint64_t)d.NumDescriptors * inc;
+        cpu = dh->GetCPUDescriptorHandleForHeapStart().ptr;
+        return true;
+    }
+};
+} // namespace
 
 void DescriptorShadow::DescriptorsCopied(device* device, uint32_t count, const descriptor_table_copy* copies)
 {
-    auto* d3d12_dev = reinterpret_cast<ID3D12Device*>(device->get_native());
-    // Also a device constant, not a per-call query.
-    static uint32_t s_inc = 0;
-    if (!s_inc && d3d12_dev)
-        s_inc = d3d12_dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-    const uint32_t inc = s_inc ? s_inc : 32u;
-    uint64_t prev_s = 0;
-    uint64_t prev_d = 0;
-    FlatHeapMap::Entry* prev_se = nullptr;
-    FlatHeapMap::Entry* prev_de = nullptr;
-    uint64_t prev_s_lo = 0;
+    // A device constant, not a per-call query.
+    static const uint32_t s_inc = [device] {
+        auto* const d = reinterpret_cast<ID3D12Device*>(device->get_native());
+        const uint32_t n = d ? d->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) : 0;
+        return n ? n : 32u;
+    }();
+    const uint32_t inc = s_inc;
+    static constinit thread_local HeapWindow t_dest{}; // the game's shader-visible heap, call after call
+    HeapWindow source;
+    if (!t_dest.Alive(heaps_.published.load(std::memory_order_acquire))) t_dest = {};
+    const uint32_t now = views_.current_seq();
     for (uint32_t u = 0; u < count; ++u) {
         const auto& copy = copies[u];
-        descriptor_heap s_heap = { 0 };
-        uint32_t s_off = 0;
-        descriptor_heap d_heap = { 0 };
         uint32_t d_off = 0;
-        device->get_descriptor_heap_offset(copy.source_table, copy.source_binding, 0, &s_heap, &s_off);
-        device->get_descriptor_heap_offset(copy.dest_table, copy.dest_binding, 0, &d_heap, &d_off);
-        if (s_heap.handle == 0 || d_heap.handle == 0) continue;
-        if (s_heap.handle != prev_s) {
-            prev_se = heaps_.entry_of(s_heap.handle); // once per heap per call, not per descriptor
-            prev_s_lo = prev_se ? prev_se->lo.load(std::memory_order_relaxed) : HeapCpuStart(s_heap.handle).ptr;
-            prev_s = s_heap.handle;
+        if (t_dest.Holds(copy.dest_table.handle)) {
+            d_off = (uint32_t)((copy.dest_table.handle - t_dest.base) / inc);
+        } else {
+            HeapWindow dest;
+            if (!dest.LookUp(device, copy.dest_table.handle, inc, &d_off) || !dest.bytes) continue; // samplers
+            dest.entry = heaps_.enter(dest.heap);
+            dest.published = heaps_.published.load(std::memory_order_acquire);
+            if (!dest.entry) continue; // over the size we track
+            t_dest = dest;
         }
-        if (d_heap.handle != prev_d) {
-            prev_de = heaps_.enter(d_heap.handle);
-            prev_d = d_heap.handle;
+        FlatHeapMap::Entry* const de = t_dest.entry;
+        uint32_t s_off = 0;
+        if (source.Holds(copy.source_table.handle)) {
+            s_off = (uint32_t)((copy.source_table.handle - source.base) / inc);
+        } else {
+            if (!source.LookUp(device, copy.source_table.handle, inc, &s_off)) continue;
+            if (source.bytes) source.entry = heaps_.entry_of(source.heap);
         }
-        FlatHeapMap::Entry* const se = prev_se;
-        FlatHeapMap::Entry* const de = prev_de;
-        if (!de) continue;
-        const uint64_t s_lo = prev_s_lo;
+        FlatHeapMap::Entry* const se = source.entry;
+        const uint64_t s_lo = source.cpu;
         if (!s_lo) continue;
-        const uint32_t now = views_.current_seq();
+        d_off += copy.dest_binding;
+        s_off += copy.source_binding;
         for (uint32_t i = 0; i < copy.count; ++i) {
             FlatHeapMap::Slot* const dp = FlatHeapMap::at(de, d_off + i);
             if (!dp) break;
@@ -270,15 +296,7 @@ bool DescriptorShadow::SlotOfCpu(uint64_t cpu, HeapKey* out)
     static uint32_t s_inc = 0;
     if (!cpu || !g_addon.d3d12_device) return false;
     if (!s_inc) s_inc = g_addon.d3d12_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-    const uint32_t inc = s_inc;
-    bool hit = false;
-    heaps_.for_each_heap([&](uint64_t heap, uint64_t lo, uint32_t n, bool, FlatHeapMap::Slot*) {
-        if (!lo || cpu < lo || cpu >= lo + (uint64_t)n * inc) return false;
-        *out = HeapKey{ heap, (uint32_t)((cpu - lo) / inc) };
-        hit = true;
-        return true;
-    });
-    return hit;
+    return heaps_.slot_at(cpu, s_inc, out);
 }
 
 bool DescriptorShadow::ShaderVisible(uint64_t heap)
