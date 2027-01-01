@@ -137,7 +137,7 @@ private:
     std::vector<QuarantinedSrv> quarantine_;
 
     std::mutex dying_mtx_;
-    std::unordered_set<ID3D12Resource*> watched_; // under dying_mtx_: swapped out, their store key already gone
+    std::unordered_set<ID3D12Resource*> watched_; // under dying_mtx_: swapped out or from before a parse, their key gone
     std::unordered_set<ID3D12Resource*> dying_; // under dying_mtx_: mod textures whose last wrapper reference dropped
 
     std::mutex mtx_; // the worker's side

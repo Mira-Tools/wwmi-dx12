@@ -98,6 +98,13 @@ void TexReplace::ClearForParse()
     std::vector<ID3D12Resource*> held;
     for (const ModTextureStore::Resource& r : g_mod_textures.Resources())
         if (r.valid && r.res) held.push_back(r.res);
+    {
+        // One that somebody still holds, as this does those of a pass under way, dies without its key in the store: its
+        // slots are given back then all the same.
+        std::lock_guard l(dying_mtx_);
+        for (ID3D12Resource* res : held)
+            if (!dying_.count(res)) watched_.insert(res);
+    }
     unsigned taken_out = 0;
     for (ID3D12Resource* res : held) taken_out += Forget(res);
     g_mod_textures.ClearForParse();
