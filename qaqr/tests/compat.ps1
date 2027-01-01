@@ -26,6 +26,11 @@ try {
     if ($LASTEXITCODE) { throw 'Could not build the shader pair test' }
     & ./build_addon/pairs.exe
     if ($LASTEXITCODE) { throw "Shader pair test failed ($LASTEXITCODE)" }
+    & cl.exe /nologo /std:c++20 /EHsc /O2 /MT /DNOMINMAX /Ireshade_addon /I"$ref/DirectX11" /Fobuild_addon\ /Febuild_addon/near_fade.exe qaqr/tests/near_fade.cpp `
+        reshade_addon/rabbitfx/dxil_text.cpp reshade_addon/rabbitfx/rfx_dxil.cpp reshade_addon/rabbitfx/fade_dxil.cpp d3d12.lib dxgi.lib
+    if ($LASTEXITCODE) { throw 'Could not build the near fade test' }
+    & ./build_addon/near_fade.exe
+    if ($LASTEXITCODE) { throw "Near fade test failed ($LASTEXITCODE)" }
 } finally {
     Pop-Location
 }

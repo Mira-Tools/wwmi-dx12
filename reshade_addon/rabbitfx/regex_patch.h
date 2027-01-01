@@ -23,9 +23,9 @@ public:
     // Patches for one shader, in order, for this parse.
     void Queue(uint64_t ps_hash, CodeBlob code, std::vector<PortApi::ShaderRegexPatch> patches, unsigned serial);
     // The patched pixel shader, or empty while pending, failed or not planned; `srvs` the t registers it added,
-    // `code_hash` tells its code apart. `decensor`: the same decensored too (A4), built when first asked for; empty when it
-    // cannot be, so that the decensored shader without the patch is drawn.
-    CodeBlob Patched(uint64_t ps_hash, bool decensor, std::vector<RegexDxilSrv>* srvs, uint64_t* code_hash,
+    // `code_hash` tells its code apart. `clear`: the same cleared of that too (ClearBits), built when first asked for;
+    // empty when it cannot be, so that the cleared shader without the patch is drawn.
+    CodeBlob Patched(uint64_t ps_hash, uint8_t clear, std::vector<RegexDxilSrv>* srvs, uint64_t* code_hash,
         unsigned mask_slot = 0, uint64_t src_pso = 0);
     // A patch is planned for this shader in the current parse, built or not.
     bool Planned(uint64_t ps_hash);
@@ -41,14 +41,17 @@ private:
         std::vector<RegexDxilSrv> srvs; // ...with these registers
         unsigned serial = 0;
         unsigned mask_slot = 0;
+        uint8_t clear = 0; // ...of this
     };
     struct Result {
         CodeBlob code; // empty: failed
         uint64_t code_hash = 0;
         std::vector<RegexDxilSrv> srvs;
-        bool decensor_asked = false;
-        CodeBlob decensored; // empty: not built, or it cannot be
-        uint64_t decensored_hash = 0;
+        struct Cleared {
+            bool asked = false;
+            CodeBlob code; // empty: not built, or it cannot be
+            uint64_t hash = 0;
+        } cleared[3]; // by clear - 1
     };
     struct GroupStats {
         unsigned planned = 0;

@@ -29,3 +29,21 @@ inline bool DecensorOn()
 {
     return g_settings.decensor && !g_decensor_rest.InMenu();
 }
+
+// What a character's pixel shader is drawn without, each on its own: the decensor's work, and the way characters
+// dissolve near the camera (no_fade of mira-camera.ini). Every combination is a variant of the pipeline.
+enum ClearBits : uint8_t { kClearCensor = 1, kClearFade = 2 };
+constexpr unsigned kClearKinds = 3; // 1 to 3
+// kClearFade now, and whether the settings ask for it at some time: once a frame from the engine's camera (mira.cpp).
+inline std::atomic<uint8_t> g_fade_now{ 0 }, g_fade_watched{ 0 };
+// How many pixel shaders are cleared of it, and how many have it and were left: for the control channel (mira.cpp).
+void ReportNearFade(unsigned cleared, unsigned left);
+inline uint8_t ClearNow()
+{
+    return (uint8_t)((DecensorOn() ? kClearCensor : 0) | g_fade_now.load(std::memory_order_relaxed));
+}
+// At some time in this session: character shaders are to be known, and what takes long to be made ahead.
+inline uint8_t ClearWatched()
+{
+    return (uint8_t)((g_settings.decensor ? kClearCensor : 0) | g_fade_watched.load(std::memory_order_relaxed));
+}

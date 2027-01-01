@@ -14,6 +14,7 @@
 #include "../instrumentation/shader_capture.h"
 #include "../rabbitfx/regex_shaders.h"
 #include "../rabbitfx/pso_clone.h"
+#include "../rabbitfx/decensor_rest.h"
 #include "../rabbitfx/rfx_patch.h"
 #include "../migoto/dx12_input_layout.h"
 #include "../migoto/port_api.h"
@@ -91,22 +92,24 @@ bool PipelineRegistry::BoundHashes(uint64_t pso, uint64_t* vs_or_cs, uint64_t* p
     return s->compute.load(std::memory_order_acquire);
 }
 
-uint64_t PipelineRegistry::DecensorVariant(device* dev, uint64_t pso)
+uint64_t PipelineRegistry::DecensorVariant(device* dev, uint64_t pso, uint8_t clear)
 {
     Slot* s = slots_.Find(pso);
-    if (!s) return 0;
+    if (!s || !clear || clear > kClearKinds) return 0;
     const uint64_t ps = s->ps.load(std::memory_order_acquire);
     if (!ps || !CharacterPs(s, ps)) return 0;
-    const uint64_t v = s->dc.load(std::memory_order_acquire);
+    std::atomic<uint64_t>& dc = s->dc[clear - 1];
+    const uint64_t v = dc.load(std::memory_order_acquire);
     if (v > 1) return v;
     uint64_t exp = 0;
-    if (v == 0 && s->dc.compare_exchange_strong(exp, 1, std::memory_order_acq_rel)) g_rfx_patch.QueueDecensor(dev, pso);
+    if (v == 0 && dc.compare_exchange_strong(exp, 1, std::memory_order_acq_rel))
+        g_rfx_patch.QueueDecensor(dev, pso, clear);
     return 0;
 }
 
-void PipelineRegistry::SetDecensorVariant(uint64_t pso, uint64_t variant)
+void PipelineRegistry::SetDecensorVariant(uint64_t pso, uint8_t clear, uint64_t variant)
 {
-    if (Slot* s = slots_.Find(pso)) s->dc.store(variant ? variant : 1, std::memory_order_release);
+    if (Slot* s = slots_.Find(pso)) s->dc[clear - 1].store(variant ? variant : 1, std::memory_order_release);
 }
 
 void PipelineRegistry::NoteCharacterDraw(uint64_t pso)
@@ -494,7 +497,7 @@ void PipelineRegistry::Register(device* dev, pipeline_layout layout, uint32_t su
         logger::write("UIDCUT: pso %llx draws UI text (ps=%016llx)", pipeline.handle, (unsigned long long)ps_hash);
     if (vs_hash || cs_hash || ps_hash || gs_hash)
         if (Slot* s = slots_.Get(pipeline.handle)) {
-            s->dc.store(0, std::memory_order_release);
+            for (auto& dc : s->dc) dc.store(0, std::memory_order_release);
             s->psr.store(ps_reads, std::memory_order_release);
             s->text.store(text, std::memory_order_release);
             s->uc.store(0, std::memory_order_release);
@@ -556,10 +559,15 @@ void PipelineRegistry::Register(device* dev, pipeline_layout layout, uint32_t su
     if (Slot* s = slots_.Get(pipeline.handle)) s->facts.store(Intern(facts), std::memory_order_release);
 
     if (vs_hash && ps_hash) g_pso_clones.Store(pipeline.handle, layout, subobject_count, subobjects);
-    if (vs_hash && ps_hash && g_rfx_patch.DecensorCached(ps_hash))
-        if (Slot* s = slots_.Find(pipeline.handle)) {
+    if (vs_hash && ps_hash)
+        for (uint8_t clear = 1; clear <= kClearKinds; ++clear) {
+            if (!g_rfx_patch.DecensorCached(ps_hash, clear)) continue;
+            Slot* const s = slots_.Find(pipeline.handle);
+            if (!s) break;
             MarkCharacterPs(s, "decensored in an earlier session -- decensored from its creation");
-            if (g_settings.decensor) DecensorVariant(dev, pipeline.handle);
+            // The ones a switch may ask for in this session: the decensor's alone, and together with the fade.
+            const uint8_t watched = ClearWatched();
+            if (clear == watched || clear == (watched & kClearCensor)) DecensorVariant(dev, pipeline.handle, clear);
         }
     if (!stand_in_for && ps_hash && OutlineHide::Candidate(input_layout, input_count, ps_code, ps_size))
         g_outline_hide.Queue(pipeline.handle, ps_hash, ps_code, ps_size);
@@ -582,7 +590,7 @@ void PipelineRegistry::Forget(device* device, pipeline pipeline)
             s->ps.store(0);
             s->gs.store(0);
             s->compute.store(false);
-            s->dc.store(0);
+            for (auto& dc : s->dc) dc.store(0);
             s->psr.store(~0ull);
             s->text.store(false);
             s->uc.store(0);

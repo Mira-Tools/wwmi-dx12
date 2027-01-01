@@ -72,7 +72,7 @@ static void PublishDrawShaders(reshade::api::command_list* cmd_list, uint64_t vs
     unsigned ps_max = 0;
     bool has_glow = false;
     if (g_rfx_patch.Variant(
-            cmd_list->get_device(), g_command_lists.Gfx(cmd_list).gfx_pso, &ps_max, &has_glow, DecensorOn()))
+            cmd_list->get_device(), g_command_lists.Gfx(cmd_list).gfx_pso, &ps_max, &has_glow, ClearNow()))
         PortApi::LinkShaderRegexGroup(ps, kRfxNamespace, kRfxRegexGroup);
 }
 

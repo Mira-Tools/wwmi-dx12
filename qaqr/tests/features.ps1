@@ -137,5 +137,17 @@ if (Wanted 'mips') {
     $same = Run 'mips-near-on' $Addon $on $near
     Check 'up close not a pixel changes' ($same.log -match 'got their smaller levels' -and $same.hash -eq $sharp.hash)
 }
+if (Wanted 'fade') {
+    foreach ($mods in '--modded 0 --morphs', '--modded 2 --skin-mod') { # without a mod, known by the stream of shape keys
+        $with = "--warm 300 $mods"
+        $plain = Run 'plain' $Addon '' $with
+        $near = Run 'near' $Addon '' "$with --fade"
+        $whole = Run 'whole' "$Addon+nofade" '' "$with --fade"
+        $n = [Picture]::Differ($plain.image, $near.image, 24, 0, 0, 256, 256)
+        Check "characters dissolve near the camera ($n pixels, $mods)" ($n -gt 2000)
+        Check 'with no_fade they are whole' ($whole.hash -eq $plain.hash -and $whole.log -match 'NEARFADE: [12] pixel')
+        Check 'and without it no shader is looked at' ($near.log -notmatch 'NEARFADE|RFXDECENSOR')
+    }
+}
 if ($failed) { throw "$($failed.Count) check(s) failed" }
 Write-Output 'The options passed.'

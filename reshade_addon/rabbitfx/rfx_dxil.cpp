@@ -12,6 +12,7 @@
 #include <map>
 #include <unordered_map>
 #include "dxil_text.h"
+#include "fade_dxil.h"
 #include "rfx_dxil.h"
 
 namespace {
@@ -538,12 +539,16 @@ bool PatchText(Module& m, const RfxDxilSpec& spec, RfxDxilResult& out)
             why = "no input signature";
             return false;
         }
-        const std::string dc = Decensor(m, il, out);
-        if (!out.decensored && !out.degated && !out.unmasked && !out.unveiled) {
-            why = "no censor chain";
+        // Before the decensor makes one of the two constants the fade is known by the other.
+        std::string faded = "off";
+        if (spec.no_fade) out.fade = (uint8_t)ClearNearFade(m, il, faded);
+        const std::string dc = spec.decensor ? Decensor(m, il, out) : std::string("off");
+        if (!out.decensored && !out.degated && !out.unmasked && !out.unveiled &&
+            out.fade != (uint8_t)NearFadeDxil::kCleared) {
+            why = spec.no_fade ? faded + "; no censor chain" : "no censor chain";
             return false;
         }
-        why = "decensor only: " + dc;
+        why = "decensor only: " + dc + "; " + faded;
         return true;
     }
     if (res_node < 0) {
@@ -979,6 +984,8 @@ bool PatchText(Module& m, const RfxDxilSpec& spec, RfxDxilResult& out)
     }
     m.t.insert(brace + 2, b);
     m.t.insert(def + 1, pre);
+    std::string fade_why = "off";
+    if (spec.no_fade) out.fade = (uint8_t)ClearNearFade(m, in_list_node, fade_why);
     const std::string dc_why = spec.decensor ? Decensor(m, in_list_node, out) : std::string("off");
     why = "uv=input " + sig + " (TEXCOORD0), its own SRVs reach t" + std::to_string(out.srv_max_reg) +
         "; cutout: SRV id " + id + " at t" + reg +
@@ -992,7 +999,7 @@ bool PatchText(Module& m, const RfxDxilSpec& spec, RfxDxilResult& out)
         (out.has_matcap ? "SRV ids " + std::to_string(mc_id) + ".." + std::to_string(mc_id + 3) + ", normal " + mc_n[0] +
                     " " + mc_n[1] + " " + mc_n[2] + ", cb0 range " + std::to_string(cb0_id)
                         : spec.matcap ? "NOT patched (" + out.matcap_why + ")" : std::string("off")) +
-        "; decensor: " + dc_why;
+        "; decensor: " + dc_why + "; " + fade_why;
     return true;
 }
 

@@ -1,10 +1,12 @@
 #include "rfx_patch.h"
 #include "rfx_patched_ps.h"
 #include "decensor_cb.h"
+#include "decensor_rest.h"
 #include "../core/log.h"
 #include "../core/fnv.h"
 #include "../addon/addon.h"
 #include "../addon/settings.h"
+#include "fade_dxil.h"
 #include "../hooks/pipeline_registry.h" // PipelineRegistry::SetDecensorVariant
 #include "../migoto/dx12_bridge.h" // MigotoPort::DumpDir -- where the cutout's shader corpus goes
 #include "../mods/wwmi_runtime.h" // WwmiReadFile
@@ -12,6 +14,7 @@
 #ifdef WWMI_DEBUG
 #include "../instrumentation/opacity_watch.h"
 #endif
+#include <algorithm>
 #include <cstring>
 #include <string>
 
@@ -25,6 +28,7 @@ struct RfxPatchedPs {
     bool has_glow = false;
     bool has_matcap = false;
     bool cached = false;
+    uint8_t fade = 0; // NearFadeDxil
     std::vector<RfxOpacitySite> opacity;
 }; // empty code = a patch that failed: said once, never retried
 
@@ -40,13 +44,15 @@ struct CacheHdr {
     uint32_t has_glow;
     uint32_t extra_size; // after the code: the fade-switch sites (RfxOpacitySite)
     uint32_t has_matcap;
+    uint32_t fade; // NearFadeDxil
 };
 constexpr uint32_t kCacheMagic = 0x43584652; // "RFXC"
 
 // The store holds every patch of a PS.
-uint64_t PsKey(uint64_t ps_hash, bool decensor, bool inject, const std::vector<RfxDxilCut>& cuts, bool matcap)
+uint64_t PsKey(uint64_t ps_hash, uint8_t clear, bool inject, const std::vector<RfxDxilCut>& cuts, bool matcap)
 {
-    return ps_hash ^ (decensor ? 0xB4B7B5181A59BA2Bull : 0) ^ (inject ? 0 : 0x81AD02C1C5E66BDDull) ^
+    return ps_hash ^ (clear & kClearCensor ? 0xB4B7B5181A59BA2Bull : 0) ^
+        (clear & kClearFade ? 0x6D1F3A84C29E5B07ull : 0) ^ (inject ? 0 : 0x81AD02C1C5E66BDDull) ^
         (cuts.empty() ? 0 : Fnv1a64(cuts.data(), cuts.size() * sizeof(RfxDxilCut))) ^ (matcap ? 0xD4E1C726DE91B7DDull : 0);
 }
 
@@ -72,6 +78,7 @@ bool CacheLoad(uint64_t ps_key, uint64_t src_hash, size_t src_size, RfxPatchedPs
     out.max_reg = h.max_reg;
     out.has_glow = h.has_glow != 0;
     out.has_matcap = h.has_matcap != 0;
+    out.fade = (uint8_t)h.fade;
     if (h.extra_size % sizeof(RfxOpacitySite) == 0) {
         out.opacity.resize(h.extra_size / sizeof(RfxOpacitySite));
         if (h.extra_size) memcpy(out.opacity.data(), f.data() + sizeof h + h.code_size, h.extra_size);
@@ -85,7 +92,7 @@ void CacheStore(uint64_t ps_key, uint64_t src_hash, size_t src_size, const RfxPa
     CreateDirectoryW(g_addon.shader_cache_dir.c_str(), nullptr);
     const uint32_t extra = (uint32_t)(p.opacity.size() * sizeof(RfxOpacitySite));
     const CacheHdr h{ kCacheMagic, WWMI_RFX_SRC_HASH, src_hash, (uint32_t)src_size, (uint32_t)p.code.size(), p.max_reg,
-        p.has_glow ? 1u : 0u, extra, p.has_matcap ? 1u : 0u };
+        p.has_glow ? 1u : 0u, extra, p.has_matcap ? 1u : 0u, p.fade };
     WwmiReplaceFile(
         CachePath(ps_key), { { &h, sizeof h }, { p.code.data(), p.code.size() }, { p.opacity.data(), extra } });
 }
@@ -114,7 +121,8 @@ void RfxPatchWorker::Build(Job& job)
     reshade::api::device* const dev = job.dev;
     const uint64_t src_pso0 = job.src_pso0;
     const uint64_t key = job.key;
-    const bool decensor = job.decensor;
+    const uint8_t clear = job.clear;
+    const bool decensor = (clear & kClearCensor) != 0;
     const bool inject = job.inject;
     const bool cut = !job.cuts.empty();
     const bool matcap = job.matcap;
@@ -143,15 +151,15 @@ void RfxPatchWorker::Build(Job& job)
             else {
                 variants_[key] = Made{ v, max_reg, v && glow, v && mc };
                 if (v) ++variants_made_;
-                if (!inject) g_pipelines.SetDecensorVariant(src_pso0, reinterpret_cast<uint64_t>(v));
-                if (!inject && v && dps) g_patched_ps.SetDecensored(src_pso0, dps);
+                if (!inject) g_pipelines.SetDecensorVariant(src_pso0, clear, reinterpret_cast<uint64_t>(v));
+                if (!inject && v && dps) g_patched_ps.SetDecensored(src_pso0, clear, dps);
                 if (inject && v && pps) g_patched_ps.SetRfx(key, pps);
             }
         }
         if (orphan && v) {
             logger::write(
-                "%s variant src=%llx decensor=%d: the source PSO was destroyed while its patch was in flight -- variant released",
-                label, src_pso0, (int)decensor);
+                "%s variant src=%llx clear=%d: the source PSO was destroyed while its patch was in flight -- variant released",
+                label, src_pso0, (int)clear);
             dev->destroy_pipeline(reshade::api::pipeline{ reinterpret_cast<uint64_t>(v) });
         }
     };
@@ -174,7 +182,7 @@ void RfxPatchWorker::Build(Job& job)
     const shader_desc src_ps = *static_cast<const shader_desc*>(ps_so->data);
     if (!src_ps.code || !src_ps.code_size) return settle(nullptr);
     const uint64_t ps_hash = Fnv1a64(src_ps.code, src_ps.code_size);
-    const uint64_t ps_key = PsKey(ps_hash, decensor, inject, job.cuts, matcap);
+    const uint64_t ps_key = PsKey(ps_hash, clear, inject, job.cuts, matcap);
 
     std::shared_ptr<RfxPatchedPs> patched;
     if (auto it = ps_.find(ps_key); it != ps_.end())
@@ -184,18 +192,19 @@ void RfxPatchWorker::Build(Job& job)
         patched->cached = CacheLoad(ps_key, ps_hash, src_ps.code_size, *patched);
         bool ok = patched->cached && !patched->code.empty();
         if (patched->cached)
-            logger::trace("RFXCACHE ps=%016llx decensor=%d inject=%d: %zu bytes from the disk cache",
-                (unsigned long long)ps_hash, (int)decensor, (int)inject, patched->code.size());
+            logger::trace("RFXCACHE ps=%016llx clear=%d inject=%d: %zu bytes from the disk cache",
+                (unsigned long long)ps_hash, (int)clear, (int)inject, patched->code.size());
         if (!patched->cached) {
             std::string why;
             const ULONGLONG t0 = GetTickCount64();
             RfxDxilResult r;
             const bool init_ok = RfxDxilInit((g_addon.cso_dir + L"\\dxc").c_str(), why);
-            RfxDxilSpec spec{ kRfxGlowReg, kRfxCutoutReg, kRfxParamsReg, decensor, inject };
+            RfxDxilSpec spec{ kRfxGlowReg, kRfxCutoutReg, kRfxParamsReg, decensor, (clear & kClearFade) != 0, inject };
             spec.matcap = matcap;
             for (int i = 0; i < 4; ++i) spec.matcap_reg[i] = kRfxMatcapReg[i];
             spec.cuts = job.cuts;
             ok = init_ok && RfxDxilPatch(src_ps.code, src_ps.code_size, spec, r);
+            patched->fade = r.fade;
             if (ok) {
                 patched->code = std::move(r.code);
                 patched->max_reg = r.srv_max_reg;
@@ -232,6 +241,8 @@ void RfxPatchWorker::Build(Job& job)
             }
             if (r.settled) CacheStore(ps_key, ps_hash, src_ps.code_size, *patched);
         }
+        if (patched->fade && faded_.try_emplace(ps_hash, patched->fade == (uint8_t)NearFadeDxil::kCleared).second)
+            ReportFade();
         if (decensor) g_decensor_cbs.NoteShader(ps_hash, patched->opacity);
 #ifdef WWMI_DEBUG
         if (decensor) g_opacity_watch.NoteShader(ps_hash, patched->opacity);
@@ -262,8 +273,8 @@ void RfxPatchWorker::Build(Job& job)
     reshade::api::pipeline out = { 0 };
     const bool ok = dev->create_pipeline(job.clone.layout, (uint32_t)subs.size(), subs.data(), &out);
     ID3D12PipelineState* variant = ok ? reinterpret_cast<ID3D12PipelineState*>(out.handle) : nullptr;
-    logger::write("%s variant src=%llx ps=%016llx decensor=%d matcap=%d -> %s", label, src_pso0,
-        (unsigned long long)ps_hash, (int)decensor, (int)(matcap && mc), variant ? "OK" : "FAILED(create)");
+    logger::write("%s variant src=%llx ps=%016llx clear=%d matcap=%d -> %s", label, src_pso0,
+        (unsigned long long)ps_hash, (int)clear, (int)(matcap && mc), variant ? "OK" : "FAILED(create)");
     if (!variant && patched->cached) {
         DeleteFileW(CachePath(ps_key).c_str());
         logger::write(
@@ -318,13 +329,13 @@ void RfxPatchWorker::Wake()
 }
 
 ID3D12PipelineState* RfxPatchWorker::Variant(reshade::api::device* dev, uint64_t src_pso0, unsigned* ps_max_srv_reg,
-    bool* has_glow, bool decensor, bool matcap, bool* has_matcap)
+    bool* has_glow, uint8_t clear, bool matcap, bool* has_matcap)
 {
     if (ps_max_srv_reg) *ps_max_srv_reg = 0;
     if (has_glow) *has_glow = false;
     if (has_matcap) *has_matcap = false;
     if (!dev || !src_pso0) return nullptr;
-    const uint64_t src_pso = src_pso0 | ((uint64_t)decensor << 60) | ((uint64_t)matcap << 62); // 4, 5: with the matcap
+    const uint64_t src_pso = ClearedKey(src_pso0, clear) | ((uint64_t)matcap << 62); // 4, 5: with the matcap
     {
         std::lock_guard l(mutex_);
         auto it = variants_.find(src_pso);
@@ -337,7 +348,7 @@ ID3D12PipelineState* RfxPatchWorker::Variant(reshade::api::device* dev, uint64_t
         if (pending_.count(src_pso)) return nullptr;
     } // in flight: this draw goes unpatched
 
-    Job job{ dev, src_pso0, src_pso, decensor, {} };
+    Job job{ dev, src_pso0, src_pso, clear, {} };
     job.matcap = matcap;
     if (!g_pso_clones.DeepCopy(src_pso0, job.clone)) {
         // As CUSTOMBLEND-MISS: said once, not cached, retried per draw.
@@ -352,18 +363,28 @@ ID3D12PipelineState* RfxPatchWorker::Variant(reshade::api::device* dev, uint64_t
         if (stop_.load(std::memory_order_acquire)) return nullptr;
         if (!pending_.insert(src_pso).second) return nullptr; // another draw thread queued it first
         queue_.push_back(std::move(job));
-        logger::trace("RFXPATCH queued src=%llx decensor=%d matcap=%d (drawn unpatched until built; %zu queued)",
-            src_pso0, (int)decensor, (int)matcap, queue_.size());
+        logger::trace("RFXPATCH queued src=%llx clear=%d matcap=%d (drawn unpatched until built; %zu queued)",
+            src_pso0, (int)clear, (int)matcap, queue_.size());
     }
     Wake();
     return nullptr;
 }
 
-void RfxPatchWorker::QueueDecensor(reshade::api::device* dev, uint64_t src_pso0)
+void RfxPatchWorker::ReportFade()
 {
-    if (!dev || !src_pso0) return;
-    const uint64_t key = src_pso0 | (2ull << 60);
-    Job job{ dev, src_pso0, key, true, {}, false };
+    const auto cleared = (unsigned)std::ranges::count_if(faded_, [](const auto& f) { return f.second; });
+    const unsigned left = (unsigned)faded_.size() - cleared;
+    ReportNearFade(cleared, left);
+    logger::write("NEARFADE: %u pixel shader(s) of characters can be drawn without dissolving near the camera, %u have it "
+                  "and are left as they are",
+        cleared, left);
+}
+
+void RfxPatchWorker::QueueDecensor(reshade::api::device* dev, uint64_t src_pso0, uint8_t clear)
+{
+    if (!dev || !src_pso0 || !clear) return;
+    const uint64_t key = src_pso0 | (2ull << 60) | ((uint64_t)clear << 56);
+    Job job{ dev, src_pso0, key, clear, {}, false };
     if (!g_pso_clones.DeepCopy(src_pso0, job.clone)) {
         logger::trace("RFXDECENSOR src=%llx -> none: no clone of this PSO", src_pso0);
         return;
@@ -377,7 +398,7 @@ void RfxPatchWorker::QueueDecensor(reshade::api::device* dev, uint64_t src_pso0)
     Wake();
 }
 
-bool RfxPatchWorker::DecensorCached(uint64_t ps_hash)
+bool RfxPatchWorker::DecensorCached(uint64_t ps_hash, uint8_t clear)
 {
     std::call_once(cached_once_, [this] {
         if (g_addon.shader_cache_dir.empty()) return;
@@ -393,14 +414,14 @@ bool RfxPatchWorker::DecensorCached(uint64_t ps_hash)
         FindClose(h);
         logger::write("RFXCACHE: %zu cached shader patch(es) with code", cached_.size());
     });
-    return cached_.count(PsKey(ps_hash, true, false, {}, false)) != 0;
+    return cached_.count(PsKey(ps_hash, clear, false, {}, false)) != 0;
 }
 
 void RfxPatchWorker::QueueUid(
     reshade::api::device* dev, uint64_t src_pso0, uint32_t target, std::vector<RfxDxilCut> cuts)
 {
     if (!dev || !src_pso0 || cuts.empty()) return;
-    Job job{ dev, src_pso0, src_pso0 | (3ull << 60), false, {}, false, std::move(cuts), target };
+    Job job{ dev, src_pso0, src_pso0 | (3ull << 60), 0, {}, false, std::move(cuts), target };
     if (!g_pso_clones.DeepCopy(src_pso0, job.clone)) {
         logger::trace("UIDCUT src=%llx -> none: no clone of this PSO", src_pso0);
         return;
@@ -425,9 +446,9 @@ void RfxPatchWorker::ForgetSource(uint64_t src_pso, std::vector<ID3D12PipelineSt
     std::lock_guard l(mutex_);
     miss_logged_.erase(src_pso);
     g_patched_ps.Forget(src_pso);
-    constexpr uint64_t kSrcMask = ~(7ull << 60);
-    for (unsigned d = 0; d < 8; ++d) {
-        const uint64_t key = src_pso | ((uint64_t)d << 60);
+    constexpr uint64_t kSrcMask = ~(7ull << 60 | 3ull << 56);
+    for (unsigned d = 0; d < 32; ++d) { // what is cleared, and the kind of job
+        const uint64_t key = src_pso | ((uint64_t)(d & 7) << 60) | ((uint64_t)(d >> 3) << 56);
         if (auto it = variants_.find(key); it != variants_.end()) {
             if (it->second.pso) dead.push_back(it->second.pso);
             variants_.erase(it);

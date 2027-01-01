@@ -2,6 +2,7 @@
 #include "regex_patch.h"
 #include "regex_view.h"
 #include "rfx_dxil.h"
+#include "decensor_rest.h"
 #include "rfx_patch.h" // the registers RfxDxilSpec names
 #include "../addon/addon.h"
 #include "../addon/settings.h" // FollowWorkerPriority
@@ -106,7 +107,7 @@ void RegexPatchStore::Queue(uint64_t ps_hash, CodeBlob code, std::vector<PortApi
 }
 
 CodeBlob RegexPatchStore::Patched(
-    uint64_t ps_hash, bool decensor, std::vector<RegexDxilSrv>* srvs, uint64_t* code_hash,
+    uint64_t ps_hash, uint8_t clear, std::vector<RegexDxilSrv>* srvs, uint64_t* code_hash,
     unsigned mask_slot, uint64_t src_pso)
 {
     unsigned serial = 0;
@@ -138,11 +139,16 @@ CodeBlob RegexPatchStore::Patched(
     if (it == results_.end() || !it->second.code) return {};
     Result& r = it->second;
     if (srvs) *srvs = r.srvs;
-    if (code_hash) *code_hash = decensor ? r.decensored_hash : r.code_hash;
-    if (!decensor) return r.code;
-    if (!r.decensor_asked && !stop_) {
-        r.decensor_asked = true;
+    if (!clear) {
+        if (code_hash) *code_hash = r.code_hash;
+        return r.code;
+    }
+    Result::Cleared& cleared = r.cleared[clear - 1];
+    if (code_hash) *code_hash = cleared.hash;
+    if (!cleared.asked && !stop_) {
+        cleared.asked = true;
         Job j;
+        j.clear = clear;
         j.hash = ps_hash;
         j.code = r.code;
         j.srvs = r.srvs;
@@ -150,7 +156,7 @@ CodeBlob RegexPatchStore::Patched(
         queue_.push_back(std::move(j));
         wake_.notify_one();
     }
-    return r.decensored;
+    return cleared.code;
 }
 
 bool RegexPatchStore::Planned(uint64_t ps_hash)
@@ -259,11 +265,12 @@ void RegexPatchStore::Decensor(Job& job)
 {
     const std::vector<uint8_t>& src = *job.code;
     const uint64_t src_hash = Fnv1a64(src.data(), src.size());
-    const uint64_t key = Fnv1a64("decensor", 8, src_hash);
+    const uint64_t key = Fnv1a64("decensor", 8, src_hash) ^ (job.clear - 1) * 0x9E3779B97F4A7C15ull;
     std::vector<uint8_t> code;
     std::string why;
     if (!CacheLoad(key, src_hash, src.size(), code, job.srvs)) {
-        const RfxDxilSpec spec{ kRfxGlowReg, kRfxCutoutReg, kRfxParamsReg, true, false };
+        const RfxDxilSpec spec{ kRfxGlowReg, kRfxCutoutReg, kRfxParamsReg, (job.clear & kClearCensor) != 0,
+            (job.clear & kClearFade) != 0, false };
         RfxDxilResult out;
         if (RfxDxilPatch(src.data(), src.size(), spec, out)) {
             code = std::move(out.code);
@@ -272,14 +279,15 @@ void RegexPatchStore::Decensor(Job& job)
             why = out.why;
     }
     if (code.empty())
-        logger::write("SHADERREGEX-DX12 ps %016llx: patched, but not decensored on top of it (%s); drawn decensored "
-                      "without the patch while A4 is on",
-            (unsigned long long)job.hash, why.c_str());
+        logger::write("SHADERREGEX-DX12 ps %016llx: patched, but not decensored (clear=%d) on top of it (%s); drawn "
+                      "decensored without the patch while that is on",
+            (unsigned long long)job.hash, (int)job.clear, why.c_str());
     std::lock_guard<std::mutex> l(mutex_);
     const auto it = results_.find(job.hash);
     if (job.serial != serial_ || it == results_.end() || code.empty()) return;
-    it->second.decensored_hash = Fnv1a64(code.data(), code.size(), 0x9B2CD86ADDA80C01ull);
-    it->second.decensored = std::make_shared<const std::vector<uint8_t>>(std::move(code));
+    Result::Cleared& cleared = it->second.cleared[job.clear - 1];
+    cleared.hash = Fnv1a64(code.data(), code.size(), 0x9B2CD86ADDA80C01ull);
+    cleared.code = std::make_shared<const std::vector<uint8_t>>(std::move(code));
 }
 
 void RegexPatchStore::BuildMask(Job& job)

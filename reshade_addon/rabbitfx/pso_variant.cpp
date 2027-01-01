@@ -140,7 +140,7 @@ int FindSubobject(const std::vector<pipeline_subobject>& subs, pipeline_subobjec
 } // namespace
 
 ID3D12PipelineState* PsoVariantCache::BlendFromDesc(
-    reshade::api::device* dev, uint64_t src_pso, const D3D11_BLEND_DESC* bdesc, const float bf[4], bool decensor)
+    reshade::api::device* dev, uint64_t src_pso, const D3D11_BLEND_DESC* bdesc, const float bf[4], uint8_t clear)
 {
     if (!dev || !src_pso || !bdesc) return nullptr;
     const D3D11_RENDER_TARGET_BLEND_DESC& r = bdesc->RenderTarget[0];
@@ -164,19 +164,19 @@ ID3D12PipelineState* PsoVariantCache::BlendFromDesc(
     }
     const std::string cmode = std::string(cop) + " " + csrc + " " + cdst;
     const std::string amode = std::string(aop) + " " + asrc + " " + adst;
-    return Blend(dev, src_pso, cmode, amode, bf, decensor);
+    return Blend(dev, src_pso, cmode, amode, bf, clear);
 }
 
 ID3D12PipelineState* PsoVariantCache::Blend(reshade::api::device* dev, uint64_t src_pso, const std::string& blend_mode,
-    const std::string& alpha_mode, const float bf[4], bool decensor)
+    const std::string& alpha_mode, const float bf[4], uint8_t clear)
 {
     if (!dev || !src_pso || blend_mode.empty()) return nullptr;
     const bool dbg = g_rfx_toggles.blend_debug_zero;
     uint64_t bkey = Fnv1a64(blend_mode.data(), blend_mode.size(), dbg ? 0xD000000000000001ULL : 0x3EAC87915E79EA08ULL);
     bkey = (bkey ^ 0x5EB2323220E4C7AEULL) * kFnv64Prime;
     bkey = Fnv1a64(alpha_mode.data(), alpha_mode.size(), bkey);
-    const CodeBlob dps = decensor ? g_patched_ps.Decensored(src_pso) : nullptr;
-    uint64_t key = src_pso ^ (bkey * 0xD5F5DEA56552529FULL) ^ (dps ? 0x8EA249B82168F97CULL : 0);
+    const CodeBlob dps = clear ? g_patched_ps.Decensored(src_pso, clear) : nullptr;
+    uint64_t key = src_pso ^ (bkey * 0xD5F5DEA56552529FULL) ^ (dps ? clear * 0x8EA249B82168F97CULL : 0);
     {
         std::lock_guard l(blend_mutex_);
         auto it = blend_.find(key);
@@ -257,7 +257,7 @@ ID3D12PipelineState* PsoVariantCache::Blend(reshade::api::device* dev, uint64_t 
 }
 
 ID3D12PipelineState* PsoVariantCache::InputLayout(reshade::api::device* dev, uint64_t src_pso,
-    const D3D11_INPUT_ELEMENT_DESC* elements, uint32_t count, bool decensor, bool rfx, bool matcap)
+    const D3D11_INPUT_ELEMENT_DESC* elements, uint32_t count, uint8_t clear, bool rfx, bool matcap)
 {
     if (!dev || !src_pso || !elements || !count) return nullptr;
     matcap = matcap && rfx;
@@ -268,14 +268,14 @@ ID3D12PipelineState* PsoVariantCache::InputLayout(reshade::api::device* dev, uin
         const uint32_t v[3] = { e.SemanticIndex, (uint32_t)e.Format, e.AlignedByteOffset };
         lkey = Fnv1a64(v, sizeof v, lkey);
     }
-    const CodeBlob dps = rfx ? g_patched_ps.Rfx(src_pso, decensor, matcap)
-        : decensor           ? g_patched_ps.Decensored(src_pso)
+    const CodeBlob dps = rfx ? g_patched_ps.Rfx(src_pso, clear, matcap)
+        : clear              ? g_patched_ps.Decensored(src_pso, clear)
                              : nullptr;
     if (rfx && !dps) return nullptr;
     const uint64_t salt = (!dps ? 0
-                              : !rfx   ? 0xACEC02F1D47A1869ULL
-                              : decensor ? 0xAFA6A8CF900835C5ULL
-                                         : 0x15B9C7DF6026E0C3ULL) ^
+                              : !rfx ? clear * 0xACEC02F1D47A1869ULL
+                              : clear ? clear * 0xAFA6A8CF900835C5ULL
+                                      : 0x15B9C7DF6026E0C3ULL) ^
         (matcap ? 0xCA51424A21F8FAEDULL : 0);
     const uint64_t key = src_pso ^ (lkey * 0x55BB087DB83563A5ULL) ^ salt;
     {
@@ -337,7 +337,7 @@ ID3D12PipelineState* PsoVariantCache::InputLayout(reshade::api::device* dev, uin
     logger::write("ILAYOUT variant src=%llx elems=%u ps=%s ->%s%s, built on the drawing thread in %.1f ms:%s",
         (unsigned long long)src_pso, count,
         !dps      ? "game"
-            : rfx ? (decensor ? "rabbitfx+decensored" : "rabbitfx")
+            : rfx ? (clear ? "rabbitfx+decensored" : "rabbitfx")
                   : "decensored",
         variant ? " OK" : " NONE, drawn with the game's layout -- ", variant ? "" : why, ms, desc);
     return variant;

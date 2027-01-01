@@ -31,7 +31,8 @@ struct RfxDxilSpec {
     unsigned fx_reg = 51; // Texture2D: the FX map
     unsigned params_reg = 52; // Buffer<float4>: [0] = hue turns, sat bias, val bias, brightness (x217..w217)
     bool decensor = false;
-    bool inject = true; // false: the decensor constants only, no SRVs added (the game's own root signature)
+    bool no_fade = false; // characters stay whole near the camera (fade_dxil.h)
+    bool inject = true; // false: these two alone, no SRVs added (the game's own root signature)
     std::vector<RfxDxilCut> cuts; // not empty: these cuts alone -- no RabbitFX blocks, no decensor
     bool matcap = false; // the dual-layer matcap (KatFXMatcap) on o0.xyz / o3.xyz; params in params_reg [1], [2]
     unsigned matcap_reg[4] = { 53, 54, 55, 56 }; // Texture2D: the ini's t124, t125, t126, t127
@@ -66,6 +67,7 @@ struct RfxDxilResult {
     unsigned degated = 0; // dither subtractions neutralised
     unsigned unmasked = 0; // FMin - 1/3 discard thresholds moved to +1
     unsigned unveiled = 0; // fixed opacities min(first, second) of one CB made min(second, second)
+    uint8_t fade = 0; // NearFadeDxil
     std::vector<RfxOpacitySite> opacity; // where each of those switches and mins reads the material
 };
 

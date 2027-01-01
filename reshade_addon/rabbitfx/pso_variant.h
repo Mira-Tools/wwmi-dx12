@@ -27,15 +27,16 @@ struct LampVariant {
 };
 
 // The game PSOs rebuilt the way a section asks: a [CustomShader]'s blend state, or an input layout override,
-// each with the source's pixel shader or its patched one. Built on the drawing thread, kept per source.
+// each with the source's pixel shader or its patched one, `clear`ed of what ClearBits says. Built on the drawing thread,
+// kept per source.
 class PsoVariantCache {
 public:
     ID3D12PipelineState* Blend(reshade::api::device* dev, uint64_t src_pso, const std::string& blend_mode,
-        const std::string& alpha_mode, const float bf[4], bool decensor);
+        const std::string& alpha_mode, const float bf[4], uint8_t clear);
     ID3D12PipelineState* BlendFromDesc(reshade::api::device* dev, uint64_t src_pso,
-        const struct D3D11_BLEND_DESC* bdesc, const float bf[4], bool decensor);
+        const struct D3D11_BLEND_DESC* bdesc, const float bf[4], uint8_t clear);
     ID3D12PipelineState* InputLayout(reshade::api::device* dev, uint64_t src_pso,
-        const struct D3D11_INPUT_ELEMENT_DESC* elements, uint32_t count, bool decensor, bool rfx, bool matcap = false);
+        const struct D3D11_INPUT_ELEMENT_DESC* elements, uint32_t count, uint8_t clear, bool rfx, bool matcap = false);
     // The source with a list's own shaders and root signature in place of its own, and the blend, rasterizer, depth,
     // input layout and targets a [CustomShader] set in place of the source's (MigotoPort::GameBindings::pipeline).
     // With the game's vertex shader kept (ps_source, game_shaders) the worker makes it (ModPsoWorker): null until then.

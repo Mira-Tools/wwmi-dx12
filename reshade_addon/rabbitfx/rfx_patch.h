@@ -40,10 +40,10 @@ class RfxPatchWorker {
 public:
     // matcap: the variant also carries the matcap block (where the shader takes it: *has_matcap).
     ID3D12PipelineState* Variant(reshade::api::device* dev, uint64_t src_pso, unsigned* ps_max_srv_reg, bool* has_glow,
-        bool decensor, bool matcap = false, bool* has_matcap = nullptr);
-    void QueueDecensor(reshade::api::device* dev, uint64_t src_pso);
-    // The disk cache holds a decensor patch that changed this pixel shader: one decensored in an earlier session.
-    bool DecensorCached(uint64_t ps_hash);
+        uint8_t clear, bool matcap = false, bool* has_matcap = nullptr);
+    void QueueDecensor(reshade::api::device* dev, uint64_t src_pso, uint8_t clear);
+    // The disk cache holds a patch of that kind that changed this pixel shader: a character's, in an earlier session.
+    bool DecensorCached(uint64_t ps_hash, uint8_t clear);
     // The UID-cut variant of a game PSO, for a back buffer of `target`: its pixel shader with `cuts`.
     void QueueUid(reshade::api::device* dev, uint64_t src_pso, uint32_t target, std::vector<RfxDxilCut> cuts);
     void Stop();
@@ -62,10 +62,10 @@ private:
         reshade::api::device* dev;
         uint64_t src_pso0;
         uint64_t key;
-        bool decensor;
+        uint8_t clear; // ClearBits
         PsoClone clone;
         bool inject = true;
-        std::vector<RfxDxilCut> cuts; // not empty: a UID-cut job (inject and decensor false)
+        std::vector<RfxDxilCut> cuts; // not empty: a UID-cut job (inject false and clear 0)
         uint32_t target = 0; // its back buffer size, width << 16 | height
         bool matcap = false;
     };
@@ -77,6 +77,7 @@ private:
         }
     };
     void Build(Job& job);
+    void ReportFade();
     void Run();
     void Wake();
 
@@ -95,6 +96,7 @@ private:
     std::unordered_map<uint64_t, std::shared_ptr<RfxPatchedPs>> ps_; // WORKER THREAD ONLY
     std::once_flag cached_once_;
     std::unordered_set<uint64_t> cached_; // keys of the cache files holding patched code, as of the first lookup
+    std::unordered_map<uint64_t, bool> faded_; // pixel shaders with the near fade, and whether it could be cleared. WORKER
     unsigned ps_patched_ = 0;
     unsigned ps_failed_ = 0;
     unsigned variants_made_ = 0;

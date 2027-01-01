@@ -23,6 +23,7 @@ function writeBuildStamp(version) {
   while (number.length < 4) number.push(0);
   const digest = crypto.createHash('sha256');
   for (const file of ['rabbitfx/dxil_text.cpp', 'rabbitfx/dxil_text.h', 'rabbitfx/rfx_dxil.cpp', 'rabbitfx/rfx_dxil.h',
+    'rabbitfx/fade_dxil.cpp', 'rabbitfx/fade_dxil.h', '../third_party/3Dmigoto/DirectX11/Mira/NearFade.h',
     'rabbitfx/regex_dxil.cpp', 'rabbitfx/regex_dxil.h', 'rabbitfx/star_coverage.cpp', 'rabbitfx/star_coverage.h',
     'migoto/regex_insert.cpp', 'migoto/regex_insert.h', 'migoto/dx11_text.h', 'rfx_glow_ir.inc', 'rfx_matcap_ir.inc',
     'rabbitfx/rfx_patch.h', 'rabbitfx/rfx_patch.cpp']) digest.update(fs.readFileSync(path.join(root, 'reshade_addon', file)));

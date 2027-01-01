@@ -325,7 +325,7 @@ std::optional<bool> ClaimDraw(DrawContext& ctx)
         const bool skip_any = g_recognition.SkipVbHashAny();
         const bool model_any = g_recognition.ModelHashAny();
         const bool hash_it = g_debug || g_draw_toggles.ibhash_suppress || skip_any || model_any;
-        if ((hash_it || g_settings.decensor) && mc_slot < 0 && index_count >= 256) {
+        if ((hash_it || ClearWatched()) && mc_slot < 0 && index_count >= 256) {
             const CmdState& bound = g_command_lists.Gfx(cmd_list);
             const uint64_t bvb0 = bound.vb[0].va;
             const bool skinned = SkinnedDraw(bound);
@@ -336,7 +336,7 @@ std::optional<bool> ClaimDraw(DrawContext& ctx)
                     (unsigned long long)vs_hash, first_index, index_count, (unsigned long long)bvb0,
                     (unsigned long long)g_recognition.SkinBandLo(), (unsigned long long)g_recognition.SkinBandHi());
             const uint64_t draw_pso = bound.gfx_pso;
-            if (g_settings.decensor && (g_recognition.InSkinBand(bvb0) || g_pipelines.ReadsStream6(draw_pso))) {
+            if (ClearWatched() && (g_recognition.InSkinBand(bvb0) || g_pipelines.ReadsStream6(draw_pso))) {
                 g_pipelines.NoteCharacterDraw(draw_pso);
 #ifdef WWMI_DEBUG
                 if (g_debug) {
@@ -573,7 +573,7 @@ std::optional<bool> ClaimDraw(DrawContext& ctx)
                 HoldClaimedDraw(da, Comps().At(mc_slot));
             } else if (ours) {
                 dc.mc = &Comps().At(mc_slot);
-                if (g_settings.decensor) g_pipelines.NoteCharacterDraw(g_command_lists.Gfx(cmd_list).gfx_pso);
+                if (ClearWatched()) g_pipelines.NoteCharacterDraw(g_command_lists.Gfx(cmd_list).gfx_pso);
 #ifdef WWMI_DEBUG
                 if (g_debug && g_settings.decensor) {
                     uint64_t claim_ps = 0;

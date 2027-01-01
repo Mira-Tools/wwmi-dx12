@@ -52,7 +52,11 @@ void on_bind_pipeline(command_list* cmd_list, pipeline_stage type, pipeline pipe
             }
             const bool hide_uid = g_settings.hide_uid || g_uid_hide.mod_active.load(std::memory_order_relaxed);
             uint64_t v = hide_uid ? g_pipelines.UidVariant(cmd_list->get_device(), pso, g_uid_hide.Target()) : 0;
-            if (!v && DecensorOn()) v = g_pipelines.DecensorVariant(cmd_list->get_device(), pso);
+            const uint8_t clear = ClearNow();
+            if (!v && clear) v = g_pipelines.DecensorVariant(cmd_list->get_device(), pso, clear);
+            // Made while the camera is still off, as it takes a worker some time.
+            if (const uint8_t watched = ClearWatched(); watched & ~clear & kClearFade)
+                g_pipelines.DecensorVariant(cmd_list->get_device(), pso, watched);
             if (v) {
                 reinterpret_cast<ID3D12GraphicsCommandList*>(cmd_list->get_native())
                     ->SetPipelineState(reinterpret_cast<ID3D12PipelineState*>(v));

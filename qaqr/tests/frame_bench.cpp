@@ -83,6 +83,7 @@ struct Options {
     bool twins = false; // every second texture of a mod is a copy of the one before
     std::wstring mod_levels; // the files of the mods' textures, in sRGB: "one" level, or "averaged" ones in RGBA
     float zoom = 1.6f; // of the characters; at 24 the one in the middle fills the picture with two parts of its front
+    bool fade = false; // the characters are so near the camera that they dissolve
     std::vector<std::pair<int, std::vector<int>>> keys; // frame -> virtual keys held for four frames from it
     int rt_at = -1; // an acceleration structure is built in this frame, as with ray tracing on
     std::string back_image; // the back buffer of the last frame as it was presented
@@ -253,6 +254,13 @@ Out main(In i)
     o.a = float4(d.rgb * Tint.rgb * (0.4 + 0.6 * saturate(dot(n, Light.xyz))) + T3.Sample(S, i.uv).rgb * 0.1, 1);
     o.b = float4(n * 0.5 + 0.5, 1);
     o.c = T2.Sample(S, i.uv) * i.c + float4(i.v, 0);
+#endif
+#ifdef FADE
+    // What a character near the camera leaves out, or one that is hidden by the lesser of two constants.
+    float opacity;
+    [branch] if (MatPad[0].x >= 0.5) opacity = min(saturate((i.p.w - MatPad[1].x) * MatPad[1].y), MatPad[2].y);
+    else opacity = min(MatPad[2].x, MatPad[2].y);
+    clip(opacity - frac(52.9829189 * frac(dot(floor(i.p.xy), float2(0.06711056, 0.00583715)))));
 #endif
     return o;
 }
@@ -1084,9 +1092,12 @@ void Renderer::Pipelines()
     auto odefs = defs;
     odefs.push_back(L"OUTLINE");
     const auto cvs = Compile(kCharVs, L"vs_6_0", defs);
-    const auto cps = Compile(kCharPs, L"ps_6_0");
+    std::vector<std::wstring> pdefs;
+    if (g_opt.fade) pdefs.push_back(L"FADE");
+    const auto cps = Compile(kCharPs, L"ps_6_0", pdefs);
+    pdefs.push_back(L"OUTLINE");
     const auto ovs = Compile(kCharVs, L"vs_6_0", odefs);
-    const auto ops = Compile(kCharPs, L"ps_6_0", { L"OUTLINE" });
+    const auto ops = Compile(kCharPs, L"ps_6_0", pdefs);
     const std::vector<DXGI_FORMAT> rts{ DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT };
     depth_pso = pso(cvs, nullptr, skinned, {}, true, D3D12_CULL_MODE_NONE, false, false);
     base_pso = pso(cvs, &cps, skinned, rts, true, D3D12_CULL_MODE_NONE, false, false);
@@ -1372,7 +1383,8 @@ int Renderer::RecordCharPass(Recorder& r, const CharFrame& f, int pass)
                 cl->SetGraphicsRootConstantBufferView(kRootVsB3, f.bones[((size_t)c * kComps + k) * 2 + 1]);
                 cl->SetGraphicsRootConstantBufferView(kRootVsB4, f.bones[((size_t)c * kComps + k) * 2]);
                 if (!depth_only) {
-                    const float tint[64] = { 1, 1, 1, 1 };
+                    // The rest is for --fade: three pixels in ten of a character that near are drawn.
+                    const float tint[64] = { 1, 1, 1, 1, 1, 0, 0, 0, 0.5f, 0.6f, 0, 0, 1, 1 };
                     cl->SetGraphicsRootConstantBufferView(kRootPsB0, f.light_cb);
                     cl->SetGraphicsRootConstantBufferView(kRootPsB2, r.ring.Push(tint, sizeof tint));
                     uint32_t srv[8];
@@ -2556,6 +2568,7 @@ int wmain(int argc, wchar_t** argv)
         else if (a == L"--twins") g_opt.twins = true;
         else if (a == L"--mod-levels") g_opt.mod_levels = next();
         else if (a == L"--zoom") g_opt.zoom = (float)_wtof(next().c_str());
+        else if (a == L"--fade") g_opt.fade = true;
         else if (a == L"--rt-at") g_opt.rt_at = num();
         else if (a == L"--back-image") g_opt.back_image = fs::path(next()).string();
         else if (a == L"--keys") { // <frame>:<vk>+<vk>,<frame>:<vk>

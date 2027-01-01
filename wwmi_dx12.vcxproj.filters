@@ -211,6 +211,9 @@
     <ClCompile Include="reshade_addon\rabbitfx\rfx_dxil.cpp">
       <Filter>rabbitfx</Filter>
     </ClCompile>
+    <ClCompile Include="reshade_addon\rabbitfx\fade_dxil.cpp">
+      <Filter>rabbitfx</Filter>
+    </ClCompile>
     <ClCompile Include="reshade_addon\rabbitfx\star_coverage.cpp">
       <Filter>rabbitfx</Filter>
     </ClCompile>

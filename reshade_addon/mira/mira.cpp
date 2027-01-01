@@ -6,6 +6,8 @@
 #include "../build_stamp.h"
 #include "../mods/mod_set.h"
 #include "../present/frame_sync.h"
+#include "../rabbitfx/decensor_rest.h"
+#include "Mira/Camera.h"
 #include "Mira/Control.h"
 #include "Mira/SettingsFiles.h"
 
@@ -41,6 +43,9 @@ void Step()
     HideStep();
     MatchStep();
     InputStep();
+    const Mira::Camera::Fade fade = Mira::Camera::FadeWanted();
+    g_fade_now.store(fade == Mira::Camera::Fade::Cleared ? kClearFade : 0, std::memory_order_relaxed);
+    g_fade_watched.store(fade != Mira::Camera::Fade::Game ? kClearFade : 0, std::memory_order_relaxed);
     const uint32_t meshes = Mira::Match::filter.watching() ? kWatchMeshes : 0u;
     g_watch.store(meshes | CameraStep() | StageStep(), std::memory_order_relaxed);
 }
@@ -57,3 +62,8 @@ void Shutdown()
 }
 
 } // namespace MiraDx12
+
+void ReportNearFade(unsigned cleared, unsigned left)
+{
+    Mira::Camera::ReportFade(cleared, left);
+}

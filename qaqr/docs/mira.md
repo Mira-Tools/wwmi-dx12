@@ -97,6 +97,16 @@ While the camera flies, the keys and the mouse are kept from the game, as the en
 
 Log: `CAMERAINPUT: ReShade keeps the keys and the mouse from the game`, `the game has the keys and the mouse again`, and once `ReShade lets the keys through to the game` if it finds that out.
 
+### Characters near the camera
+
+`no_fade` of `mira-camera.ini`. `fade_dxil.cpp` finds in DXIL what the engine's `FadeShader.cpp` finds in DXBC; what makes them certain enough is the same code (`Mira/NearFade.h`). It goes the way of the decensor: for each pipeline that draws a character, a variant with the changed pixel shader is made by the worker and bound instead, also where a Mod changes the shader (RabbitFX, `ShaderRegex`, blending, input layouts). The two are apart from each other: the decensor makes the fixed opacity harmless, this the one that knows the distance, and every combination is a variant of its own, kept in `wwmi_dx12/cache`.
+
+A character is what the decensor takes for one: a mesh whose shader reads the stream of shape keys, or one that a Mod replaces. At least one Mod with a mesh has to be loaded for draws to be looked at.
+
+With `no_fade=camera` the variants are made while the camera is still off, from the first time a character is drawn. Until one is ready its character dissolves.
+
+Log: `NEARFADE: 14 pixel shader(s) of characters can be drawn without dissolving near the camera, 2 have it and are left as they are`, and for each shader `RFXDECENSOR ps=…: PATCHED …; near fade: %23 -> 1`. The reason a shader is left is in its `NOT patched` line, with the debug log on. `camera` on the control channel has the two numbers.
+
 ## Sounds and videos
 
 The syntax and `mira-media.ini` are those of the engine's `qaqr/docs/media.md`. Sounds have nothing to do with the graphics API.
@@ -151,4 +161,4 @@ Log, every 600 frames with a dancer: `STAGE: 600 frames: 53.0 draws looked at an
 
 `qaqr/tests/mira.ps1`, after the Release build: the add-on's objects on the software adapter with a made-up game. `control` has a client on the pipe, hides and shows Mods and has settings read again, `scripts` reads every line of several loads of changing length while the text is there and asks for it again when it is gone, and has a buffer evicted that a command had bound, `textures` has textures with the same file loaded, made smaller, let go of and brought back with one of them on the screen, `match` moves a skinned mesh to another hash and has that forgotten while three threads draw it, `camera` reads the changed constants back from the card, `stage` draws with a table bound in place of the game's, `dance` has four threads record five passes of four characters and reads back where the card put their vertices, `media` puts a video into a slot of the game's and binds another, and plays silence. `-Hardware` runs `camera`, `dance` and `media` on the graphics card, with its upload heaps and its video engine. With `MIRA_DEBUG_LAYER=1` in the environment, what the debug layer of Direct3D complains about fails the test; Windows has it as the optional feature Graphics Tools.
 
-`qaqr/tests/input.ps1` is a program beside a real ReShade that flies the camera by window messages alone and looks at which of them reach its window.
+`qaqr/tests/input.ps1` is a program beside a real ReShade that flies the camera by window messages alone and looks at which of them reach its window. `compat.ps1` also draws made-up shaders with a near fade, before and after the change.

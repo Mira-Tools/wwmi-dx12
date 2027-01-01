@@ -135,9 +135,10 @@ static ID3D12PipelineState* RegexPatchedPso(reshade::api::command_list* cmd_list
     g_pipelines.BoundHashes(src_pso, &vs, &ps, &gs);
     std::vector<RegexDxilSrv> srvs;
     uint64_t code_hash = 0;
-    const bool decensor = DecensorOn() && g_patched_ps.Decensored(src_pso);
+    const uint8_t now = ClearNow();
+    const uint8_t clear = now && g_patched_ps.Decensored(src_pso, now) ? now : 0;
     RegexPatchStore& store = mask.star ? g_star_patch : mask_slot ? g_mask_patch : g_regex_patch;
-    const CodeBlob code = ps ? store.Patched(ps, decensor, &srvs, &code_hash, mask_slot, src_pso) : CodeBlob();
+    const CodeBlob code = ps ? store.Patched(ps, clear, &srvs, &code_hash, mask_slot, src_pso) : CodeBlob();
     if (!code) return nullptr;
     if (mask_slot && (srvs.size() != (mask.star ? 2u : 1u) || srvs[0].declared != mask_slot)) return nullptr;
     if (mask.star && (srvs[1].declared != kStarBlueSlot || srvs[0].placed == srvs[1].placed)) return nullptr;
@@ -267,7 +268,7 @@ void SectionDraw(ComponentRun& run, const PortApi::ModDraw& draw)
                 restore_pso = g_command_lists.Gfx(cmd_list).gfx_pso;
             }
             blend_pso = g_pso_variants.BlendFromDesc(cmd_list->get_device(), restore_pso, &cs_blend->blend,
-                MigotoPort::State().blend_factor, DecensorOn());
+                MigotoPort::State().blend_factor, ClearNow());
             regex_pso = RegexPatchedPso(cmd_list, d3d12_cl, restore_pso, &cs_blend->blend, regex_binds, mask);
             if (blend_pso) {
                 d3d12_cl->SetPipelineState(blend_pso);
@@ -296,7 +297,7 @@ void SectionDraw(ComponentRun& run, const PortApi::ModDraw& draw)
         const uint64_t src = g_command_lists.Gfx(cmd_list).gfx_pso;
         if (layout_ovr.pso == src)
             layout_pso = g_pso_variants.InputLayout(
-                cmd_list->get_device(), src, layout_ovr.elements, layout_ovr.count, DecensorOn(), false);
+                cmd_list->get_device(), src, layout_ovr.elements, layout_ovr.count, ClearNow(), false);
         else if (DiagOnce("ILAYOUT-PSO", CompKey(dm, wc ? (int)wc->index : 0)))
             logger::write(
                 "ILAYOUT mod=%d comp=%d: the layout override was made for pso=%llx, this draw has pso=%llx -- drawn with the game's layout",
@@ -316,7 +317,7 @@ void SectionDraw(ComponentRun& run, const PortApi::ModDraw& draw)
     bool rfxp_glow = false; // the variant carries the glow block AND this component armed it
     bool rfxp_matcap = false; // the variant carries the matcap block AND the section bound a matcap
     std::vector<WclSlotOvr> rfxp_binds;
-    const bool rfx_censor = DecensorOn();
+    const uint8_t rfx_censor = ClearNow();
     if (g_rfx_toggles.patch && (rfx_glow.fxmap.ptr || rfx_glow.active || matcap.armed) && !dc.full_shadow) {
         if (blend_pso || regex_pso) {
             if (DiagOnce("RFXPATCH-BLEND", CompKey(dm, wc ? (int)wc->index : 0)))

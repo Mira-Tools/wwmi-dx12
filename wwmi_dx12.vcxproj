@@ -131,6 +131,7 @@ exit /b 0</Command>
     <ClCompile Include="reshade_addon\rabbitfx\dxil_text.cpp" />
     <ClCompile Include="reshade_addon\rabbitfx\lamp_dxil.cpp" />
     <ClCompile Include="reshade_addon\rabbitfx\rfx_dxil.cpp" />
+    <ClCompile Include="reshade_addon\rabbitfx\fade_dxil.cpp" />
     <ClCompile Include="reshade_addon\rabbitfx\regex_dxil.cpp" />
     <ClCompile Include="reshade_addon\rabbitfx\star_coverage.cpp" />
     <ClCompile Include="reshade_addon\rabbitfx\mod_pso_worker.cpp" />
@@ -350,6 +351,9 @@ string[] rfxFiles =
     @"reshade_addon\rabbitfx\dxil_text.h",
     @"reshade_addon\rabbitfx\rfx_dxil.cpp",
     @"reshade_addon\rabbitfx\rfx_dxil.h",
+    @"reshade_addon\rabbitfx\fade_dxil.cpp",
+    @"reshade_addon\rabbitfx\fade_dxil.h",
+    @"third_party\3Dmigoto\DirectX11\Mira\NearFade.h",
     @"reshade_addon\rabbitfx\regex_dxil.cpp",
     @"reshade_addon\rabbitfx\regex_dxil.h",
     @"reshade_addon\rabbitfx\star_coverage.cpp",

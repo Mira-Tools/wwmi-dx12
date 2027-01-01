@@ -2,7 +2,8 @@
 #   pwsh qaqr/tests/frame_bench.ps1 -Addon a.addon64,b.addon64 -Rounds 5
 # Several add-ons are run in turn, round after round, so that a slower or faster minute hits all of them; "none" is
 # ReShade without the add-on. "a.addon64+modules" has the settings of the modules that are off without them (camera and
-# stage), "a.addon64+bare" those that turn the others off (match counts, sounds, videos). The table gives each figure's median over the rounds and its spread (max - min).
+# stage), "a.addon64+nofade" has characters whole near the camera, "a.addon64+bare" those that turn the others off (match
+# counts, sounds, videos). The table gives each figure's median over the rounds and its spread (max - min).
 param(
     [string[]]$Addon = @(),
     [int]$Rounds = 5,
@@ -62,10 +63,11 @@ $env:RESHADE_DISABLE_INPUT_HOOK = '1'
 
 $settings = @{
     modules = @{ camera = "[camera]`ntoggle=f7`n"; stage = "[stage]`nplay=f6`n" }
+    nofade  = @{ camera = "[camera]`nno_fade=on`n" }
     bare    = @{ match = "remap = 0`nwatch = 0`n"; media = "[Audio]`nenabled = 0`n[Video]`nenabled = 0`n" }
 }
 function Invoke-Bench([string]$which, [string[]]$more) {
-    $which, $with = $which -split '\+(?=modules$|bare$)'
+    $which, $with = $which -split '\+(?=modules$|nofade$|bare$)'
     Remove-Item -Force -ErrorAction SilentlyContinue "$Stage/WWMI/mira-*.ini"
     if ($with) { foreach ($m in $settings[$with].GetEnumerator()) { [IO.File]::WriteAllText("$Stage/WWMI/mira-$($m.Key).ini", $m.Value) } }
     Remove-Item -Force -ErrorAction SilentlyContinue "$bin/wwmi_dx12.addon64", "$bin/wwmi_dx12_addon.log", "$bin/ReShade.log"

@@ -57,10 +57,10 @@ public:
     // The shader hashes of a PSO (vs or cs, ps, gs; 0 = none), read without a lock -- the bind hook's path.
     // True: a compute pipeline. `skinned` as Skinned() says.
     bool BoundHashes(uint64_t pso, uint64_t* vs_or_cs, uint64_t* ps, uint64_t* gs, bool* skinned = nullptr);
-    // The PSO's decensor-only variant, lock-free; 0 = none (yet), or its pixel shader has not drawn a character.
-    // The first ask queues the build.
-    uint64_t DecensorVariant(reshade::api::device* dev, uint64_t pso);
-    void SetDecensorVariant(uint64_t pso, uint64_t variant);
+    // The PSO's variant `clear`ed of that alone (ClearBits), lock-free; 0 = none (yet), or its pixel shader has not
+    // drawn a character. The first ask queues the build.
+    uint64_t DecensorVariant(reshade::api::device* dev, uint64_t pso, uint8_t clear);
+    void SetDecensorVariant(uint64_t pso, uint8_t clear, uint64_t variant);
     // A character draw (a mod's, or any skinned one) runs on `pso`: its pixel shader is one DecensorVariant answers
     // for, from now on.
     void NoteCharacterDraw(uint64_t pso);
@@ -121,7 +121,7 @@ private:
         std::atomic<uint64_t> ps{ 0 };
         std::atomic<uint64_t> gs{ 0 };
         std::atomic<bool> compute{ false }; // vc is a compute shader's
-        std::atomic<uint64_t> dc{ 0 }; // 0 = not asked, 1 = asked / none, else the decensor variant
+        std::atomic<uint64_t> dc[3]{}; // by clear - 1: 0 = not asked, 1 = asked / none, else the variant
         std::atomic<uint64_t> psr{ ~0ull }; // PsReadMask
         std::atomic<bool> text{ false }; // its PS draws UI text
         std::atomic<uint64_t> uc{ 0 }; // as dc, the UID-cut variant for the back buffer size ucz
