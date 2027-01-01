@@ -12,13 +12,15 @@ struct SkU0Ident;
 
 namespace MiraDx12 {
 
+// Where the add-on registers its events.
+void RegisterEvents();
 // Once a frame on the thread that steps, after the engine's [Present] list and its keys, without the engine lock.
 void Step();
 // This code is about to be unloaded.
 void Shutdown();
 
-// What a draw of the game is looked at for in this frame, set by Step.
-enum Watch : uint32_t { kWatchMeshes = 1 };
+// What a draw or dispatch of the game is looked at for in this frame, set by Step.
+enum Watch : uint32_t { kWatchMeshes = 1, kWatchCamera = 2 };
 inline std::atomic<uint32_t> g_watch{ 0 };
 
 // ---- hide.cpp: the Mods out of the picture, the add-on and its state staying as they are ----
@@ -44,14 +46,31 @@ void ReadsDropped();
 // A mesh's hash as the scripts have it.
 using MiraPort::IniHash;
 
+// ---- camera_cbs.cpp: the picture through another camera (Mira/Camera.h) ----
+// The constants bound for the draw or dispatch that is about to be recorded.
+void LookAtConstants(reshade::api::command_list* cmd_list, bool compute);
+void NotePipeline(uint32_t count, const reshade::api::pipeline_subobject* subobjects, reshade::api::pipeline pipeline);
+void ForgetPipeline(reshade::api::pipeline pipeline);
+void ForgetResource(ID3D12Resource* res);
+
 // ---- The hot points ----
 
+inline void BeforeDraw(reshade::api::command_list* cmd_list)
+{
+    if (g_watch.load(std::memory_order_relaxed) & kWatchCamera) LookAtConstants(cmd_list, false);
+}
+inline void BeforeDispatch(reshade::api::command_list* cmd_list)
+{
+    if (g_watch.load(std::memory_order_relaxed) & kWatchCamera) LookAtConstants(cmd_list, true);
+}
 inline void BeforeDrawIndexed(
     reshade::api::command_list* cmd_list, uint32_t index_count, uint32_t first_index, int32_t base_vertex)
 {
-    if (!g_watch.load(std::memory_order_relaxed)) return;
+    const uint32_t watch = g_watch.load(std::memory_order_relaxed);
+    if (!watch) return;
+    if (watch & kWatchCamera) LookAtConstants(cmd_list, false);
     const Mira::Match::Filter& wanted = Mira::Match::filter;
-    if (wanted.watching() &&
+    if ((watch & kWatchMeshes) && wanted.watching() &&
         (wanted.passes({ first_index, index_count }) || wanted.followed.load(std::memory_order_relaxed) ||
             g_open_meshes.load(std::memory_order_relaxed)))
         NoteMeshDraw(cmd_list, index_count, first_index, base_vertex);

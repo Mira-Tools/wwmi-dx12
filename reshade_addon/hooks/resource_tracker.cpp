@@ -309,4 +309,5 @@ void on_destroy_resource(device*, resource res)
     if (g_hooks_toggles.reloc_forget_on_destroy) g_buffer_reloc.ForgetResource((uint64_t)res.handle);
     SkOnDestroyed(reinterpret_cast<ID3D12Resource*>(res.handle));
     g_game_cbs.Forget(reinterpret_cast<ID3D12Resource*>(res.handle));
+    MiraDx12::ForgetResource(reinterpret_cast<ID3D12Resource*>(res.handle));
 }

@@ -4,6 +4,7 @@
 #include "globals.h"
 #include "HackerDevice.h"
 #include "HackerContext.h"
+#include "Mira/Camera.h"
 #include "Mira/Scripts.h"
 #include "../../migoto/frame_analysis_engine.h"
 #include "../../migoto/port_api_internal.h"
@@ -18,6 +19,11 @@ void FrameBegin()
 void FrameInput()
 {
     Mira::Scripts::FrameInput(&PortApi::g_dev);
+    // A reload may wait for the card to be done with the Mods, but the camera reads its settings once.
+    static bool s_waiting = false;
+    const bool reload = G->gReloadConfigPending && !s_waiting;
+    s_waiting = G->gReloadConfigPending;
+    Mira::Camera::Frame(reload, G->mResolutionInfo.width, G->mResolutionInfo.height);
 }
 
 void FrameEnd()

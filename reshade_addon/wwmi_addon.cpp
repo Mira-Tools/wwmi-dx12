@@ -115,6 +115,7 @@ static bool on_draw_guarded(command_list* cmd_list, uint32_t vertex_count, uint3
     uint32_t first_vertex, uint32_t first_instance)
 {
     WWMI_GUARD_BEGIN("on_draw")
+    MiraDx12::BeforeDraw(cmd_list);
 #ifdef WWMI_DEBUG
     g_tex_draw_watch.NoteNonIndexed(cmd_list, vertex_count);
     g_section_textures.NoteNamedRefTextures(cmd_list);
@@ -390,6 +391,7 @@ static void RegisterEvents()
 #endif
     reshade::register_event<reshade::addon_event::dispatch>(OWN_DEVICE(HP(dispatch)));
     reshade::register_event<reshade::addon_event::present>(OWN_DEVICE(HP(present)));
+    MiraDx12::RegisterEvents();
 
     ProfBindLibSteps(); // the lib's timed steps -> their rows, before the overlay can enable the profiler
     DockOverlayPanelOnce();

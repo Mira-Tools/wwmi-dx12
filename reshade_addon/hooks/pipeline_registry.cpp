@@ -18,6 +18,7 @@
 #include "../migoto/dx12_input_layout.h"
 #include "../migoto/port_api.h"
 #include "../mods/wwmi_runtime.h"
+#include "../mira/mira.h"
 #include <cstring>
 
 PipelineRegistry g_pipelines;
@@ -599,9 +600,11 @@ void on_init_pipeline(device* device, pipeline_layout layout, uint32_t subobject
     const pipeline_subobject* subobjects, pipeline pipeline)
 {
     g_pipelines.Register(device, layout, subobject_count, subobjects, pipeline);
+    MiraDx12::NotePipeline(subobject_count, subobjects, pipeline);
 }
 
 void on_destroy_pipeline(device* device, pipeline pipeline)
 {
     g_pipelines.Forget(device, pipeline);
+    MiraDx12::ForgetPipeline(pipeline);
 }

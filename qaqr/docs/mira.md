@@ -1,6 +1,6 @@
 # Modules shared with the Direct3D 11 runtime
 
-The engine's folder `DirectX11/Mira` (in `third_party/3Dmigoto`) holds features that know no graphics API: the control channel, script animation, `mira-options.ini` and `mira-binds.ini`, the match counts. How they are used is described in that repository under `qaqr/docs` and is the same here; the settings files lie in the WWMI folder beside `d3dx.ini`. This page is about what Direct3D 12 adds.
+The engine's folder `DirectX11/Mira` (in `third_party/3Dmigoto`) holds features that know no graphics API: the control channel, script animation, `mira-options.ini` and `mira-binds.ini`, the match counts, the free camera. How they are used is described in that repository under `qaqr/docs` and is the same here; the settings files lie in the WWMI folder beside `d3dx.ini`. This page is about what Direct3D 12 adds.
 
 ## Where the files are
 
@@ -55,6 +55,21 @@ The add-on also claims a mesh when all index ranges of a Mod turn up in one fram
 
 `mira-remap.txt` is the same file, with the same hashes, that the Direct3D 11 runtime writes.
 
+## Camera
+
+Direct3D 12 games write constants straight into upload heaps, so there is no call to take them from. `camera_cbs.cpp` changes them where a draw or a dispatch is about to be recorded with them, which is after the game filled them and before any list that reads them is executed.
+
+Only what the bound shaders declare is looked at, by the size their DXIL states, and every address once a frame:
+
+* buffers of 1 KiB and more, but for skeletons, until the View is known; then those as large as the View, and four others a frame;
+* while another camera is shown, and once the View of this frame was written, also buffers of 64 bytes to 4 KiB that pixel and compute shaders read. A shader in whose buffers twelve looks found nothing of the camera is not looked at again, one in which something was found always is.
+
+Constant buffers that are bound through descriptor tables are not seen; this game binds root addresses.
+
+What compute shaders declare is read when their pipelines are made, and only if `mira-camera.ini` or `mira-stage.ini` exists at the start. When the file is made later and read with F10, View constants that only compute shaders use keep the game's camera until the next start.
+
+Log, every 600 frames with another camera and when it ends: `CAMERA: 600 frame(s): a frame has 2.0 View(s) and 1.0 other constants written, 3.0 buffers read, 16.4 KB in all, in 40 us`. On Direct3D 12 the lines of the camera itself are in `d3d11_log.txt`, if `d3dx.ini` asks for one.
+
 ## Tests
 
-`qaqr/tests/mira.ps1`, after the Release build: the add-on's objects on the software adapter with a made-up game. `control` has a client on the pipe and hides and shows Mods, `match` moves a skinned mesh to another hash.
+`qaqr/tests/mira.ps1`, after the Release build: the add-on's objects on the software adapter with a made-up game. `control` has a client on the pipe and hides and shows Mods, `match` moves a skinned mesh to another hash, `camera` reads the changed constants back from the card. `-Hardware` measures the camera with the upload heaps of the graphics card.

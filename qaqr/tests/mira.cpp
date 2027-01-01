@@ -154,6 +154,7 @@ double Frame(Gpu& gpu)
 
 void TestControl();
 void TestMatch();
+void TestCamera(bool hardware);
 
 int main(int argc, char** argv)
 {
@@ -163,8 +164,10 @@ int main(int argc, char** argv)
         TestControl();
     else if (part == "match")
         TestMatch();
+    else if (part == "camera")
+        TestCamera(argc > 2);
     else
-        return puts("mira.exe control | match"), 2;
+        return puts("mira.exe control | match | camera [hardware]"), 2;
     printf("%.*s: %s\n", (int)part.size(), part.data(), failures ? "FAILED" : "passed");
     fflush(stdout);
     // Worker threads and engine statics of a program that was never meant to end here.
