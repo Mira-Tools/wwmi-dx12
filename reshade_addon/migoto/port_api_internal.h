@@ -2,6 +2,7 @@
 #include "port_api.h"
 #include "../core/engine_mutex.h"
 #include <DirectXMath.h>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -39,6 +40,9 @@ void TextureOverrideReadVars(TextureOverride* to, std::vector<const float*>& var
 std::unordered_map<std::wstring_view, ExplicitCommandListSection*>& ExplicitIndex();
 std::unordered_map<const void*, const std::wstring*>& ExplicitNameIndex();
 std::unordered_map<const void*, const std::wstring*>& CustomResourceNameIndex();
+
+// The [TextureOverride] sections of a namespace.
+void ForEachSectionOfNs(const wchar_t* ns, const std::function<void(const TextureOverride&)>& tell);
 
 // Each extra copy drawn this frame gets its mod's [CommandListUpdateMergedSkeleton] run on its own state (port_skel_copies.cpp).
 void RunSkelCopyUpdates();

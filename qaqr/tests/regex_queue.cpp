@@ -29,6 +29,18 @@ static void TestQueue(const void* data, size_t size, bool star)
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
         patched = store.Patched(hash, false, &srvs, &patched_hash, slot, pso);
     }
+    if (patched && !star) {
+        // Its Mod is switched off: the patch is gone at once, and is not made again for a plan without the group. On
+        // again it is there in the same moment, without a compiler.
+        const std::wstring off = L"shaderregex_test";
+        store.Switched({ off });
+        assert(!store.Planned(hash));
+        store.Switched({});
+        assert(store.Planned(hash));
+        uint64_t again = 0;
+        srvs.clear();
+        assert(store.Patched(hash, false, &srvs, &again, slot, pso) == patched && again == patched_hash);
+    }
     store.Stop();
     if (!patched) fprintf(stderr, "%s\n", store.Report().c_str());
     assert(patched && patched_hash && srvs.size() == (star ? 2u : 1u) && srvs[0].declared == slot);

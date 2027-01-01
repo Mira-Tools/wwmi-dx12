@@ -25,6 +25,7 @@
 #include "dx12_dump_readback.h" // the synchronous staging readback their dump engine assumes
 #include "dump_watchdog.h" // DumpStage: the Map(READ) / CopyResource leaves report their position
 #include "dx12_input_layout.h" // CurrentInputLayout, for IAGetInputLayout
+#include "Mira/PackSwitch.h" // rehearsing: nothing of it reaches the game's list
 #include "prof_core.h" // ProfGpuWork -- the performance report's work rows
 #include "../instrumentation/gpu_timer.h" // GT_ShimCopy -- the performance monitor's graphics card rows
 #include "../instrumentation/skel_capture.h"
@@ -348,7 +349,7 @@ static void SayVsWindowEmpty(UINT slot)
 static void PublishVsCbRoots(UINT s, UINT n)
 {
     const Dx12Bridge& br = GetDx12Bridge();
-    if (!br.cl || !br.vs_cb_root) return;
+    if (!br.cl || !br.vs_cb_root || Mira::Packs::rehearsing) return;
     PipeState& st = State();
     for (UINT i = 0; i < n; ++i) {
         const UINT slot = s + i;
@@ -551,6 +552,7 @@ void STDMETHODCALLTYPE Dx12Context::IASetVertexBuffers(
         if (st.vb[slot] && slot + 1 > st.num_vb) st.num_vb = slot + 1;
 
         // ...and through to the real pipeline, exactly as theirs does.
+        if (Mira::Packs::rehearsing) continue;
         const Dx12Bridge& b = GetDx12Bridge();
         D3D12_GPU_VIRTUAL_ADDRESS va = 0;
         UINT sz = 0;
@@ -601,6 +603,7 @@ void STDMETHODCALLTYPE Dx12Context::IASetIndexBuffer(ID3D11Buffer* pIB, DXGI_FOR
     st.ib_format = Format;
     st.ib_offset = Offset;
     st.ib_gen = ++g_ia_write_gen;
+    if (Mira::Packs::rehearsing) return;
 
     const Dx12Bridge& b = GetDx12Bridge();
     D3D12_GPU_VIRTUAL_ADDRESS va = 0;

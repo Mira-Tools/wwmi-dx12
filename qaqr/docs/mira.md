@@ -1,13 +1,13 @@
 # Modules shared with the Direct3D 11 runtime
 
-The engine's folder `DirectX11/Mira` (in `third_party/3Dmigoto`) holds features that know no graphics API: the control channel, script animation, `mira-options.ini` and `mira-binds.ini`, the match counts, the free camera, sounds and videos, dances, and what changes the game's own objects. How they are used is described in that repository under `qaqr/docs` and is the same here; the settings files lie in the WWMI folder beside `d3dx.ini`. This page is about what Direct3D 12 adds.
+The engine's folder `DirectX11/Mira` (in `third_party/3Dmigoto`) holds features that know no graphics API: the control channel, script animation, `mira-options.ini` and `mira-binds.ini`, single Mods switched off and on, the match counts, the free camera, sounds and videos, dances, and what changes the game's own objects. How they are used is described in that repository under `qaqr/docs` and is the same here; the settings files lie in the WWMI folder beside `d3dx.ini`. This page is about what Direct3D 12 adds.
 
 ## Where the files are
 
 | Path | What |
 | --- | --- |
 | `third_party/3Dmigoto/DirectX11/Mira` | The modules. `migoto_engine.vcxproj` copies the folder with its subfolders to `build_addon/3dm_src/Mira` and compiles every `.cpp` in it, so a new file needs no entry anywhere. Subfolders are libraries of their own and are compiled as plain C++, without the settings of the engine. What hooks Direct3D 11 stays out by `WwmiMiraSkip`: files named `…11.*`, `StageHost.cpp`, `MediaDevice.cpp`, and the picture options of that runtime (`Display` and what it switches), of which the add-on has its own. |
-| `reshade_addon/mira/engine` | Compiled into the engine library, next to the engine's own types: the host (`host.cpp`), the frame (`engine_frame.cpp`), the matches (`match_port.cpp`), sounds and videos (`media_port.cpp`). Any `.cpp` put there is built. |
+| `reshade_addon/mira/engine` | Compiled into the engine library, next to the engine's own types: the host (`host.cpp`), the frame (`engine_frame.cpp`), the matches (`match_port.cpp`), sounds and videos (`media_port.cpp`), Mods that are switched (`pack_port.cpp`). Any `.cpp` put there is built. |
 | `reshade_addon/mira` | Compiled into the add-on, next to the game's command lists and resources. `mira.h` is the only header the rest of the add-on includes. Any `.cpp` put there is built. |
 
 A further module gets a file in `reshade_addon/mira`, its calls in `mira.h` and, if it does something once a frame, a line in `MiraDx12::Step`.
@@ -33,7 +33,7 @@ While the add-on is switched off (F6) it does not step, the control channel does
 
 `version` in `status` is that of WWMI-DX12, not of the engine. `camera` and `matches` are as on Direct3D 11. `motion` is there as well, see [Stage](#stage).
 
-`settings` knows `camera`, `match`, `media` and `stage`, and in the game itself `game`. `display` and `video` are settings of the Direct3D 11 runtime and give `not_found`; the add-on's own are in `wwmi_dx12.ini`.
+`settings` knows `camera`, `match`, `media`, `packs` and `stage`, and in the game itself `game`. `display` and `video` are settings of the Direct3D 11 runtime and give `not_found`; the add-on's own are in `wwmi_dx12.ini`.
 
 ## Hiding the Mods
 
@@ -42,6 +42,31 @@ While the add-on is switched off (F6) it does not step, the control channel does
 What the add-on's own settings do (outlines, UID, decensor) stays. A Mod that hides the UID shows it while it is hidden.
 
 Log: `HIDE: the Mods are hidden -- …` and `HIDE: the Mods are shown again -- …`.
+
+## Switching single Mods
+
+`pack` and `mira-packs.ini` are those of the engine's `qaqr/docs/control.md` and `options.md`. What the engine does for its lists is the same. The sections of meshes and textures are run by the add-on, which also holds a good deal of what a Mod is made of, so it asks for the part of a folder (`MiraPort::PartOf`) in these places:
+
+| | Off | While it rehearses |
+| --- | --- | --- |
+| A section run by the add-on (`RunSection` in `port_dispatch.cpp`) | does not run | runs |
+| A draw of a mesh several Mods are for (`PickSharedRangeSlot`) | another one's, or the game's own | the one's that is still there |
+| A draw of a mesh only it is for | the game's | its section runs for what it computes, the game's mesh is drawn |
+| The skeletons and shape keys the add-on replays | not worked out | worked out |
+| Textures in place of the game's | its own are taken out of the descriptor heaps, and the sections of the others are asked again | its sections are run for the textures on the screen, which has them loaded |
+| Shader changes of `[ShaderRegex]` | the patches for shaders it has a part in are put aside (`RegexPatchStore::Switched`), and planned again without it | as off |
+| Mesh buffers | let go of after ten seconds | loaded |
+| Textures in memory | let go of after ten seconds, as those without room are | loaded |
+
+* A rehearsal ends when the meshes of the Mods in question that are on the screen and the textures they asked for are in memory, after three frames at the least and five seconds at the most (`PacksReady`). So the first use of a Mod takes longer to answer than the next one, and the picture stays as it was until then.
+* What a list binds, draws or hands to RabbitFX while it rehearses goes nowhere: `MiraPort` puts the engine's bindings back, and the add-on's context writes nothing to the game's command list.
+* Commands collect what they bind and write it when something needs it. So the slots are settled before a rehearsal ends, or what is left of it would reach the game's draw that follows.
+* Each section is given what the game has bound, whoever ran before it. So a rehearsing section does not see the bindings of the one that leaves, which Direct3D 11 takes care of with a witness.
+* What shaders read is left alone until the card is done with the pictures that were drawn before the switch. Only the slots that the game copies its descriptors from change at once. Otherwise the last picture would be half of the one Mod and half of the other.
+* A patch for a shader that two Mods have changed together and only one will change now is built in the background, as at the start. Until it is ready the shader is the game's.
+* A namespace whose scripts lie in several folders goes by the folder of its first section.
+
+Log: `PACKS: 2 Mod folder(s) switched off or on, with 24 texture rule(s) -- …`, `PACKS: 120 slot(s) that shaders read were given the game's texture back …` a few frames later, and `PACKS: 24 texture(s) of switched off Mods let go of`.
 
 ## The game's objects
 
@@ -172,7 +197,9 @@ Log, every 600 frames with a dancer: `STAGE: 600 frames: 53.0 draws looked at an
 
 ## Tests
 
-`qaqr/tests/mira.ps1`, after the Release build: the add-on's objects on the software adapter with a made-up game. `control` has a client on the pipe, hides and shows Mods and has settings read again, `scripts` reads every line of several loads of changing length while the text is there and asks for it again when it is gone, and has a buffer evicted that a command had bound, `textures` has textures with the same file loaded, made smaller, let go of and brought back with one of them on the screen, `match` moves a skinned mesh to another hash and has that forgotten while three threads draw it, `camera` reads the changed constants back from the card, `stage` draws with a table bound in place of the game's, `dance` has four threads record five passes of four characters, lets them dance and stand still, and reads back where the card put their vertices, `media` puts a video into a slot of the game's and binds another, and plays silence, and `objects` runs itself as a program with the game's name, the engine's made-up Unreal and a window on a desktop of its own. `-Hardware` runs `camera`, `dance` and `media` on the graphics card, with its upload heaps and its video engine. With `MIRA_DEBUG_LAYER=1` in the environment, what the debug layer of Direct3D complains about fails the test; Windows has it as the optional feature Graphics Tools. `MIRA_LOG=<file>` has the add-on's log written there.
+`qaqr/tests/mira.ps1`, after the Release build: the add-on's objects on the software adapter with a made-up game. `control` has a client on the pipe, hides and shows Mods and has settings read again, `scripts` reads every line of several loads of changing length while the text is there and asks for it again when it is gone, and has a buffer evicted that a command had bound, `textures` has textures with the same file loaded, made smaller, let go of and brought back with one of them on the screen, `match` moves a skinned mesh to another hash and has that forgotten while three threads draw it, `camera` reads the changed constants back from the card, `stage` draws with a table bound in place of the game's, `dance` has four threads record five passes of four characters, lets them dance and stand still, and reads back where the card put their vertices, `media` puts a video into a slot of the game's and binds another, and plays silence, `packs` puts one Mod in the place of another and looks at what is drawn and bound in every frame between, and `objects` runs itself as a program with the game's name, the engine's made-up Unreal and a window on a desktop of its own. `-Hardware` runs `camera`, `dance` and `media` on the graphics card, with its upload heaps and its video engine. With `MIRA_DEBUG_LAYER=1` in the environment, what the debug layer of Direct3D complains about fails the test; Windows has it as the optional feature Graphics Tools. `MIRA_LOG=<file>` has the add-on's log written there.
+
+`features.ps1 -Only packs` switches the outfits of three moving characters through a real ReShade, there and back, and compares every picture with that of a run with only the one or the other; then the same with one outfit and the game's own characters.
 
 No test is heard: `silent.h` takes the warning tones of the engine out of the program, and the scripts are written with `show_warnings = 0`.
 

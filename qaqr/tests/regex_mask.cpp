@@ -73,6 +73,25 @@ void TestRegexMask()
     assert(PortApi::ShaderRegexPlan(&in, 1, serial, planned) && planned.empty());
     assert(PortApi::ShaderRegexPlan(&in, 1, serial, planned, 119) && planned.size() == 1);
     TestMaskQueue(data, size);
+
+    // As the engine does it for a Mod that is switched off and on again (Mira/PackSwitch.h): no new parse, so the
+    // serial stays, and the shaders are only planned again.
+    shader_regex_group_index.push_back(&group);
+    const uint32_t index[] = { (uint32_t)shader_regex_group_index.size() - 1 };
+    const unsigned switches = PortApi::ShaderRegexSwitches();
+    group.off = true;
+    PortApi::ShaderRegexSwitched(index);
+    assert(PortApi::ShaderRegexSwitches() != switches && !PortApi::ShaderRegexMaskSlot());
+    assert(PortApi::ShaderRegexGroupsOff().contains(L"shaderregex_test"));
+    planned.clear();
+    assert(!PortApi::ShaderRegexPlan(&in, 1, serial, planned, 119) || planned.empty());
+    group.off = false;
+    PortApi::ShaderRegexSwitched(index);
+    assert(PortApi::ShaderRegexGroupsOff().empty() && PortApi::ShaderRegexMaskSlot() == 119);
+    planned.clear();
+    assert(PortApi::ShaderRegexPlan(&in, 1, serial, planned, 119) && planned.size() == 1);
+    shader_regex_group_index.pop_back();
+
     PortApi::EnableShaderRegex(false);
     assert(!PortApi::ShaderRegexMaskSlot());
     PortApi::ShaderRegexParsed();

@@ -23,6 +23,8 @@ public:
     // From pipeline creation: the bytecode is queued while the mods are unparsed or a group wants it, and kept queued
     // while A29 is off, so that it can be turned on in play.
     void Offer(uint64_t hash, char stage, const void* code, size_t size);
+    // Mods with such groups were switched off or on: the patches are planned again, now.
+    void Switched();
     void Stop();
 
 private:
@@ -39,6 +41,7 @@ private:
     };
     void Run();
     bool MatchAll(unsigned serial);
+    bool PlanAll(unsigned serial);
     bool Plan(const std::vector<PortApi::ShaderRegexInput>& batch, unsigned serial);
     void Forget();
 
@@ -47,6 +50,7 @@ private:
     std::deque<Pending> queue_;
     std::unordered_set<uint64_t> offered_;
     bool stop_ = false;
+    bool switched_ = false;
     WorkerThread thread_;
     std::vector<Pending> deferred_; // unmatched stages, disassembled only if a later parse wants them
     std::unordered_map<uint64_t, Kept> views_; // worker thread only

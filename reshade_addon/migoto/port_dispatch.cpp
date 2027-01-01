@@ -19,6 +19,7 @@
 #include "dx12_wrap.h"
 #include "../core/log.h"
 #include "../mira/engine/match_port.h"
+#include "../mira/engine/pack_port.h"
 #include "prof_core.h" // PROF(PL_*): the engine-lock WAITs measured apart from the work, the lookups
 #include "../core/fold_case.h"
 
@@ -520,7 +521,7 @@ template <class Find> bool RunSection(Find&& find, DrawInfo* draw, SlotScope sco
     const SectionHit hit = find();
     lookup_scope.End();
     if (hit.to) {
-        if (MiraPort::Refused(*hit.to)) return false;
+        if (MiraPort::Refused(*hit.to) || MiraPort::PartOf(*hit.to) == MiraPort::Part::Off) return false;
         if (draw) hit.to->tally.hit(G->frame_no);
         RunList(&hit.to->command_list, &ci, false, scope);
         QueuePost(&hit.to->post_command_list, ci); // runs in RunPendingPost, after the draw
@@ -603,7 +604,8 @@ const wchar_t* NameIn(std::unordered_map<const void*, const std::wstring*>& idx,
 
 bool TypedTrampoline(const MigotoPort::ObservedCmd& in, void*)
 {
-    if (!g_typed_cb) return true;
+    // What a Mod that is only about to come on hands over, to RabbitFX for one, is not for the draws that follow.
+    if (!g_typed_cb || Mira::Packs::rehearsing) return true;
     PROF(PL_PS_Observe);
     ObservedCommand o;
     if (in.kind == MigotoPort::ObservedCmd::Kind::RunList)
@@ -741,11 +743,18 @@ void LogSelClass(TextureOverride* to, bool sel)
     }
 }
 
+// What is found out about the lists of sections holds until the next load, and until a Mod is switched: while one is
+// about to come on, its lists are not its own (Mira/PackSwitch.h).
+uint64_t ListsGeneration()
+{
+    return (uint64_t)LoadGeneration() << 32 | MiraPort::PacksRevision();
+}
+
 bool SelectsResource(TextureOverride* to)
 {
     static std::unordered_map<const TextureOverride*, bool> s_cache;
-    static unsigned s_gen = ~0u;
-    const unsigned gen = LoadGeneration();
+    static uint64_t s_gen = ~0ull;
+    const uint64_t gen = ListsGeneration();
     if (gen != s_gen) {
         s_cache.clear();
         s_gen = gen;
@@ -761,6 +770,12 @@ bool SelectsResource(TextureOverride* to)
     }
     LogSelClass(to, sel);
     return sel;
+}
+
+// Its textures are not the ones to show yet, see MiraPort::AskForTextures. One that is switched off matches nothing.
+bool AboutToCome(const TextureOverride* to)
+{
+    return MiraPort::PartOf(*to) == MiraPort::Part::Rehearses;
 }
 
 bool (*g_textures_off)(const std::wstring& ns) = nullptr; // SetTexturesOff; under EngineLock
@@ -880,8 +895,8 @@ struct SelEntry {
 SelEntry& SelEntryOf(TextureOverride* to)
 {
     static std::unordered_map<const TextureOverride*, SelEntry> s_sel;
-    static unsigned s_gen = ~0u;
-    const unsigned gen = LoadGeneration();
+    static uint64_t s_gen = ~0ull;
+    const uint64_t gen = ListsGeneration();
     if (gen != s_gen) {
         s_sel.clear();
         s_gen = gen;
@@ -1098,7 +1113,7 @@ ID3D12Resource* SelectTextureOverride(uint32_t texture_hash, bool* cacheable)
     ID3D11Resource* picked = nullptr;
     CustomResource* loading = nullptr;
     for (TextureOverride* to : matches) {
-        if (!SelectsResource(to) || ModSwitchedOff(to)) continue;
+        if (AboutToCome(to) || !SelectsResource(to) || ModSwitchedOff(to)) continue;
         if (!RunSelection(to, picked, loading) && cacheable) *cacheable = false;
     }
     if (!picked) {
@@ -1143,7 +1158,7 @@ ID3D12Resource* SelectTextureOverrideNs(uint32_t texture_hash, const wchar_t* ns
     for (TextureOverride* to : matches) {
         if (!SectionInNs(to->ini_section, ns, nlen)) continue;
         own = true;
-        if (!SelectsResource(to) || ModSwitchedOff(to)) continue;
+        if (AboutToCome(to) || !SelectsResource(to) || ModSwitchedOff(to)) continue;
         own_ran = true;
         if (!RunSelection(to, picked, loading) && cacheable) *cacheable = false;
     }
@@ -1185,15 +1200,21 @@ uint32_t SwitchOfResource(const wchar_t* res_fq)
     std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded) return 0;
     static std::unordered_map<const CustomResource*, uint32_t> s_switch;
-    static unsigned s_gen = ~0u;
-    const unsigned gen = LoadGeneration();
-    if (gen != s_gen) {
+    static uint64_t s_gen = ~0ull;
+    static bool s_part = false; // not of Mods that were about to come on: once more when they are there
+    const uint64_t gen = ListsGeneration();
+    if (gen != s_gen && (s_part || gen >> 32 != s_gen >> 32)) {
         s_switch.clear();
         s_gen = gen;
+        s_part = false;
         const auto t0 = std::chrono::steady_clock::now();
         size_t sections = 0;
         for (auto& [hash, tos] : G->mTextureOverrideMap)
             for (TextureOverride& to : tos) {
+                if (AboutToCome(&to)) {
+                    s_part = true;
+                    continue;
+                }
                 const SelEntry& e = SelEntryOf(&to);
                 std::vector<const CustomResource*> distinct(e.srcs.begin(), e.srcs.end());
                 std::sort(distinct.begin(), distinct.end());
@@ -1203,8 +1224,8 @@ uint32_t SwitchOfResource(const wchar_t* res_fq)
                 for (const CustomResource* cr : distinct) s_switch.emplace(cr, hash);
             }
         logger::write(
-            "RFX-SWITCHES gen=%u: %zu [TextureOverride] section(s) switch among %zu resource(s), found in %.2f ms", gen,
-            sections, s_switch.size(),
+            "RFX-SWITCHES gen=%u: %zu [TextureOverride] section(s) switch among %zu resource(s), found in %.2f ms",
+            LoadGeneration(), sections, s_switch.size(),
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
     }
     auto it = customResources.find(res_fq);

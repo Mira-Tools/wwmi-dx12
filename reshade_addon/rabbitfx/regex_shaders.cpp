@@ -12,6 +12,7 @@
 
 #include <windows.h>
 #include <chrono>
+#include <utility>
 
 RegexShaders g_regex_shaders;
 
@@ -42,6 +43,15 @@ void RegexShaders::Offer(uint64_t hash, char stage, const void* code, size_t siz
     p.code = std::move(kept);
     queue_.push_back(std::move(p));
     if (!thread_.t.joinable()) thread_.t = std::thread([this] { Run(); });
+    wake_.notify_one();
+}
+
+void RegexShaders::Switched()
+{
+    {
+        std::lock_guard<std::mutex> l(mutex_);
+        switched_ = true;
+    }
     wake_.notify_one();
 }
 
@@ -96,17 +106,34 @@ bool RegexShaders::MatchAll(unsigned serial)
     return batch.empty() || (PortApi::ShaderRegexSelect(batch.data(), batch.size(), serial) && Plan(batch, serial));
 }
 
+// What the shaders match stays what it was; only the patches of some are others now.
+bool RegexShaders::PlanAll(unsigned serial)
+{
+    std::vector<PortApi::ShaderRegexInput> batch;
+    for (const auto& [hash, kept] : views_) {
+        if (kept.stage != 'p') continue;
+        batch.push_back({ hash, kept.stage, &kept.view, &kept.body, PartnerOf(hash) });
+        if (batch.size() < kBatch) continue;
+        if (!Plan(batch, serial)) return false;
+        batch.clear();
+    }
+    return batch.empty() || Plan(batch, serial);
+}
+
 void RegexShaders::Run()
 {
     bool dxc_ok = false;
     bool dxc_tried = false;
     bool forgot = false;
     bool held = false;
+    bool replan = false;
     for (;;) {
         {
             std::unique_lock<std::mutex> l(mutex_);
-            wake_.wait_for(l, std::chrono::seconds(2), [this, held] { return stop_ || (!held && !queue_.empty()); });
+            wake_.wait_for(
+                l, std::chrono::seconds(2), [this, held] { return stop_ || switched_ || (!held && !queue_.empty()); });
             if (stop_) return;
+            replan = std::exchange(switched_, false) || replan;
         }
         FollowWorkerPriority();
         unsigned serial = 0;
@@ -140,7 +167,10 @@ void RegexShaders::Run()
             std::lock_guard<std::mutex> l(mutex_);
             for (auto& p : deferred_) queue_.push_back(std::move(p));
             deferred_.clear();
+        } else if (replan && !PlanAll(serial)) {
+            continue;
         }
+        replan = false;
         std::vector<Pending> work;
         {
             std::lock_guard<std::mutex> l(mutex_);

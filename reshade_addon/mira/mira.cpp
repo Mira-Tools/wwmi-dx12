@@ -51,6 +51,7 @@ void Step()
     }();
     (void)s_told;
     HideStep();
+    PacksStep();
     MatchStep();
     InputStep();
     const Mira::Camera::Fade fade = Mira::Camera::FadeWanted();

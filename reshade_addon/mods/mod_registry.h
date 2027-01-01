@@ -9,6 +9,7 @@
 #include "../core/frame_clock.h" // FrameCounter -- GeoMod; g_frame_id -- ClaimAge
 #include "../core/ns_hash.h"
 #include "../migoto/port_api.h" // HeldBuffer
+#include "../mira/engine/pack_port.h" // MiraPort::Part
 
 // ONE LOADED CHARACTER MOD, shared by the hook modules.
 struct GeoMod {
@@ -22,6 +23,8 @@ struct GeoMod {
     uint32_t last_char_frame = 0; // g_frame_id of the last claimed draw of this unit's character; 0 = never
     float det_at_keys = 0.f; // $object_detected sampled at key-poll time, before [Present]'s post pass clears it
     bool geom_enabled = true; // $mod_enabled sampled after [Present]'s post pass; what GeomEnabled answers
+    uint32_t pack = MiraPort::NoPack; // the folder it is switched off and on with (mira/packs.cpp), and what that does
+    std::atomic<MiraPort::Part> part{ MiraPort::Part::On };
     bool reads_ps_cb = false; // a line of its inis reads ps-cbN (`= ref ps-cb4`): A4 pushes the decensored copy
     std::atomic<uint8_t> buffers{ 0 }; // ModBuffers::State: whether the buffers it ships are loaded
     std::vector<PortApi::HeldBuffer> held; // those, while they are; the present thread's and the set's destructor's
@@ -55,8 +58,15 @@ public:
     unsigned ParseGen() const { return parse_gen_; }
     const WwmiMod::Component* Comp(int mod_id, int idx) const;
     uint32_t IndexEnd(int mod_id, uint32_t ib_hash) const;
-    // WWMI enable-flag compliance: is this mod's geometry meant to be applied right now?
+    // WWMI enable-flag compliance: is this mod's geometry meant to be applied right now? Also of one that is about to
+    // be switched on, whose skeleton and shape keys are worked out already.
     bool GeomEnabled(int mod_id) const;
+    bool Off(int mod_id) const { return PartOf(mod_id) == MiraPort::Part::Off; }
+    bool Rehearses(int mod_id) const { return PartOf(mod_id) == MiraPort::Part::Rehearses; }
+    bool Shown(int mod_id) const { return GeomEnabled(mod_id) && !Rehearses(mod_id); } // it is what there is to see
+    // Some are off or about to come on: of several on one mesh, those that are shown count first.
+    bool AnyAway() const { return any_away_.load(std::memory_order_relaxed); }
+    void SetAnyAway(bool any) { any_away_.store(any, std::memory_order_relaxed); }
     uint32_t ClaimAge(int mod_id) const;
     bool OnScreen(int mod_id) const { return ClaimAge(mod_id) <= 4u; }
     // Both declare a component on the same range of the same game mesh: two parts or outfits of one character.
@@ -67,6 +77,13 @@ public:
     int DiscoveredCount() const { return discovered_; }
 
 private:
+    MiraPort::Part PartOf(int mod_id) const
+    {
+        return AnyAway() && mod_id >= 0 && mod_id < (int)units_.size()
+            ? units_[mod_id].part.load(std::memory_order_relaxed)
+            : MiraPort::Part::On;
+    }
+    std::atomic<bool> any_away_{ false };
     std::deque<GeoMod> units_;
     std::unordered_map<std::wstring, int> by_ns_;
     std::unordered_map<uint64_t, int> by_ns_hash_;

@@ -12,7 +12,9 @@
 #include "../build_stamp.h" // WWMI_RFX_SRC_HASH: a cached patch is reused only by the translator that wrote it
 
 #include <windows.h>
+#include <algorithm>
 #include <cstring>
+#include <utility>
 
 RegexPatchStore g_regex_patch;
 RegexPatchStore g_mask_patch{ RegexPatchStore::Kind::Mask };
@@ -30,6 +32,7 @@ struct CacheHdr {
 };
 constexpr uint32_t kCacheMagic = 0x32584752; // RGX2: Texture2D and conditional discard
 
+// Of the source these are made to, and of them alone with a 1.
 uint64_t CacheKey(uint64_t src_hash, const std::vector<PortApi::ShaderRegexPatch>& patches)
 {
     uint64_t h = src_hash;
@@ -94,13 +97,18 @@ void RegexPatchStore::Queue(uint64_t ps_hash, CodeBlob code, std::vector<PortApi
     std::lock_guard<std::mutex> l(mutex_);
     if (stop_) return;
     if (serial != serial_) Reset(serial);
-    if (!planned_.emplace(ps_hash, serial).second) return;
+    // Planned before its Mod was switched off: once more after it.
+    if (std::ranges::any_of(patches, [&](const auto& p) { return off_.contains(p.group); })) return;
+    const uint64_t plan = CacheKey(1, patches);
+    const auto [known, added] = planned_.try_emplace(ps_hash, plan);
+    if (!added && std::exchange(known->second, plan) == plan) return;
     for (const PortApi::ShaderRegexPatch& p : patches) ++stats_[p.group].planned;
     Job j;
     j.hash = ps_hash;
     j.code = std::move(code);
     j.patches = std::move(patches);
     j.serial = serial;
+    j.plan = plan;
     queue_.push_back(std::move(j));
     if (!thread_.t.joinable()) thread_.t = std::thread([this] { Run(); });
     wake_.notify_one();
@@ -129,7 +137,7 @@ CodeBlob RegexPatchStore::Patched(
         j.hash = ps_hash;
         j.mask_slot = mask_slot;
         j.serial = serial;
-        planned_.emplace(ps_hash, serial);
+        planned_.emplace(ps_hash, 0);
         queue_.push_back(std::move(j));
         if (!thread_.t.joinable()) thread_.t = std::thread([this] { Run(); });
         wake_.notify_one();
@@ -153,6 +161,7 @@ CodeBlob RegexPatchStore::Patched(
         j.code = r.code;
         j.srvs = r.srvs;
         j.serial = serial_;
+        j.plan = planned_[ps_hash];
         queue_.push_back(std::move(j));
         wake_.notify_one();
     }
@@ -176,8 +185,43 @@ void RegexPatchStore::Reset(unsigned serial)
     queue_.clear();
     results_.clear();
     planned_.clear();
+    parked_.clear();
     stats_.clear();
     serial_ = serial;
+}
+
+void RegexPatchStore::Switched(const std::unordered_set<std::wstring>& off)
+{
+    const auto any = [&](const std::vector<std::wstring>& groups) {
+        return std::ranges::any_of(groups, [&](const std::wstring& g) { return off.contains(g); });
+    };
+    std::lock_guard<std::mutex> l(mutex_);
+    off_ = off;
+    for (auto it = results_.begin(); it != results_.end();) {
+        if (!any(it->second.groups)) {
+            ++it;
+            continue;
+        }
+        const auto plan = planned_.find(it->first);
+        if (plan != planned_.end()) {
+            parked_.push_back({ it->first, plan->second, std::move(it->second) });
+            planned_.erase(plan);
+        }
+        it = results_.erase(it);
+    }
+    std::erase_if(parked_, [&](Parked& p) {
+        if (any(p.result.groups)) return false;
+        // Another one that came back is newer, and the plans that are made next tell if either is right.
+        if (results_.try_emplace(p.hash, std::move(p.result)).second) planned_[p.hash] = p.plan;
+        return true;
+    });
+    // What is not built yet is asked for again, and so is a mask that no group had an answer for.
+    std::erase_if(queue_, [&](const Job& j) {
+        return std::ranges::any_of(j.patches, [&](const auto& p) { return off.contains(p.group); });
+    });
+    std::unordered_set<uint64_t> queued;
+    for (const Job& j : queue_) queued.insert(j.hash);
+    std::erase_if(planned_, [&](const auto& p) { return !results_.contains(p.first) && !queued.contains(p.first); });
 }
 
 void RegexPatchStore::Stop()
@@ -204,6 +248,13 @@ std::string RegexPatchStore::Report()
         if (!st.first_failure.empty()) s += "\n    first failure: " + st.first_failure;
     }
     return s;
+}
+
+// Not switched off or planned otherwise since. Under mutex_.
+bool RegexPatchStore::StillPlanned(const Job& job) const
+{
+    const auto it = planned_.find(job.hash);
+    return it != planned_.end() && it->second == job.plan;
 }
 
 void RegexPatchStore::Build(Job& job)
@@ -237,8 +288,9 @@ void RegexPatchStore::Build(Job& job)
         r.code_hash = Fnv1a64(code.data(), code.size(), 0xA702EADAE12AE84Bull);
         r.code = std::make_shared<const std::vector<uint8_t>>(std::move(code));
     }
+    for (const PortApi::ShaderRegexPatch& p : job.patches) r.groups.push_back(p.group);
     std::lock_guard<std::mutex> l(mutex_);
-    if (job.serial != serial_) return;
+    if (job.serial != serial_ || !StillPlanned(job)) return;
     for (const PortApi::ShaderRegexPatch& p : job.patches) {
         GroupStats& st = stats_[p.group];
         if (!failed) {
@@ -284,7 +336,7 @@ void RegexPatchStore::Decensor(Job& job)
             (unsigned long long)job.hash, (int)job.clear, why.c_str());
     std::lock_guard<std::mutex> l(mutex_);
     const auto it = results_.find(job.hash);
-    if (job.serial != serial_ || it == results_.end() || code.empty()) return;
+    if (job.serial != serial_ || !StillPlanned(job) || it == results_.end() || code.empty()) return;
     Result::Cleared& cleared = it->second.cleared[job.clear - 1];
     cleared.hash = Fnv1a64(code.data(), code.size(), 0x9B2CD86ADDA80C01ull);
     cleared.code = std::make_shared<const std::vector<uint8_t>>(std::move(code));
@@ -314,7 +366,7 @@ void RegexPatchStore::BuildMask(Job& job)
     }
     {
         std::lock_guard<std::mutex> l(mutex_);
-        if (stop_ || serial_ != job.serial) return;
+        if (stop_ || serial_ != job.serial || !StillPlanned(job)) return;
         for (const auto& p : job.patches) ++stats_[p.group].planned;
     }
     Build(job);

@@ -100,7 +100,7 @@ bool InjectClaimedDraw(DrawContext& ctx)
                 auto run_slot = [&](int s) {
                     const MergedComp& co = Comps().At(s);
                     const bool own = s == mc_slot;
-                    if (!own && (co.vanilla || co.hide)) return;
+                    if ((!own && (co.vanilla || co.hide)) || Mods().Off(co.mod_id)) return;
                     if (drew) RestoreGameState(ctx);
                     const bool d = own ? DrawComponent(ctx, dm, wc)
                                        : DrawComponent(ctx, co.mod_id, Mods().Comp(co.mod_id, co.comp_idx));
@@ -122,6 +122,10 @@ bool InjectClaimedDraw(DrawContext& ctx)
                 if (drew) {
                     RestoreGameState(ctx);
                     return true;
+                }
+                if (Mods().Rehearses(mc->mod_id)) { // nobody else is there: what the game draws stays
+                    RestoreGameState(ctx);
+                    return false;
                 }
                 if (ctx.mod_switched_off) {
                     for (int s = 0; s < 8; ++s) {

@@ -129,7 +129,7 @@ void RecogniseShadowPass(DrawContext& ctx)
             g_shadow_casts.Recognised(char_mesh ? 1 : 0); // 1 = mesh claimed, 0 = not ours (see the counters above)
             bool any_mod_onscreen = false;
             for (int dm = 0; dm < (int)Mods().Count(); ++dm)
-                if (Mods().OnScreen(dm) && Mods().GeomEnabled(dm)) {
+                if (Mods().OnScreen(dm) && Mods().Shown(dm)) {
                     any_mod_onscreen = true;
                     break;
                 } // ENABLED mod (a disabled mod keeps its vanilla shadow)
@@ -139,7 +139,7 @@ void RecogniseShadowPass(DrawContext& ctx)
             else
                 shadow_comp = Comps().SlotOf(first_index, index_count);
             const bool comp_range = shadow_comp >= 0 && Mods().OnScreen(Comps().At(shadow_comp).mod_id) &&
-                Mods().GeomEnabled(Comps().At(shadow_comp).mod_id);
+                Mods().Shown(Comps().At(shadow_comp).mod_id);
             if (char_mesh && any_mod_onscreen && comp_range) {
                 dc.full_shadow = true;
                 t_x23_shadow = 1; // X23: the game-draw table's `shadow` column
@@ -190,7 +190,7 @@ bool CastModShadows(DrawContext& ctx)
         int drew_n = 0;
         for (int dm = 0; dm < (int)Mods().Count(); ++dm) {
             if (!Mods().OnScreen(dm)) continue;
-            if (!Mods().GeomEnabled(dm)) continue; // WWMI: disabled mod casts its vanilla shadow, not ours
+            if (!Mods().Shown(dm)) continue; // WWMI: disabled mod casts its vanilla shadow, not ours
             for (const auto& c : Mods().At(dm).mod.comps) {
                 ++comp_n;
                 if (DrawComponent(ctx, dm, &c)) ++drew_n;

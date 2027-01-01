@@ -261,6 +261,43 @@ void TexPlacement::SelectAgain(const char* why)
     RetryMissed(why);
 }
 
+unsigned TexPlacement::SelectAgainUnder(const std::unordered_set<uint32_t>& rules, bool visible)
+{
+    if (g_addon.disabled || rules.empty()) return 0;
+    if (!visible) { // the first time, when what is waiting is from before
+        std::unique_lock l(sel_snap_mutex_);
+        for (const uint32_t r : rules) sel_snap_.erase(r);
+    }
+    if (!visible) {
+        std::lock_guard l(missed_mutex_);
+        std::erase_if(queued_, [&](const auto& q) { return rules.contains(q.second.rule); });
+        queued_n_.store(queued_.size(), std::memory_order_release);
+    }
+    std::vector<uint64_t> there;
+    g_tex_identity.ForEachHash([&](uint64_t res, uint32_t hash) {
+        if (rules.contains(g_tex_select.RuleHashFor(hash)) && g_stamps.PlacedVisible(res) == visible) there.push_back(res);
+    });
+    const char* const site_was = t_tex_swap_site;
+    t_tex_swap_site = "packs";
+    unsigned stamped = 0;
+    for (const uint64_t res : there)
+        if (g_stamps.Restamp(res))
+            ++stamped;
+        else
+            g_stamps.Unstamp(res, false);
+    t_tex_swap_site = site_was;
+    return stamped;
+}
+
+std::unordered_set<uint32_t> TexPlacement::RulesThere(const std::unordered_set<uint32_t>& rules)
+{
+    std::unordered_set<uint32_t> out;
+    g_tex_identity.ForEachHash([&](uint64_t, uint32_t hash) {
+        if (const uint32_t r = g_tex_select.RuleHashFor(hash); rules.contains(r)) out.insert(r);
+    });
+    return out;
+}
+
 void TexPlacement::SnapshotSelections(const wchar_t* ns)
 {
     if (!ns || !*ns) return;

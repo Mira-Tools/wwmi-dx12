@@ -51,6 +51,7 @@ struct ComponentRun {
     const std::wstring& ns; // the mod's namespace
     PortHooks hk;
     uint32_t did = 0; // draws the section issued
+    const bool rehearses; // its Mod is about to be switched on: the section runs, and nothing it draws or binds is left
     RfxDrawState rfx_own;
     RfxDrawState& rfx; // ctx.rfx_shared when every section on this draw shares one, else rfx_own
     // X24: what slot 6 of the draw reads after RELOCBIND (the dump publish reads it)

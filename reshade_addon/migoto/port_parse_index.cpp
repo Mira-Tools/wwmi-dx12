@@ -11,6 +11,7 @@
 #include "port_ini.h"
 #include "../core/log.h"
 #include "../mira/engine/match_port.h"
+#include "Mira/Scripts.h"
 #include "regex_fit.h"
 #include "dx11_text.h"
 #include <optional>
@@ -435,7 +436,7 @@ struct ShaderRegexLinks {
     std::mutex mtx;
     unsigned gen = ~0u;
     std::unordered_map<uint64_t, ShaderRegexGroup*> linked;
-    std::unordered_set<std::wstring> loaded;
+    std::unordered_map<std::wstring, ShaderRegexGroup*> loaded;
     void ForReload()
     {
         if (gen == g_generation) return;
@@ -445,28 +446,44 @@ struct ShaderRegexLinks {
         for (auto& kv : shader_regex_groups) {
             if (!Linkable(kv.second)) continue;
             const std::wstring id = GroupId(kv.first);
-            if (!id.empty()) loaded.insert(id);
+            if (!id.empty()) loaded.emplace(id, &kv.second);
         }
     }
 };
 ShaderRegexLinks g_regex_links;
 } // namespace
 
-bool ShaderRegexGroupLoaded(const wchar_t* ns, const wchar_t* group)
+// Engine lock held. Null for one that is not loaded.
+static const ShaderRegexGroup* LinkableGroup(const wchar_t* ns, const wchar_t* group)
 {
-    if (!g_loaded || !ns || !group) return false;
-    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     static struct {
         const wchar_t* ns;
         const wchar_t* group;
         unsigned gen;
-        bool loaded;
+        const ShaderRegexGroup* found;
     } s_asked{}; // every draw of a Mod asks for the same group, by the same two constants
-    if (s_asked.ns == ns && s_asked.group == group && s_asked.gen == g_generation) return s_asked.loaded;
+    if (s_asked.ns == ns && s_asked.group == group && s_asked.gen == g_generation) return s_asked.found;
     std::lock_guard<std::mutex> l(g_regex_links.mtx);
     g_regex_links.ForReload();
-    s_asked = { ns, group, g_generation, g_regex_links.loaded.count(GroupId(ns, group)) != 0 };
-    return s_asked.loaded;
+    const auto at = g_regex_links.loaded.find(GroupId(ns, group));
+    s_asked = { ns, group, g_generation, at == g_regex_links.loaded.end() ? nullptr : at->second };
+    return s_asked.found;
+}
+
+bool ShaderRegexGroupLoaded(const wchar_t* ns, const wchar_t* group)
+{
+    if (!g_loaded || !ns || !group) return false;
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
+    const ShaderRegexGroup* const g = LinkableGroup(ns, group);
+    return g && !g->off;
+}
+
+bool ShaderRegexGroupOff(const wchar_t* ns, const wchar_t* group)
+{
+    if (!g_loaded || !ns || !group) return false;
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
+    const ShaderRegexGroup* const g = LinkableGroup(ns, group);
+    return g && g->off;
 }
 
 bool ShaderRegexLinked(uint64_t ini_hash)
@@ -629,7 +646,13 @@ static bool StarRule(ShaderRegexGroup& group)
 }
 
 struct RegexSnapGroup {
-    unsigned mask_slot = 0;
+    // What changes while the scripts stay loaded, as its Mod is switched off or on (ShaderRegexSwitched).
+    struct Live {
+        std::atomic<bool> off{ false };
+        std::atomic<unsigned> mask_slot{ 0 };
+    };
+    std::unique_ptr<Live> live = std::make_unique<Live>();
+    unsigned mask_slot = 0; // the one it reads, should it alone own such a mask: then live->mask_slot has it
     std::wstring key;
     std::string stages; // 'v', 'p', 'c', ... from shader_model
     std::vector<RegexFitPattern> patterns;
@@ -664,6 +687,8 @@ struct RegexSnap {
 
 std::mutex g_regex_snap_mtx;
 std::shared_ptr<RegexSnap> g_regex_snap;
+unsigned g_regex_snap_load = ~0u; // the load of the scripts it is of; engine lock
+std::atomic<unsigned> g_regex_switches{ 0 };
 std::atomic<int> g_regex_state{ (int)ShaderRegexState::Unknown };
 std::atomic<unsigned> g_regex_serial{ 0 };
 std::atomic<bool> g_regex_enabled{ false };
@@ -694,6 +719,7 @@ std::wstring ReplacementDiffers(const RegexSnapGroup& g, const RegexBody* body)
 // What one match added to a shader's override, so A29 can take exactly that off again. Engine lock.
 struct RegexLink {
     uint64_t hash = 0;
+    ShaderRegexGroup* group = nullptr;
     bool created = false; // the shader had no override before
     bool set_filter = false;
     CommandList::Commands pre;
@@ -714,6 +740,7 @@ void LinkSelected(ShaderRegexGroup& group, uint64_t hash)
 {
     RegexLink l;
     l.hash = hash;
+    l.group = &group;
     size_t pre = 0;
     size_t post = 0;
     bool no_filter = true;
@@ -799,6 +826,80 @@ bool StarCoveragePlan(unsigned serial, ShaderRegexPatch& patch)
     return true;
 }
 
+namespace {
+// If more than one group could own the same draw, normal INI composition is kept.
+unsigned AssignMaskSlots(const std::vector<RegexSnapGroup>& groups)
+{
+    unsigned slot = 0;
+    unsigned owners = 0;
+    for (const RegexSnapGroup& g : groups)
+        if (g.mask_slot && !g.live->off.load(std::memory_order_relaxed)) {
+            slot = g.mask_slot;
+            ++owners;
+        }
+    for (const RegexSnapGroup& g : groups)
+        g.live->mask_slot.store(owners == 1 ? g.mask_slot : 0u, std::memory_order_release);
+    return owners == 1 ? slot : 0;
+}
+
+// The filter index of a shader that groups are linked to is that of the first one which is on and has one.
+void FollowFilterIndex(const std::vector<std::pair<uint64_t, ShaderRegexGroup*>>& links, uint64_t hash,
+    const ShaderRegexGroup& changed)
+{
+    const auto at = G->mShaderOverrideMap.find(hash);
+    if (at == G->mShaderOverrideMap.end() || changed.filter_index == FLT_MAX) return;
+    float& now = at->second.filter_index;
+    if (changed.off) {
+        if (now != changed.filter_index) return; // another one's
+        now = FLT_MAX;
+    }
+    for (const auto& [shader, group] : links)
+        if (shader == hash && !group->off && now == FLT_MAX) now = group->filter_index;
+}
+} // namespace
+
+void ShaderRegexSwitched(std::span<const uint32_t> changed)
+{
+    if (g_regex_snap_load != g_generation) return; // a parse is under way, which looks at `off` itself
+    std::vector<std::pair<uint64_t, ShaderRegexGroup*>> links;
+    for (const RegexLink& l : Applied().links) links.emplace_back(l.hash, l.group);
+    {
+        std::lock_guard<std::mutex> l(g_regex_links.mtx);
+        if (g_regex_links.gen == g_generation) links.insert(links.end(), g_regex_links.linked.begin(), g_regex_links.linked.end());
+    }
+    std::unordered_set<const ShaderRegexGroup*> groups;
+    for (const uint32_t i : changed) groups.insert(shader_regex_group_index[i]);
+    for (const auto& [hash, group] : links)
+        if (groups.contains(group)) FollowFilterIndex(links, hash, *group);
+    ShaderMapsChanged();
+
+    const std::shared_ptr<RegexSnap> snap = RegexSnapNow();
+    bool code = false;
+    for (const RegexSnapGroup& g : snap->groups) {
+        const auto at = shader_regex_groups.find(g.key);
+        if (at == shader_regex_groups.end() || !groups.contains(&at->second)) continue;
+        g.live->off.store(at->second.off, std::memory_order_release);
+        code |= g.patches && g.usable;
+    }
+    if (!code) return;
+    g_mask_slot.store(AssignMaskSlots(snap->groups), std::memory_order_release);
+    g_regex_switches.fetch_add(1, std::memory_order_release);
+}
+
+unsigned ShaderRegexSwitches()
+{
+    return g_regex_switches.load(std::memory_order_acquire);
+}
+
+std::unordered_set<std::wstring> ShaderRegexGroupsOff()
+{
+    std::unordered_set<std::wstring> out;
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
+    for (const auto& [key, group] : shader_regex_groups)
+        if (group.off && !group.patterns.empty()) out.insert(group.ini_section);
+    return out;
+}
+
 unsigned ShaderRegexMaskSlot()
 {
     return g_mask_enabled.load(std::memory_order_relaxed) ? g_mask_slot.load(std::memory_order_acquire) : 0;
@@ -834,13 +935,13 @@ void ShaderRegexParsed()
     snap->serial = g_regex_serial.load(std::memory_order_relaxed) + 1;
     const bool global = ShaderRegexEnabled();
     unsigned stages = 0;
-    unsigned mask_slot = 0;
     unsigned selecting = 0;
     unsigned patching = 0;
     std::wstring patch_names;
     for (auto& kv : shader_regex_groups) {
         RegexSnapGroup g;
         g.key = kv.first;
+        g.live->off.store(kv.second.off, std::memory_order_relaxed);
         for (const std::string& model : kv.second.shader_models)
             if (model.size() > 1 && model[1] == 's' && g.stages.find(model[0]) == std::string::npos)
                 g.stages += model[0];
@@ -913,7 +1014,6 @@ void ShaderRegexParsed()
         }
         if (g.usable && g.patches) {
             if (!Linkable(kv.second)) g.mask_slot = MaskSlot(*g.own);
-            if (g.mask_slot) mask_slot = mask_slot ? UINT_MAX : g.mask_slot;
             ++patching;
             patch_names += (patch_names.empty() ? L"[" : L", [") + kv.second.ini_section + L"]";
         } else if (g.usable)
@@ -923,11 +1023,7 @@ void ShaderRegexParsed()
                 if (stage >= 'a' && stage <= 'z') stages |= 1u << (stage - 'a');
         snap->groups.push_back(std::move(g));
     }
-    // If more than one group could own the same draw, retain normal INI composition.
-    if (mask_slot == UINT_MAX) {
-        mask_slot = 0;
-        for (auto& g : snap->groups) g.mask_slot = 0;
-    }
+    const unsigned mask_slot = AssignMaskSlots(snap->groups);
     snap->selects = selecting != 0;
     g_mask_slot.store(mask_slot, std::memory_order_release);
     g_regex_stages.store(stages, std::memory_order_release);
@@ -936,6 +1032,7 @@ void ShaderRegexParsed()
         std::lock_guard<std::mutex> l(g_regex_snap_mtx);
         g_regex_snap = snap;
     }
+    g_regex_snap_load = g_generation;
     g_regex_serial.store(snap->serial, std::memory_order_release);
     g_regex_state.store((int)(selecting || patching || (!global && !shader_regex_groups.empty())
             ? ShaderRegexState::Yes : ShaderRegexState::No),
@@ -1030,7 +1127,9 @@ bool ShaderRegexPlan(const ShaderRegexInput* shaders, size_t n, unsigned serial,
         const std::string model = view.substr(0, view.find('\n'));
         std::string text = RegexInsertProbe(view);
         for (const RegexSnapGroup& g : snap->groups) {
-            if (g.mask_slot != mask_slot || !g.own || !g.usable || !g.own->shader_models.count(model)) continue;
+            if (g.live->mask_slot.load(std::memory_order_acquire) != mask_slot || !g.own || !g.usable ||
+                g.live->off.load(std::memory_order_acquire) || !g.own->shader_models.count(model))
+                continue;
             const std::string before = text;
             bool match = false;
             bool patch = false;
@@ -1197,6 +1296,15 @@ void ForEachSectionInNs(const wchar_t* ns, void (*cb)(const wchar_t* fq_section,
     if (!g_loaded || !ns || !*ns || !cb) return;
     std::lock_guard<EngineMutex> engine_lk(EngineLock());
     EachInNs(ns, [&](const SectionNames::InNs& s) { cb(s.name->c_str(), user); });
+}
+
+void ForEachSectionOfNs(const wchar_t* ns, const std::function<void(const TextureOverride&)>& tell)
+{
+    if (!g_loaded || !ns || !*ns) return;
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
+    EachInNs(ns, [&](const SectionNames::InNs& s) {
+        if (s.section) tell(*s.section);
+    });
 }
 
 void ForEachTextureHashInNs(const wchar_t* ns, void (*cb)(uint32_t hash, void* user), void* user)

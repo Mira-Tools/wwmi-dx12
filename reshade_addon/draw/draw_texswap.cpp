@@ -98,7 +98,7 @@ const ReadSlots& DrawReadSlots(reshade::api::command_list* cmd_list)
 // A mod a claimed draw runs: detected (`$object_detected`) and its textures wanted now.
 static void NoteClaimedMod(int mod_id)
 {
-    if (mod_id < 0 || mod_id >= (int)Mods().Count()) return;
+    if (mod_id < 0 || mod_id >= (int)Mods().Count() || Mods().Off(mod_id)) return;
     const GeoMod& gm = Mods().At(mod_id);
     if (gm.wcl_ns.empty()) return;
     PROF(PROF_TH_Detect);
@@ -357,6 +357,12 @@ void StampClaimedTextures(DrawContext& ctx)
                 g_tex_rules.Now().targets.size());
         }
     }
+}
+
+void NoteRehearsedMods(const MergedComp& mc)
+{
+    NoteClaimedMod(mc.mod_id);
+    for (const int s : mc.with) NoteClaimedMod(Comps().At(s).mod_id);
 }
 
 void HoldClaimedDraw(const DrawArgs& da, const MergedComp& mc)

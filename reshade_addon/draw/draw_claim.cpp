@@ -144,21 +144,38 @@ bool DrawMesh::Is(const DrawArgs& da, uint32_t ini_hash, uint32_t index_end, uin
     return ini_hash && (declared == ini_hash || Hashes(da).Named([&](uint32_t h) { return h == ini_hash; }));
 }
 
+// -1: every Mod with a part on this range is switched off. Of the others, those that are there come before one that is
+// about to be.
 static int PickSharedRangeSlot(const DrawArgs& da, DrawMesh& mesh, int dflt)
 {
+    const bool away = Mods().AnyAway();
+    const auto rank = [&](int s) {
+        const int md = Comps().At(s).mod_id;
+        return !away ? 2 : Mods().Off(md) ? 0 : Mods().Rehearses(md) ? 1 : 2;
+    };
     command_list* const cmd_list = da.cmd_list;
     const uint32_t first_index = da.first_index;
     const uint32_t index_count = da.index_count;
     const std::vector<int>* sh = Comps().SharedSlots(first_index, index_count);
-    if (!sh) return dflt;
+    if (!sh) return rank(dflt) ? dflt : -1;
     const std::vector<int>& cands = *sh;
+    int best = 2;
+    if (away) {
+        best = 0;
+        for (const int s : cands) best = (std::max)(best, rank(s));
+        if (!best) return -1;
+        if (rank(dflt) != best)
+            for (const int s : cands)
+                if (rank(s) == best) dflt = s;
+    }
     const DrawMesh& bound = mesh.Bound(cmd_list);
     CharVbOrigin origin;
     if (bound.vb_va && g_recognition.CharMeshOrigin(bound.vb_va, &origin) && origin.ns_hash)
         for (int s : cands)
-            if (Mods().At(Comps().At(s).mod_id).ns_hash == origin.ns_hash) return s;
+            if (rank(s) == best && Mods().At(Comps().At(s).mod_id).ns_hash == origin.ns_hash) return s;
     if (!bound.Complete()) return dflt;
     for (int s : cands) {
+        if (rank(s) != best) continue;
         const int md = Comps().At(s).mod_id;
         const WwmiMod::Component* wc = Mods().Comp(md, Comps().At(s).comp_idx);
         if (!wc || !wc->ib_hash || !MiraPort::Follows(wc->ib_hash, Mods().At(md).wcl_ns)) continue;
@@ -390,7 +407,7 @@ std::optional<bool> ClaimDraw(DrawContext& ctx)
                     int match_comp = -1;
                     uint32_t match_hash = 0;
                     if (got)
-                        if (const int hs = Comps().SlotOfIbHash(got); hs >= 0) {
+                        if (const int hs = Comps().SlotOfIbHash(got); hs >= 0 && !Mods().Off(Comps().At(hs).mod_id)) {
                             match_mod = Comps().At(hs).mod_id;
                             match_comp = Comps().At(hs).comp_idx;
                             match_hash = got;
@@ -552,7 +569,7 @@ std::optional<bool> ClaimDraw(DrawContext& ctx)
             if (is_mod_char || char_vb || char_ibset) {
                 Mods().At(md).last_char_frame = g_frame_id;
                 for (const int s : Comps().At(mc_slot).with)
-                    Mods().At(Comps().At(s).mod_id).last_char_frame = g_frame_id;
+                    if (!Mods().Off(Comps().At(s).mod_id)) Mods().At(Comps().At(s).mod_id).last_char_frame = g_frame_id;
             }
             if (g_debug && (is_mod_char || char_vb || char_ibset)) { // RTDBG: see RtDrawVbs::Note
                 RtDrawVb v;
@@ -570,7 +587,7 @@ std::optional<bool> ClaimDraw(DrawContext& ctx)
             const bool ours =
                 (is_mod_char || char_vb || char_ibset) && (g_draw_toggles.wcl_draw || Mods().GeomEnabled(md));
             if (ours && !g_mod_buffers.Ready(Mods().At(md), md)) {
-                HoldClaimedDraw(da, Comps().At(mc_slot));
+                if (!Mods().Rehearses(md)) HoldClaimedDraw(da, Comps().At(mc_slot));
             } else if (ours) {
                 dc.mc = &Comps().At(mc_slot);
                 if (ClearWatched()) g_pipelines.NoteCharacterDraw(g_command_lists.Gfx(cmd_list).gfx_pso);

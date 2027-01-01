@@ -485,7 +485,7 @@ void ShaderRegexGroup::link_command_lists_and_filter_index(UINT64 shader_hash)
         shader_override->post_command_list.post = true;
     }
 
-    if (shader_override->filter_index == FLT_MAX)
+    if (shader_override->filter_index == FLT_MAX && !off)
         shader_override->filter_index = filter_index;
 
     if (link) {

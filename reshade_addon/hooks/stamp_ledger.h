@@ -45,6 +45,12 @@ public:
     // Re-run the placement swap on the slot resH was last placed in. True = the slot now holds a mod SRV.
     bool Restamp(uint64_t resH);
     std::vector<std::pair<HeapKey, uint64_t>> StampedCpuOnlySlots();
+    // Every slot of the shader-visible heaps, or of the others, that holds one of these mod textures given the game's
+    // descriptor back, where it can be had. Tells them with the game's texture.
+    std::vector<std::pair<HeapKey, uint64_t>> UnstampThose(
+        const std::unordered_set<ID3D12Resource*>& textures, bool visible);
+    // Whether the slot this texture was last placed in is one that shaders read. False too if there is none.
+    bool PlacedVisible(uint64_t res);
     UnstampTally UnstampAll(void (*hold)(uint64_t res));
     // Every slot stamped with a key of `moves` holds its `to` instead; the unstamp backups follow.
     StampTally Move(const std::unordered_map<ID3D12Resource*, StampMove>& moves);

@@ -51,7 +51,8 @@ ComponentRun::ComponentRun(DrawContext& c, int mod_id, const WwmiMod::Component*
       dm(mod_id),
       wc(comp),
       ns(Mods().At(mod_id).wcl_ns),
-      rfx(c.rfx_shared ? *c.rfx_shared : rfx_own)
+      rehearses(Mods().Rehearses(mod_id)),
+      rfx(c.rfx_shared && !rehearses ? *c.rfx_shared : rfx_own)
 {}
 
 static void PublishDrawShaders(reshade::api::command_list* cmd_list, uint64_t vs_hash)
@@ -149,7 +150,9 @@ static void InstallRfxHooks(ComponentRun& run)
         rfx_glow.brightness = br;
         rfx_glow.map = glow;
         rfx_glow.fxmap = fxm;
-        rfx_glow.active = (glow.ptr != 0); // brightness==0 is RECOLOUR, not "off" -- the ini writes o3 either way
+        // brightness==0 is RECOLOUR, not "off" -- the ini writes o3 either way. Without the group that changes the
+        // shader, as with RabbitFX switched off under a Mod that still calls its lists, the maps are bound for nothing.
+        rfx_glow.active = glow.ptr != 0 && !PortApi::ShaderRegexGroupOff(kRfxNamespace, kRfxRegexGroup);
         if (rfx_glow.active) ++g_rfx_stats.glow_params;
         if (g_debug &&
             DiagOnce("RABBITFX-INVOKE",
@@ -662,7 +665,7 @@ bool DrawComponent(DrawContext& ctx, int dm, const WwmiMod::Component* wc)
             RunShapeKeyPasses(uns, dm, sk_inst, cmd_list);
         }
     }
-    BindRelocatedBuffers(run, sk_inst);
+    if (!run.rehearses) BindRelocatedBuffers(run, sk_inst);
     ProfScope _cs_secttex(PROF_CS_SectTex);
     const uint16_t sect_tex = g_section_textures.Publish(cmd_list, dm, wc->index, da.draw_rt.rtv_count);
     if (MorphDump::Armed())
@@ -701,5 +704,9 @@ bool DrawComponent(DrawContext& ctx, int dm, const WwmiMod::Component* wc)
     }
     for (unsigned r = 0; r < kSectionTexRegs; ++r)
         if (sect_tex & (1u << r)) PortApi::UnpushGameTexture('p', r);
+    if (run.rehearses) { // it computed, which is all it was to do
+        if (run.sh_restore_va) d3d12_cl->SetGraphicsRootConstantBufferView((UINT)ctx.claim.b4_root, run.sh_restore_va);
+        return false;
+    }
     return FinishSection(run, ran, skip_orig, sk_inst);
 }

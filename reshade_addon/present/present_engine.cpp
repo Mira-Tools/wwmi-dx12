@@ -410,8 +410,9 @@ void EngineFrame::PresentPasses(Frame& f, std::vector<ChainProf>& cp)
     {
         const PortApi::EngineScope engine;
         for (GeoMod& gm : Mods().Units()) {
-            gm.det_at_keys = gm.wcl_ns.empty()
-                ? -1.f
+            gm.det_at_keys = gm.wcl_ns.empty()                              ? -1.f
+                : gm.part.load(std::memory_order_relaxed) == MiraPort::Part::Off
+                ? 0.f // nothing of it runs that would take it back
                 : PortApi::VarSlotOr(gm.det_slot, gen, gm.wcl_ns.c_str(), L"object_detected", -1.f);
             on_screen |= gm.det_at_keys > 0.f;
         }

@@ -30,6 +30,12 @@ public:
     void ForgetMissed(uint64_t res); // destroyed
     // A mod switched itself off: its stamped slots in CPU-only heaps get the game's descriptor back and are held.
     void UnstampSwitchedOff(const wchar_t* ns);
+    // The sections under these rules are others now, as Mods were switched: every texture of the game they are for gets
+    // what is chosen now, or its own, where it was last placed in a heap that shaders read, or else in another. How many
+    // hold a mod texture.
+    unsigned SelectAgainUnder(const std::unordered_set<uint32_t>& rules, bool visible);
+    // The rules among these that a texture of the game goes by which is there.
+    std::unordered_set<uint32_t> RulesThere(const std::unordered_set<uint32_t>& rules);
     void SwapsSwitched(bool were_live);
     void LookAlikesSwitched(bool on); // A13 changed: slots of look-alike textures swapped or given back
     void WatchSwitchedOff(const wchar_t* ns);

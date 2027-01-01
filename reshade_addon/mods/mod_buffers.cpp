@@ -16,6 +16,7 @@ namespace {
 constexpr uint64_t kKeepBytes = 256 * kMiBytes; // of characters not on screen, kept for their return
 constexpr uint64_t kUnseenMs = 20000; // gone this long before it counts as such
 constexpr uint64_t kUnseenShortMs = 5000; // ... while mod textures are short of video memory
+constexpr uint64_t kOffMs = 10000; // ... and how long what is switched off stays, for who switches it back at once
 constexpr uint64_t kSweepMs = 1000;
 constexpr uint64_t kFrameBytes = 24 * kMiBytes; // read and sent in one frame, the first unit whole at any size
 } // namespace
@@ -155,14 +156,23 @@ void ModBuffers::LetGo(uint64_t now_ms)
     const bool tight = g_tex_gc.Tight();
     std::vector<size_t> unseen;
     uint64_t unseen_bytes = 0;
+    uint64_t off_bytes = 0;
     for (size_t i = 0; i < loaded_.size(); ++i) {
         Loaded& l = loaded_[i];
+        if (set.mods.Off(l.key.unit)) { // nothing draws it, so there is nothing to keep it for
+            if (now_ms - l.seen_ms < kOffMs) continue;
+            l.seen_ms = 0;
+            unseen.push_back(i);
+            unseen_bytes += l.bytes;
+            off_bytes += l.bytes;
+            continue;
+        }
         if (set.mods.OnScreen(l.key.unit)) l.seen_ms = now_ms;
         if (now_ms - l.seen_ms < (tight ? kUnseenShortMs : kUnseenMs)) continue;
         unseen.push_back(i);
         unseen_bytes += l.bytes;
     }
-    const uint64_t keep = tight ? 0 : kKeepBytes;
+    const uint64_t keep = (std::min)(tight ? 0 : kKeepBytes, unseen_bytes - off_bytes);
     if (unseen_bytes <= keep) return;
     std::sort(unseen.begin(), unseen.end(), [&](size_t a, size_t b) { return loaded_[a].seen_ms < loaded_[b].seen_ms; });
     std::vector<std::wstring> names;

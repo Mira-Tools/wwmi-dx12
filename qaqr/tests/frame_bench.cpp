@@ -87,6 +87,11 @@ struct Options {
     std::vector<std::pair<int, std::vector<int>>> keys; // frame -> virtual keys held for four frames from it
     int rt_at = -1; // an acceleration structure is built in this frame, as with ray tracing on
     std::string back_image; // the back buffer of the last frame as it was presented
+    std::string outfits; // every modded character has a second mod then, and "Bench" or "Other" are off from the start
+    std::vector<int> switches; // from these frames on a tool puts the ones in the place of the others, and back
+    bool alone = false; // ... or there are no others, and the ones go and come
+    bool hashes = false; // of the characters' target after every frame
+    std::vector<std::pair<int, std::string>> asks; // in these frames a tool asks the engine this. The answers go with the rest
 };
 static Options g_opt;
 static void (*g_on_device)(ID3D12Device*) = nullptr; // right after it was made
@@ -2250,6 +2255,44 @@ struct Pool { // the recording threads, started together
     }
 };
 
+// What a manager does while the game goes on, through the pipe of the engine.
+static std::string AskEngine(const std::string& words)
+{
+    HANDLE pipe = INVALID_HANDLE_VALUE;
+    for (int i = 0; i < 2000 && pipe == INVALID_HANDLE_VALUE; ++i) { // it takes one client after the other
+        if (i) Sleep(1);
+        pipe = CreateFileW((L"\\\\.\\pipe\\XXMI.Control." + std::to_wstring(GetCurrentProcessId())).c_str(),
+            GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    }
+    DWORD mode = PIPE_READMODE_MESSAGE;
+    REQUIRE(pipe != INVALID_HANDLE_VALUE && SetNamedPipeHandleState(pipe, &mode, nullptr, nullptr));
+    const std::string line = "xxmi/1 b " + words;
+    std::string reply(1 << 18, 0);
+    DWORD n = 0;
+    REQUIRE(WriteFile(pipe, line.data(), (DWORD)line.size(), &n, nullptr) &&
+        ReadFile(pipe, reply.data(), (DWORD)reply.size(), &n, nullptr));
+    reply.resize(n);
+    CloseHandle(pipe);
+    return reply;
+}
+
+static void SwitchOutfits()
+{
+    const std::string all = AskEngine("pack");
+    std::string on, off; // that are to be
+    for (size_t at = 0; (at = all.find("\"index\":", at)) != all.npos; ++at) {
+        const std::string row = all.substr(at, all.find('}', at) - at);
+        if (row.find("Bench") == row.npos && row.find("Other") == row.npos) continue;
+        std::string& to = row.find("\"enabled\":true") == row.npos ? on : off;
+        to += (to.empty() ? "" : ",") + std::to_string(atoi(row.c_str() + 8));
+    }
+    const int generation = atoi(all.c_str() + all.find("\"generation\":") + 13);
+    const std::string reply = AskEngine(on.empty() ? "pack disable " + std::to_string(generation) + " " + off
+                                                   : "pack enable " + std::to_string(generation) + " " + on +
+                (off.empty() ? "" : " disable " + off));
+    if (reply.find("\"ok\":true") == reply.npos && reply.find("\"closing\"") == reply.npos) Die(reply.c_str(), 0, __LINE__);
+}
+
 static double Median(std::vector<double> v)
 {
     if (v.empty()) return 0;
@@ -2279,6 +2322,13 @@ static int Main()
             std::vector<uint32_t> hashes;
             for (const Texture& t : textures[(size_t)c]) hashes.push_back(t.hash);
             WriteMod(mods / ("Bench" + std::to_string(c)), game[(size_t)c], hashes, (uint32_t)c);
+            if (!g_opt.outfits.empty() && !g_opt.alone)
+                WriteMod(mods / ("Other" + std::to_string(c)), game[(size_t)c], hashes, 10 + (uint32_t)c);
+        }
+        if (!g_opt.outfits.empty()) {
+            std::ofstream f(g_opt.wwmi / "mira-packs.ini");
+            f << "[packs]\n";
+            for (int c = 0; c < g_opt.modded; ++c) f << "off = Mods\\" << g_opt.outfits << c << "\n";
         }
         if (g_opt.skin_mod) {
             std::vector<uint32_t> hashes;
@@ -2339,6 +2389,13 @@ static int Main()
     std::vector<double> scene_walls; // the same as ns[kScene], waits and all
     std::vector<double> char_walls; // ... and as ns[kChars]
     std::vector<double> present_ms; // of every frame: the scripts are loaded in one of them
+    std::vector<uint64_t> hashes;
+    std::vector<std::string> answers(g_opt.asks.size());
+    std::thread tool;
+    const auto with_tool = [&](auto&& work) {
+        if (tool.joinable()) tool.join();
+        tool = std::thread(work);
+    };
     std::vector<ComPtr<ID3D12Resource>> churn_old;
     ComPtr<ID3D12Heap> churn_heap;
     D3D12_HEAP_DESC hd{};
@@ -2354,6 +2411,9 @@ static int Main()
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
         g_frame = f;
+        if (std::ranges::find(g_opt.switches, f) != g_opt.switches.end()) with_tool(SwitchOutfits);
+        for (size_t i = 0; i < g_opt.asks.size(); ++i)
+            if (g_opt.asks[i].first == f) with_tool([&, i] { answers[i] = AskEngine(g_opt.asks[i].second); });
         if (g_opt.skin_mod && f == 30) r.RenewSrvs();
         const UINT bi = r.swap->GetCurrentBackBufferIndex();
         ComPtr<ID3D12Resource> back;
@@ -2459,6 +2519,7 @@ static int Main()
         const double t5 = NowNs();
         present_ms.push_back((t5 - t4) / 1e6);
         r.Wait();
+        if (g_opt.hashes) hashes.push_back(r.TargetHash());
         if (f == total - 1 && !g_opt.back_image.empty()) r.SaveBack(g_opt.back_image, back.Get());
         if (trace && f % 20 == 0) fprintf(stderr, "frame %d: record %.2f churn %.2f execute %.2f present %.2f gpu %.2f ms\n", f, (t1 - t0) / 1e6, (t2 - t1) / 1e6, (t4 - t3) / 1e6, (t5 - t4) / 1e6, (NowNs() - t5) / 1e6);
         if (f < g_opt.warm) {
@@ -2514,8 +2575,14 @@ static int Main()
     if (!reloads.empty())
         printf(",\"load_ms\":%.1f,\"reload_ms\":%.1f",
             *std::max_element(present_ms.begin(), present_ms.begin() + until), Median(reloads));
-    printf("}\n");
+    for (size_t f = 0; f < hashes.size(); ++f)
+        printf("%s\"%016llx\"", f ? "," : ",\"hashes\":[", (unsigned long long)hashes[f]);
+    if (!hashes.empty()) printf("]");
+    for (size_t i = 0; i < answers.size(); ++i) // one that did not come in time is no answer
+        printf("%s%s", i ? "," : ",\"answers\":[", answers[i].empty() ? "null" : answers[i].c_str());
+    printf(answers.empty() ? "}\n" : "]}\n");
     fflush(stdout);
+    if (tool.joinable()) tool.detach();
     return 0;
 }
 
@@ -2579,6 +2646,16 @@ int wmain(int argc, wchar_t** argv)
                 while (*end == L':' || *end == L'+') g_opt.keys.back().second.push_back((int)wcstol(end + 1, &end, 0));
                 p = *end ? end + 1 : end;
             }
+        }
+        else if (a == L"--outfits") g_opt.outfits = fs::path(next()).string();
+        else if (a == L"--switch") g_opt.switches.push_back(num());
+        else if (a == L"--alone") g_opt.alone = true;
+        else if (a == L"--hashes") g_opt.hashes = true;
+        else if (a == L"--ask") { // <frame>:<words>, with + for each space
+            const std::string what = fs::path(next()).string();
+            std::string words = what.substr(what.find(':') + 1);
+            std::ranges::replace(words, '+', ' ');
+            g_opt.asks.push_back({ atoi(what.c_str()), words });
         }
         else if (a == L"--gpu") g_opt.gpu = true;
         else if (a == L"--morphs") g_opt.morphs = true;

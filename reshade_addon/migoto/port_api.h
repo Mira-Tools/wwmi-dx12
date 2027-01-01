@@ -11,6 +11,8 @@
 #include <utility>
 #include <vector>
 
+#include <span>
+
 #include "regex_insert.h"
 
 class FrameAnalysisContext;
@@ -159,7 +161,13 @@ void RegisterShaderHash(uint64_t ini_hash);
 // and command lists are linked to it, as their regex match links them (filter_index for `ps == x`).
 bool LinkShaderRegexGroup(uint64_t ini_hash, const wchar_t* ns, const wchar_t* group);
 bool ShaderRegexLinked(uint64_t ini_hash);
-bool ShaderRegexGroupLoaded(const wchar_t* ns, const wchar_t* group);
+bool ShaderRegexGroupLoaded(const wchar_t* ns, const wchar_t* group); // ... and its Mod is on
+bool ShaderRegexGroupOff(const wchar_t* ns, const wchar_t* group); // loaded, but its Mod is switched off
+// The groups at these places in the engine's index belong to Mods that were switched off or on. Engine lock held.
+void ShaderRegexSwitched(std::span<const uint32_t> groups);
+// Another number once one of them changes the code of shaders: what is planned for these has to be looked at again.
+unsigned ShaderRegexSwitches();
+std::unordered_set<std::wstring> ShaderRegexGroupsOff(); // of these, by their sections
 
 // Mods' [ShaderRegex*] groups, run on the DX11 view of the game's shaders (rabbitfx/regex_shaders). Unknown until the
 // mods are parsed; then whether the last parse loaded a group that selects shaders without changing their code, and

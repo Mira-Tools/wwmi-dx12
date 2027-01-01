@@ -14,6 +14,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 class RegexPatchStore {
@@ -30,6 +31,9 @@ public:
     // A patch is planned for this shader in the current parse, built or not.
     bool Planned(uint64_t ps_hash);
     void Forget(); // a new parse: every result and queued job goes
+    // These groups, by their sections, belong to Mods that are switched off, and no others do. What is built for all
+    // others stays, and what these had comes back with them.
+    void Switched(const std::unordered_set<std::wstring>& off);
     void Stop();
     std::string Report(); // per group: shaders planned, patched, failed, the first failure
 
@@ -40,6 +44,7 @@ private:
         std::vector<PortApi::ShaderRegexPatch> patches; // empty: `code` is patched already, to be decensored
         std::vector<RegexDxilSrv> srvs; // ...with these registers
         unsigned serial = 0;
+        uint64_t plan = 0; // as in planned_
         unsigned mask_slot = 0;
         uint8_t clear = 0; // ...of this
     };
@@ -47,6 +52,7 @@ private:
         CodeBlob code; // empty: failed
         uint64_t code_hash = 0;
         std::vector<RegexDxilSrv> srvs;
+        std::vector<std::wstring> groups; // that changed it
         struct Cleared {
             bool asked = false;
             CodeBlob code; // empty: not built, or it cannot be
@@ -61,6 +67,7 @@ private:
         std::string first_failure;
     };
     void Reset(unsigned serial);
+    bool StillPlanned(const Job& job) const;
     void Run();
     void BuildMask(Job& job);
     void Build(Job& job);
@@ -71,7 +78,14 @@ private:
     std::condition_variable wake_;
     std::deque<Job> queue_;
     std::unordered_map<uint64_t, Result> results_;
-    std::unordered_map<uint64_t, unsigned> planned_; // hash -> serial
+    std::unordered_map<uint64_t, uint64_t> planned_; // hash -> what the patches are; 0 for a mask
+    struct Parked {
+        uint64_t hash;
+        uint64_t plan;
+        Result result;
+    };
+    std::vector<Parked> parked_; // of groups that are switched off
+    std::unordered_set<std::wstring> off_;
     std::map<std::wstring, GroupStats> stats_;
     unsigned serial_ = 0;
     bool stop_ = false;

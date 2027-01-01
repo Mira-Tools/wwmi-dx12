@@ -264,7 +264,10 @@ bool on_draw_indexed_body(command_list* cmd_list, uint32_t index_count, uint32_t
     // Prologue ends HERE: everything above ran for all 1035 draws, everything below is claimed-draw work.
     _di_prologue.End();
     if (!mc && !ctx.claim.full_shadow) return false;
-    StampClaimedTextures(ctx);
+    if (mc && Mods().Rehearses(mc->mod_id))
+        NoteRehearsedMods(*mc);
+    else
+        StampClaimedTextures(ctx);
 
     return InjectClaimedDraw(ctx);
 }

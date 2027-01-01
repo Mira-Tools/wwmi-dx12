@@ -41,7 +41,7 @@ function Run([string]$name, [string]$which, [string]$ini, [string]$with) {
         -Image "$pictures/$name" -Json $json | Out-Null
     $r = (Get-Content $json -Raw | ConvertFrom-Json).runs[0]
     $log = "$Stage/Client/Binaries/Win64/wwmi_dx12_addon.log"
-    [pscustomobject]@{ hash = $r.image; back = "$pictures/$name-back.bmp"; image = "$pictures/$name-0.bmp"
+    [pscustomobject]@{ hash = $r.image; hashes = $r.hashes; back = "$pictures/$name-back.bmp"; image = "$pictures/$name-0.bmp"
         log = if (Test-Path $log) { Get-Content $log -Raw } else { '' } }
 }
 function Check([string]$what, [bool]$ok) {
@@ -117,6 +117,37 @@ if (Wanted 'textures') {
     $shared = { param($log) ([regex]::Matches($log, 'shared (\d+) loaded before') | Measure-Object { [int]$_.Groups[1].Value } -Sum).Sum }
     Check "textures with the same file are loaded once ($(& $shared $once.log) shared)" ((& $shared $once.log) -ge 24 -and (& $shared $each.log) -eq 0)
     Check 'and look as if each had its own' ($once.hash -eq $each.hash -and $once.hash -ne $full.hash)
+}
+if (Wanted 'packs') {
+    # Two mods for each character, one of them off from the start. A tool puts it in the place of the other while the
+    # characters move: every picture has to be the one or the other's, and the scripts are loaded once. Then there is no
+    # other mod, and the game's own characters are in between.
+    function Compare-Pictures([string]$what, $run, $before, $between) {
+        $turns = @()
+        $wrong = @()
+        $now = 'before'
+        for ($f = 100; $f -lt 360; ++$f) {
+            $is = if ($run.hashes[$f] -eq $before.hashes[$f]) { 'before' } elseif ($run.hashes[$f] -eq $between.hashes[$f]) { 'between' } else { $null }
+            if (-not $is) { $wrong += $f } elseif ($is -ne $now) { $turns += $f; $now = $is }
+        }
+        Check "$what look different" ($before.hashes[300] -ne $between.hashes[300])
+        Check "they change twice, in frames $($turns -join ' and ')" ($turns.Count -eq 2 -and $turns[0] -gt 150 -and $turns[1] -gt 250)
+        Check "and no picture is another one$(if ($wrong) { ": frames $($wrong -join ', ')" })" (-not $wrong)
+        Check 'the scripts were loaded once' ([regex]::Matches($run.log, 'PACKS: \d+ Mod folder').Count -ge 2 -and
+            [regex]::Matches($run.log, 'RELOAD: parse').Count -eq 1)
+    }
+    foreach ($threads in 1, 3) {
+        $with = "--hashes --warm 200 --frames 160 --char-threads $threads"
+        $one = Run 'packs-one' $Addon '' "$with --outfits Other"
+        $two = Run 'packs-two' $Addon '' "$with --outfits Bench"
+        $alone = Run 'packs-alone' $Addon '' $with
+        $none = Run 'packs-none' 'none' '' $with
+        Check 'one that is off is as if it was not installed' ($one.hash -eq $alone.hash)
+        $both = Run 'packs-switched' $Addon '' "$with --outfits Other --switch 150 --switch 250"
+        Compare-Pictures "two outfits ($threads thread(s))" $both $one $two
+        $gone = Run 'packs-gone' $Addon '' "$with --outfits Other --alone --switch 150 --switch 250"
+        Compare-Pictures "one and the game's own ($threads thread(s))" $gone $one $none
+    }
 }
 if (Wanted 'mips') {
     # Far from the camera a texel of these textures is a thirtieth of a pixel: with one level in the file the picture

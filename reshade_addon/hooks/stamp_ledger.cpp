@@ -197,6 +197,30 @@ std::vector<std::pair<HeapKey, uint64_t>> StampLedger::StampedCpuOnlySlots()
     return out;
 }
 
+std::vector<std::pair<HeapKey, uint64_t>> StampLedger::UnstampThose(
+    const std::unordered_set<ID3D12Resource*>& textures, bool visible)
+{
+    std::vector<HeapKey> found;
+    if (!textures.empty())
+        g_descriptors.ForEachStamped([&](uint64_t h, uint64_t, bool vis, uint32_t o, FlatHeapMap::Slot* slot) {
+            ID3D12Resource* const mod = vis == visible ? slot->swapped.load(std::memory_order_acquire) : nullptr;
+            if (mod && textures.contains(mod)) found.push_back({ h, o });
+        });
+    std::vector<std::pair<HeapKey, uint64_t>> out;
+    for (const HeapKey& key : found) {
+        ResInfo ri;
+        if (UnstampSlot(key.heap, key.offset) && g_descriptors.Find(key, ri))
+            out.push_back({ key, reinterpret_cast<uint64_t>(ri.res) });
+    }
+    return out;
+}
+
+bool StampLedger::PlacedVisible(uint64_t res)
+{
+    HeapKey key{ 0, 0 };
+    return slot_of_.find(res, key) && key.heap && g_descriptors.ShaderVisible(key.heap);
+}
+
 UnstampTally StampLedger::UnstampAll(void (*hold)(uint64_t res))
 {
     UnstampTally t;

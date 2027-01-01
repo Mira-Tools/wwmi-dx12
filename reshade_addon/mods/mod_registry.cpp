@@ -69,6 +69,7 @@ uint32_t ModRegistry::IndexEnd(int mod_id, uint32_t ib_hash) const
 bool ModRegistry::GeomEnabled(int mod_id) const
 {
     if (mod_id < 0 || mod_id >= (int)units_.size()) return true;
+    if (Off(mod_id)) return false;
     if (g_draw_toggles.wcl_draw && !units_[mod_id].wcl_ns.empty()) {
         return units_[mod_id].geom_enabled;
     }
@@ -143,6 +144,10 @@ void ModRegistry::Build()
                     if (c == L'/') c = L'\\';
                 const bool rooted = (rel.size() > 2 && rel[1] == L':') || (rel.size() > 1 && rel[0] == L'\\');
                 gm.fwdmap = rooted ? rel : (gm.mod.dir + L"\\" + rel);
+            }
+            {
+                const PortApi::EngineScope engine;
+                gm.pack = MiraPort::PackOfNamespace(gm.wcl_ns.c_str());
             }
             by_ns_[gm.wcl_ns] = mod_id;
             gm.ns_hash = NsHash(gm.wcl_ns.c_str());

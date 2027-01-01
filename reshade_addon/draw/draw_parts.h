@@ -43,6 +43,8 @@ void DrawProbeUnstamp(const ResInfo& ri, bool restored); // draw_probes.cpp
 // The frame-analysis hand-off of a game draw, CDRAW, DRAW, LODDIAG; after the claim (draw_diag.cpp, debug builds).
 WWMI_DEBUG_FN void DrawDiagIndexed(DrawContext& ctx) WWMI_DEBUG_BODY();
 void StampClaimedTextures(DrawContext& ctx); // draw_texswap.cpp
+// Instead of it while all Mods on this draw are only about to be switched on: detected, and no more.
+void NoteRehearsedMods(const MergedComp& mc); // draw_texswap.cpp
 // The game's bindings at this draw for the vs/ps registers a section reads and does not set: its descriptors for the
 // section's draws, its textures published for `checktextureoverride` and the like (draw_restore.cpp).
 void InheritGameBindings(PortApi::DrawListScope& scope, reshade::api::command_list* cmd_list);

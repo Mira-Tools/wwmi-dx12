@@ -5,6 +5,7 @@
 namespace MiraDx12 {
 
 void HideStep(); // hide.cpp
+void PacksStep(); // packs.cpp
 void MatchStep(); // match_draws.cpp
 uint32_t CameraStep(); // camera_cbs.cpp; kWatchCamera or 0
 void InputStep(); // camera_input.cpp
