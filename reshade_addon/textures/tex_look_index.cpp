@@ -8,6 +8,7 @@
 #include "../core/log.h"
 #include "../instrumentation/diag_gate.h"
 #include "../addon/settings.h"
+#include "../core/fold_case.h"
 #include <windows.h>
 #include <algorithm>
 #include <cstdio>
@@ -777,7 +778,7 @@ void TexLook::OnExit()
 uint64_t TexLookModOf(const wchar_t* ns)
 {
     uint64_t h = kFnv64Basis;
-    for (const wchar_t* c = ns; c && *c; ++c) h = (h ^ (uint64_t)towlower(*c)) * kFnv64Prime;
+    for (const wchar_t* c = ns; c && *c; ++c) h = (h ^ (uint64_t)LowerCase(*c)) * kFnv64Prime;
     return h;
 }
 

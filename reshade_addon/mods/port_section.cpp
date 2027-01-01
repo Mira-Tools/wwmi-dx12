@@ -7,6 +7,7 @@
 #include "../migoto/dx12_pipeline.h"
 #include "../migoto/port_api.h"
 #include "../migoto/shim_unmet.h"
+#include "../core/fold_case.h"
 
 std::vector<CsTrig> g_cs_trigs; // dispatch-bound
 std::mutex g_cs_trigs_mtx;
@@ -195,7 +196,7 @@ bool LogBudget(const char* tag, const std::wstring& ns, int limit)
     std::wstring k;
     for (const char* t = tag; *t; ++t) k += (wchar_t)(unsigned char)*t; // tags are ASCII literals
     k += L'|';
-    for (wchar_t c : ns) k += (wchar_t)towlower(c);
+    for (wchar_t c : ns) k += LowerCase(c);
     std::lock_guard<std::mutex> l(m);
     int& n = seen[k];
     if (n >= limit) return false;

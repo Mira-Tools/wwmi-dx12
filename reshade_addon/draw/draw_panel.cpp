@@ -21,6 +21,7 @@
 #include <set>
 #include <string>
 #include "../mods/mod_set.h"
+#include "../core/fold_case.h"
 
 void DrawInjectionPanel()
 {
@@ -59,7 +60,7 @@ void DrawInjectionPanel()
             std::wstring line;
             for (const wchar_t* g : kGates) {
                 std::wstring key = ns + L"\\" + g;
-                for (auto& c : key) c = (wchar_t)towlower(c);
+                for (auto& c : key) c = LowerCase(c);
                 wchar_t b[64];
                 swprintf_s(b, L" %ls=%g", g, PortApi::GetVar(key.c_str(), -999.f));
                 line += b;

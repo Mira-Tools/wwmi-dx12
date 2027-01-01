@@ -6,6 +6,7 @@
 #include "../core/gpu_progress.h"
 #include "../core/d3d12_name.h"
 #include "../core/vram_ledger.h"
+#include "../core/fold_case.h"
 #include <cwctype>
 
 ShapekeyToggles g_sk_toggles;
@@ -17,7 +18,7 @@ ShapekeyStore g_sk_store;
 std::wstring ShapekeyStore::NsKey(const std::wstring& ns)
 {
     std::wstring k = ns;
-    for (wchar_t& c : k) c = (wchar_t)towlower(c);
+    for (wchar_t& c : k) c = LowerCase(c);
     return k;
 }
 

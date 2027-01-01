@@ -15,6 +15,7 @@
 #include "dx11_text.h"
 #include <charconv>
 #include "regex_replace_fit.h"
+#include "../core/fold_case.h"
 
 #include <algorithm>
 #include <atomic>
@@ -390,7 +391,7 @@ namespace {
 std::wstring LowerNs(const wchar_t* ns)
 {
     std::wstring s = ns ? ns : L"";
-    for (auto& ch : s) ch = (wchar_t)towlower(ch);
+    for (auto& ch : s) ch = LowerCase(ch);
     return s;
 }
 
@@ -1118,7 +1119,7 @@ uint64_t FoldedHash(std::wstring_view s)
 {
     uint64_t h = 0xcbf29ce484222325;
     for (const wchar_t c : s)
-        h = (h ^ (c >= 0x80 ? towlower(c) : c >= L'A' && c <= L'Z' ? (wchar_t)(c + 32) : c)) * 0x100000001b3;
+        h = (h ^ LowerCase(c)) * 0x100000001b3;
     return h;
 }
 
@@ -1226,7 +1227,7 @@ bool ResolveSection(const wchar_t* ns, const wchar_t* ns_hint2, const wchar_t* s
         ForEachSectionName([&](const std::wstring& name) {
             if (!ends_with(name, tail)) return;
             std::wstring lower = name;
-            for (auto& ch : lower) ch = (wchar_t)towlower(ch);
+            for (auto& ch : lower) ch = LowerCase(ch);
             if (lower.find(hint) == std::wstring::npos) return;
             ++matches;
             hit_name = name;

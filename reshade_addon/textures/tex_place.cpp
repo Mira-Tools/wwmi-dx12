@@ -18,6 +18,7 @@
 #include "../migoto/port_api.h"
 #include "../mods/mod_set.h"
 #include "../mira/mira.h"
+#include "../core/fold_case.h"
 #include <chrono>
 #include <cstdio>
 #include <algorithm>
@@ -392,7 +393,7 @@ struct RuleVarWatch : SetState {
 std::wstring LowerNs(const wchar_t* b, const wchar_t* e)
 {
     std::wstring s(b, e);
-    for (wchar_t& c : s) c = (wchar_t)towlower(c);
+    for (wchar_t& c : s) c = LowerCase(c);
     return s;
 }
 } // namespace

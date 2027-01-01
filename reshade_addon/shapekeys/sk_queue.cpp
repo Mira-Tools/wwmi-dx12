@@ -1,6 +1,7 @@
 // The dispatch-scope queue: the lists a game dispatch's `run =` queued, tagged with that dispatch.
 #include "sk_internal.h"
 #include "../mods/mod_set.h"
+#include "../core/fold_case.h"
 
 ShapekeyQueue g_sk_queue;
 
@@ -117,8 +118,8 @@ std::vector<SkPendingList> ShapekeyQueue::TakeOwnLists(const std::wstring& ns, i
         if (key.empty() || ns.empty()) return false;
         std::wstring k = key;
         std::wstring n = ns;
-        for (wchar_t& c : k) c = (wchar_t)towlower(c);
-        for (wchar_t& c : n) c = (wchar_t)towlower(c);
+        for (wchar_t& c : k) c = LowerCase(c);
+        for (wchar_t& c : n) c = LowerCase(c);
         return k.find(n) != std::wstring::npos;
     };
     const uint64_t own_hash = (mod_id >= 0 && mod_id < (int)Mods().Count()) ? Mods().At(mod_id).ns_hash : 0;

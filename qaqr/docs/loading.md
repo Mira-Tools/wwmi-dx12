@@ -34,6 +34,10 @@ The engine turns every expression into steps after its optimiser is done with it
 
 `cache_shaders` is off in WWMI's `d3dx.ini`, so every reload compiled the HLSL of every `[CustomShader]` again. The engine's `Mira::ShaderCompiles` now keeps what the last load compiled, by source, included files, defines and flags.
 
+## Names
+
+`LowerCase` in `core/fold_case.h` is to be used for names instead of `towlower`, which looks the locale up for every character.
+
 ## Measuring
 
 `frame_bench.ps1 -Library`, see [frame-bench.md](frame-bench.md).

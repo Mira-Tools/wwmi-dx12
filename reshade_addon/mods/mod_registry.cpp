@@ -15,6 +15,7 @@
 #include <map>
 #include <unordered_set>
 #include "mod_set.h"
+#include "../core/fold_case.h"
 
 
 static bool ReadsPsCb(const std::wstring& ns)
@@ -262,7 +263,7 @@ std::vector<DiscoveredMod> ModRegistry::Discover()
         },
         &found);
     auto lower = [](std::wstring s) {
-        for (auto& c : s) c = (wchar_t)towlower(c);
+        for (auto& c : s) c = LowerCase(c);
         return s;
     };
     std::unordered_set<std::wstring> ini_dirs;

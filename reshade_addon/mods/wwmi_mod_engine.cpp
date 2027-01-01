@@ -27,6 +27,7 @@
 #include "wwmi_mod.h"
 #include "../migoto/port_api.h"
 #include "../core/log.h"
+#include "../core/fold_case.h"
 
 #include <algorithm>
 #include <cstdio> // swscanf_s -- drawindexed parsing
@@ -43,7 +44,7 @@ namespace {
 
 std::wstring Lower(std::wstring s)
 {
-    for (auto& c : s) c = (wchar_t)towlower(c);
+    for (auto& c : s) c = LowerCase(c);
     return s;
 }
 

@@ -20,6 +20,7 @@
 #include "../core/log.h"
 #include "../mira/engine/match_port.h"
 #include "prof_core.h" // PROF(PL_*): the engine-lock WAITs measured apart from the work, the lookups
+#include "../core/fold_case.h"
 
 #include <algorithm>
 #include <atomic>
@@ -738,7 +739,7 @@ bool ModSwitchedOff(const TextureOverride* to)
         if (a != std::wstring::npos && b != std::wstring::npos && b > a) {
             const std::wstring ns = sec.substr(a + 1, b - a - 1);
             std::wstring key = L"$\\" + ns + L"\\mod_enabled";
-            for (auto& ch : key) ch = (wchar_t)towlower(ch);
+            for (auto& ch : key) ch = LowerCase(ch);
             auto vi = command_list_globals.find(key);
             if (vi != command_list_globals.end()) v = &vi->second.fval;
             if (g_textures_off && g_textures_off(ns)) v = &kOff;

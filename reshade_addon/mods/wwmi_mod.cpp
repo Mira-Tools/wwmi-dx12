@@ -11,6 +11,7 @@
 #include "wwmi_mod.h"
 #include "../migoto/port_api.h" // GetBufferResource -- their object, not a second copy
 #include "../core/log.h"
+#include "../core/fold_case.h"
 #include <cwctype>
 #include <cstring>
 #include <string>
@@ -19,7 +20,7 @@ namespace WwmiMod {
 
 static std::wstring lower(std::wstring s)
 {
-    for (auto& c : s) c = (wchar_t)towlower(c);
+    for (auto& c : s) c = LowerCase(c);
     return s;
 }
 

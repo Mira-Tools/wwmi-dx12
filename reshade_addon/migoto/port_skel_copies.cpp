@@ -5,6 +5,7 @@
 #include "CommandList.h"
 #include "selection_watch.h"
 #include "../core/log.h"
+#include "../core/fold_case.h"
 
 #include <iterator>
 #include <memory>
@@ -54,7 +55,7 @@ unsigned g_skels_gen = ~0u;
 std::wstring Lower(const wchar_t* s)
 {
     std::wstring out = s ? s : L"";
-    for (auto& ch : out) ch = (wchar_t)towlower(ch);
+    for (auto& ch : out) ch = LowerCase(ch);
     return out;
 }
 

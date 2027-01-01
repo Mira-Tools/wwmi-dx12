@@ -12,6 +12,7 @@
 #include "vkeys.h"
 #include <DDSTextureLoader.h>
 #include "../core/log.h"
+#include "../core/fold_case.h"
 
 #include <atomic>
 #include <string>
@@ -87,7 +88,7 @@ static std::wstring VarKey(const wchar_t* fq_name)
     std::wstring k = fq_name;
     for (auto& ch : k) {
         if (ch == L'/') ch = L'\\';
-        ch = (wchar_t)towlower(ch);
+        ch = LowerCase(ch);
     }
     if (!k.empty() && k[0] == L'$') return k;
     if (!k.empty() && k[0] != L'\\') k.insert(k.begin(), L'\\');

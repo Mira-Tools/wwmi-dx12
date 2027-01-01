@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cwctype>
 #include "../mods/mod_registry.h"
+#include "../core/fold_case.h"
 
 using namespace reshade::api;
 
@@ -264,7 +265,7 @@ std::wstring ModTextureStore::NameOf(int index) const
         name = names_[index];
     }
     std::wstring lower = name;
-    std::transform(lower.begin(), lower.end(), lower.begin(), [](wchar_t c) { return (wchar_t)towlower(c); });
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](wchar_t c) { return LowerCase(c); });
     const size_t at = lower.find(L"\\mods\\");
     return at == std::wstring::npos ? name : name.substr(at + 6);
 }
