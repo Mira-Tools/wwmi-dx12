@@ -34,14 +34,15 @@ bool TexReadback::Reserve(ID3D12Device* dev, uint64_t total, bool once, Pending&
     }
     if (once && tried_.count(p.dst)) return false; // one-shot per resource
     if (!rb_) {
-        CreateD3D12Buffer(dev, D3D12_HEAP_TYPE_READBACK, kBytes, D3D12_RESOURCE_STATE_COPY_DEST, &rb_);
+        CreateD3D12Buffer(dev, D3D12_HEAP_TYPE_READBACK, rb_bytes_, D3D12_RESOURCE_STATE_COPY_DEST, &rb_);
         if (!rb_) return false;
     }
     dev_ = dev;
     const uint32_t aligned = (cursor_ + 511u) & ~511u;
-    if ((uint64_t)aligned + total <= kBytes) {
+    if ((uint64_t)aligned + total <= rb_bytes_) {
         p.off = aligned;
         cursor_ = aligned + (uint32_t)total;
+        rb_used_ms_ = GetTickCount64();
     } else {
         size_t best = spare_.size();
         for (size_t i = 0; i < spare_.size(); ++i)
@@ -66,7 +67,7 @@ bool TexReadback::Reserve(ID3D12Device* dev, uint64_t total, bool once, Pending&
                 logger::write(
                     "TEXRB-OWN %llu B readback buffer created in %.1f ms on thread %u -- the shared one is full to %u of %u B with "
                     "%zu readback(s) pending",
-                    (unsigned long long)bytes, us / 1000.0, GetCurrentThreadId(), cursor_, kBytes, pending_.size());
+                    (unsigned long long)bytes, us / 1000.0, GetCurrentThreadId(), cursor_, rb_bytes_, pending_.size());
         }
         own_used_ms_ = GetTickCount64();
         if (!p.own) return false;
@@ -272,7 +273,13 @@ void TexReadback::Drain()
         std::lock_guard l(mtx_);
         for (Pending& p : arrived) KeepSpare(std::move(p.own));
         if (!spare_.empty() && GetTickCount64() - own_used_ms_ >= 10000) spare_.clear();
-        if (std::none_of(pending_.begin(), pending_.end(), [](const Pending& p) { return !p.own; })) cursor_ = 0;
+        if (std::none_of(pending_.begin(), pending_.end(), [](const Pending& p) { return !p.own; })) {
+            cursor_ = 0;
+            if (rb_ && GetTickCount64() - rb_used_ms_ >= kIdleMs) {
+                rb_.Reset();
+                rb_bytes_ = kLaterBytes;
+            }
+        }
     }
     for (const Pending& p : arrived) p.dst->Release();
     for (ID3D12Resource* r : dropped_dst) r->Release();

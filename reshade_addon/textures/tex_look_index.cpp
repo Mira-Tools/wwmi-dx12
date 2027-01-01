@@ -35,9 +35,9 @@ template <typename T> bool put(FILE* f, const T& v)
 {
     return fwrite(&v, sizeof v, 1, f) == 1;
 }
-template <typename T> bool get(FILE* f, T& v)
+template <typename T> bool get(MappedReader& f, T& v)
 {
-    return fread(&v, sizeof v, 1, f) == 1;
+    return f.Get(v);
 }
 
 // "<what> live N: x,y std S ..." -- each patch's highest channel std.
@@ -447,8 +447,10 @@ TexLook::RefGroup TexLook::GroupOf(const LookSig& s)
     return s.at == DefaultSpots(s.w, s.h) ? RefGroup::FreeDefault : RefGroup::FreePlaced;
 }
 
-bool TexLook::ReadRefs(FILE* f, uint32_t n, bool seed, bool with_spots, size_t* taken)
+// The cells stay in the mapping: they are most of the file, and only a texture that is compared needs them.
+bool TexLook::ReadRefs(MappedReader& f, uint32_t n, bool seed, bool with_spots, size_t* taken)
 { // caller holds mtx_
+    if (!seed) refs_.reserve(refs_.size() + (std::min)(n, 65536u));
     for (uint32_t i = 0; i < n; ++i) {
         uint32_t target = 0;
         Ref r;
@@ -457,8 +459,10 @@ bool TexLook::ReadRefs(FILE* f, uint32_t n, bool seed, bool with_spots, size_t* 
         ok =
             ok && r.sig.nch && r.sig.nch <= 4 && r.sig.pw && r.sig.pw <= kMaxCells && r.sig.ph && r.sig.ph <= kMaxCells;
         if (!ok) return false;
-        r.sig.px.resize((size_t)kPatches * r.sig.pw * r.sig.ph * r.sig.nch);
-        if (fread(r.sig.px.data(), 1, r.sig.px.size(), f) != r.sig.px.size()) return false;
+        const size_t cells = (size_t)kPatches * r.sig.pw * r.sig.ph * r.sig.nch;
+        const uint8_t* const at = f.Take(cells);
+        if (!at) return false;
+        r.sig.px = Cells(f.File(), at, cells);
         if (with_spots) {
             for (Spot& p : r.sig.at)
                 if (!get(f, p.x) || !get(f, p.y)) return false;
@@ -476,7 +480,7 @@ bool TexLook::ReadRefs(FILE* f, uint32_t n, bool seed, bool with_spots, size_t* 
     return true;
 }
 
-bool TexLook::ReadRetracted(FILE* f, uint32_t n, const std::wstring& file)
+bool TexLook::ReadRetracted(MappedReader& f, uint32_t n, const std::wstring& file)
 { // caller holds mtx_
     for (uint32_t i = 0; i < n; ++i) {
         uint32_t target = 0;
@@ -534,8 +538,8 @@ bool TexLook::WriteRefs(FILE* f, const RefList& refs, RefGroup group)
 // The references (all a seed gives) and, from our own file, the verdicts. Caller holds mtx_.
 size_t TexLook::Load(const std::wstring& file, bool seed)
 {
-    FILE* f = _wfsopen(file.c_str(), L"rb", _SH_DENYNO);
-    if (!f) return 0;
+    MappedReader f(MappedView::Open(file));
+    if (!f.File()) return 0;
     uint32_t magic = 0;
     uint32_t algo = 0;
     uint32_t gen = 0;
@@ -543,7 +547,6 @@ size_t TexLook::Load(const std::wstring& file, bool seed)
     uint32_t nverdicts = 0;
     if (!get(f, magic) || !get(f, algo) || !get(f, gen) || !get(f, nrefs) || !get(f, nverdicts) ||
         (magic != kMagic && magic != kMagicPlaces && magic != kMagicMesh) || algo != kAlgo) {
-        fclose(f);
         logger::write("TexLook: %S is not algorithm v%u (it says v%u) -- %s", file.c_str(), kAlgo, algo,
             seed ? "seed not taken" : "discarded, every texture is looked at again");
         return 0;
@@ -585,7 +588,6 @@ size_t TexLook::Load(const std::wstring& file, bool seed)
             ok = get(f, nretracted) && ReadRetracted(f, nretracted, file);
     }
     if (!mesh_places_.empty()) has_mesh_.store(true, std::memory_order_relaxed);
-    fclose(f);
     if (!seed) gen_ = (std::max)(gen_, gen);
     if (!ok) logger::write("TexLook: %S ends early -- what came before is kept", file.c_str());
     return taken;
@@ -642,7 +644,13 @@ void TexLook::Write()
     ok = ok && put(f, kTagFree) && put(f, nfree) && WriteRefs(f, refs, RefGroup::FreeDefault);
     ok = ok && put(f, kTagPlaced) && put(f, nplaced) && WriteRefs(f, refs, RefGroup::FreePlaced);
     ok = fclose(f) == 0 && ok;
-    if (!ok || !MoveFileExW(tmp.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+    // The references read from the file being replaced keep it mapped. NTFS replaces it all the same; elsewhere it is
+    // moved aside first, and deleted at the next start.
+    const std::wstring aside = p + L".old";
+    if (!ok ||
+        (!MoveFileExW(tmp.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING) &&
+            (!MoveFileExW(p.c_str(), aside.c_str(), MOVEFILE_REPLACE_EXISTING) ||
+                !MoveFileExW(tmp.c_str(), p.c_str(), 0)))) {
         logger::write("TexLook: cannot replace %S (err %lu)", p.c_str(), GetLastError());
         return;
     }
@@ -704,6 +712,7 @@ void TexLook::LoadFiles(const std::wstring& cache_dir)
     if (dir_.empty()) return;
     if (!loaded_) {
         loaded_ = true;
+        DeleteFileW((Path() + L".old").c_str());
         const size_t n = Load(Path(), false);
         logger::write(
             "TexLook: %zu reference(s), %zu verdict(s), %zu place(s), %zu mesh place(s) from %S (algorithm v%u)", n,

@@ -57,9 +57,13 @@ private:
     static void Arrived(const Pending& p, const uint8_t* data);
     QueueFence* FenceOf(ID3D12CommandQueue* q);
     template <class Behind> unsigned SignalBehind(QueueFence* qf, Behind behind);
-    static constexpr uint32_t kBytes = 48u * 1024 * 1024;
+    static constexpr uint32_t kBytes = 48u * 1024 * 1024; // while the game loads
+    static constexpr uint32_t kLaterBytes = 16u * 1024 * 1024; // while it streams
+    static constexpr ULONGLONG kIdleMs = 30000; // unused this long, the shared buffer goes
     ID3D12Device* dev_ = nullptr;
     Microsoft::WRL::ComPtr<ID3D12Resource> rb_;
+    uint32_t rb_bytes_ = kBytes; // its size, or that of the next one
+    ULONGLONG rb_used_ms_ = 0;
     uint32_t cursor_ = 0; // the shared buffer is free from here; back to 0 once no copy into it is outstanding
     std::vector<Pending> pending_;
     std::vector<Spare> spare_; // own buffers whose readback was hashed or dropped, for the next that does not fit

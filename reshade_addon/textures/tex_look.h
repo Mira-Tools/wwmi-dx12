@@ -1,5 +1,6 @@
 #pragma once
 #include "tex_look_sig.h"
+#include "../core/mapped_file.h"
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -81,7 +82,7 @@ private:
     void DropShape(const texlook::Ref& r);
     void PutRef(uint32_t target, texlook::Ref&& r);
     // A seed's TXLR section: the targets whose references it takes back, handed to g_seed_retractions.
-    bool ReadRetracted(FILE* f, uint32_t n, const std::wstring& file);
+    bool ReadRetracted(MappedReader& f, uint32_t n, const std::wstring& file);
     bool KeepRef(uint32_t target, texlook::Ref&& r);
     RefTaken Offer(uint32_t source, uint32_t target, texlook::LookSig&& sig);
     void Match(uint32_t hash, const TexLookCut& cut);
@@ -91,7 +92,7 @@ private:
     uint32_t AtPlaceIn(PlaceMap& m, uint64_t place, uint32_t hash, uint32_t target);
     void LoadFiles(const std::wstring& cache_dir);
     static RefGroup GroupOf(const texlook::LookSig& s);
-    bool ReadRefs(FILE* f, uint32_t n, bool seed, bool with_spots, size_t* taken);
+    bool ReadRefs(MappedReader& f, uint32_t n, bool seed, bool with_spots, size_t* taken);
     static bool WriteRefs(FILE* f, const RefList& refs, RefGroup group);
     size_t Load(const std::wstring& file, bool seed);
     void Write();

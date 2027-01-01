@@ -275,6 +275,8 @@ void TestRegexMask();
 
 void TestStarQueue(const void* data, size_t size);
 
+void TestLookFile();
+
 int wmain(int argc, wchar_t** argv)
 {
     TestRegexMask();
@@ -293,5 +295,6 @@ int wmain(int argc, wchar_t** argv)
         PortApi::EnableShaderRegex(true);
         assert(PortApi::StarCoverageFor(L"star.ini"));
     }
+    TestLookFile();
     puts("Preview and UID markers, DXIL mask, DX12 draw commands and WARP buffer readback, copy and update passed.");
 }

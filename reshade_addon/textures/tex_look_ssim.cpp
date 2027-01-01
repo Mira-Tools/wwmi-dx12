@@ -276,7 +276,7 @@ bool SigOf(const TexLookCut& cut, const Spots& at, LookSig& s)
     s.ph = g.ph;
     s.at = at;
     const size_t cells = (size_t)g.pw * g.ph * c.nch;
-    s.px.assign(kPatches * cells, 0);
+    uint8_t* const px = s.px.Make(kPatches * cells);
     std::vector<uint32_t> sum(cells);
     const double per = (double)g.fx * g.fy;
     for (int k = 0; k < kPatches; ++k) {
@@ -294,7 +294,7 @@ bool SigOf(const TexLookCut& cut, const Spots& at, LookSig& s)
                 }
             }
         }
-        uint8_t* out = &s.px[k * cells];
+        uint8_t* out = px + k * cells;
         for (size_t i = 0; i < cells; ++i) out[i] = (uint8_t)std::nearbyint(sum[i] / per);
     }
     return true;
@@ -376,12 +376,13 @@ LookView ViewOf(const LookSig& s, uint32_t pw, uint32_t ph)
     const uint32_t fx = s.pw / pw;
     const uint32_t fy = s.ph / ph;
     o.v.assign((size_t)kPatches * pw * ph * s.nch, 0.f);
+    const uint8_t* const px = s.px.data();
     for (int k = 0; k < kPatches; ++k)
         for (uint32_t y = 0; y < s.ph; ++y)
             for (uint32_t x = 0; x < s.pw; ++x)
                 for (uint32_t c = 0; c < s.nch; ++c)
                     o.v[(((size_t)k * ph + y / fy) * pw + x / fx) * s.nch + c] +=
-                        s.px[(((size_t)k * s.ph + y) * s.pw + x) * s.nch + c];
+                        px[(((size_t)k * s.ph + y) * s.pw + x) * s.nch + c];
     const float per = (float)(fx * fy);
     for (float& v : o.v) v /= per;
     stats_of(o);

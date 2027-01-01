@@ -4,6 +4,7 @@
 // depending on core/ only.
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace texlook {
@@ -43,6 +44,33 @@ constexpr float kSsimMin = 0.80f;
 constexpr float kLiveStd = 4.0f;
 constexpr int kLiveMin = 3;
 
+// A signature's cells: its own, or a run of a file (tex_look.bin) that stays mapped while they are used.
+class Cells {
+public:
+    Cells() = default;
+    Cells(std::shared_ptr<const void> file, const uint8_t* at, size_t n)
+        : file_(std::move(file)),
+          at_(at),
+          size_(n)
+    {}
+    uint8_t* Make(size_t n) // n of its own, zero
+    {
+        file_.reset();
+        own_.assign(n, 0);
+        size_ = n;
+        return own_.data();
+    }
+    const uint8_t* data() const { return file_ ? at_ : own_.data(); }
+    size_t size() const { return size_; }
+    bool empty() const { return size_ == 0; }
+
+private:
+    std::vector<uint8_t> own_;
+    std::shared_ptr<const void> file_;
+    const uint8_t* at_ = nullptr;
+    size_t size_ = 0;
+};
+
 struct LookSig {
     uint8_t codec = 0;
     uint8_t nch = 0;
@@ -51,7 +79,7 @@ struct LookSig {
     uint32_t pw = 0;
     uint32_t ph = 0;
     Spots at{}; // where its patches are in that mip
-    std::vector<uint8_t> px; // kPatches x ph x pw x nch
+    Cells px; // kPatches x ph x pw x nch
 };
 
 struct LookStats {
