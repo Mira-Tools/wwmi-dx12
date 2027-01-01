@@ -15,6 +15,7 @@
 #include <array>
 #include <map>
 #include <unordered_map>
+#include <utility>
 
 namespace PortApi {
 namespace {
@@ -24,6 +25,7 @@ struct SharedTextures {
     std::map<Recipe, SharedTexture> all;
     std::unordered_map<const CustomResource*, SharedTexture*> of;
     unsigned generation = ~0u;
+    std::map<Recipe, ID3D11Resource*> kept; // over the last reload, a reference held
 };
 
 // Of this ini load, under the engine lock.
@@ -36,6 +38,14 @@ SharedTextures& Now()
         s.generation = g_generation;
     }
     return s;
+}
+
+void Hold(CustomResource* r, ID3D11Resource* texture) // whose reference moves in
+{
+    r->resource = texture;
+    r->device = g_dev.GetPassThroughOrigDevice1();
+    r->is_null = false;
+    MigotoPort::g_selection_watch.BumpInputs();
 }
 } // namespace
 
@@ -69,7 +79,7 @@ SharedTexture* SharedTextureOf(const CustomResource* r)
         s.of.erase(o);
         return true;
     });
-    if (!held) with->texture = nullptr;
+    if (!held) with->texture = with->made = nullptr;
     return one_of_them ? with : nullptr;
 }
 
@@ -89,13 +99,56 @@ SharedTexture* JoinSharedTexture(CustomResource* r, const DeferredTexture& t, un
 bool TakeSharedTexture(CustomResource* r)
 {
     const SharedTexture* const with = SharedTextureOf(r);
-    if (!with || !with->texture || r->resource || r->view) return false;
-    r->resource = with->texture;
-    r->resource->AddRef();
-    r->device = g_dev.GetPassThroughOrigDevice1();
-    r->is_null = false;
-    MigotoPort::g_selection_watch.BumpInputs();
+    if (!with || r->resource || r->view) return false;
+    if (with->texture) {
+        with->texture->AddRef();
+        Hold(r, with->texture);
+        return true;
+    }
+    SharedTextures& s = Now();
+    if (s.kept.empty()) return false;
+    const auto it = std::ranges::find_if(s.all, [with](const auto& e) { return &e.second == with; });
+    const auto at = it == s.all.end() ? s.kept.end() : s.kept.find(it->first);
+    if (at == s.kept.end()) return false;
+    it->second.texture = it->second.made = at->second;
+    s.kept.erase(at);
+    Hold(r, with->texture);
     return true;
+}
+
+void TextureMade(const wchar_t* fq_name, ID3D11Resource* res)
+{
+    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    const auto it = g_loaded && fq_name ? customResources.find(fq_name) : customResources.end();
+    SharedTexture* const with = it != customResources.end() ? SharedTextureOf(&it->second) : nullptr;
+    if (with && with->texture == res && with->content) with->made = res;
+}
+
+void KeepMadeTextures()
+{
+    SharedTextures& s = Now();
+    ReleaseKeptTextures();
+    for (auto& [recipe, with] : s.all) {
+        if (!with.made || with.sections.empty() || !SharedTextureOf(with.sections.front()) || with.made != with.texture)
+            continue;
+        with.texture->AddRef();
+        s.kept.emplace(recipe, with.texture);
+    }
+}
+
+std::unordered_set<ID3D12Resource*> TexturesKept()
+{
+    std::unordered_set<ID3D12Resource*> out;
+    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    for (const auto& [recipe, res] : Now().kept)
+        if (const MigotoPort::WrapResource* const wr = MigotoPort::AsWrapResource(res); wr && wr->dx12) out.insert(wr->dx12);
+    return out;
+}
+
+void ReleaseKeptTextures()
+{
+    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    for (const auto& [recipe, res] : std::exchange(Now().kept, {})) res->Release();
 }
 
 SharedTextureTotals SharedTexturesNow()

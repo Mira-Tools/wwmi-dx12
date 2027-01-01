@@ -386,15 +386,32 @@ void Textures(Gpu& gpu, const std::filesystem::path& root)
     Churn(gpu, all);
     CHECK(Shows(gpu, "one\\a", a, 0) && Shows(gpu, "two\\own", own, 0));
 
-    // F10: they are loaded and made again. The game's textures in the table are others from here on.
+    // F10: they stay, and nothing is made again. One whose file is another one now is made for that.
+    const uint64_t blocks = g_tex_mips.Blocks();
+    ID3D12Resource* const before = Of("one\\a");
+    const unsigned shared = g_tex_defer.Shared();
+    Reload(gpu);
+    CHECK(table.Game(0)); // the new inis may want another one there
+    CHECK(Run(gpu, 20, all, loaded));
+    CHECK(!Run(gpu, 1.5, all, [] { return false; }));
+    CHECK(placed(0, "two\\own") && placed(1, "two\\ramp"));
+    CHECK(Of("one\\a") == before && Of("one\\b") == before && Of("two\\c") == before && g_tex_defer.Shared() >= shared + 4);
+    CHECK(LevelsIn("two\\own") == 11 && g_tex_mips.Blocks() == blocks && g_tex_budget.MipsNow().now == 2);
+    const File other = file(1024, 9);
+    Put(root / "Mods/two/own.dds", dds(other));
+    Reload(gpu);
+    CHECK(Run(gpu, 20, all, [&] { return LevelsIn("two\\own") == 11 && LevelsIn("one\\a") == 12 && Settled(); }));
+    CHECK(Of("one\\a") == before && Shows(gpu, "two\\own", other, 0) && g_tex_mips.Blocks() > blocks);
+    // Nor do they stay for a Mod that has gone, with the game's textures that it replaced.
     for (uint32_t slot = 0; slot < 2; ++slot) {
         g_tex_identity.SetHash(reinterpret_cast<uint64_t>(table.textures[slot].Get()), 0x99990000 + slot);
         table.Write(slot, table.textures[slot].Get());
     }
+    gone = 0;
+    Watch(Of("two\\own"), &gone);
     Reload(gpu);
-    REQUIRE(Run(gpu, 30, all, [&] { return LevelsIn("one\\a") == 12 && LevelsIn("two\\own") == 11 && Settled(); }));
-    ID3D12Resource* const before = Of("one\\b");
-    CHECK(Shows(gpu, "one\\b", a, 0));
+    CHECK(Run(gpu, 14, b, [&] { return gone == 1; }));
+    REQUIRE(Of("one\\b") == before); // looked into below
 
     // Short of memory, what is off the screen goes, and what is on it loses its largest level: nothing is encoded.
     const std::vector<std::vector<uint8_t>> full = LevelsOf(gpu, before);

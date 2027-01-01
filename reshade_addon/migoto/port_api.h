@@ -487,6 +487,7 @@ struct LoadedTexture {
     std::vector<std::wstring> namespaces; // of those that hold it
     bool whole = false; // it holds its file and nothing else, for shaders to read
     unsigned content = 0; // ... its content (SameFiles); 0 = not known
+    bool made = false; // TextureMade was told of it, in this load of the inis or the one before
 };
 inline std::wstring NamespaceOfResource(const std::wstring& fq_name) // Resource\<namespace>\<name>
 {
@@ -504,6 +505,11 @@ ID3D11Resource* CreateEmptyTexture(
 bool SwapTextureResource(const wchar_t* fq_name, ID3D11Resource* was, ID3D11Resource* fresh);
 // ... or nothing, as before its first load: the next draw that asks for it loads it again.
 bool EvictTexture(const wchar_t* fq_name, ID3D11Resource* was);
+// This one holds more than its file, which took work: it stays over a reload of the inis for the [Resource]s that ask for
+// the same file, as long as that is not written to. Only of those that may share one.
+void TextureMade(const wchar_t* fq_name, ID3D11Resource* res);
+std::unordered_set<ID3D12Resource*> TexturesKept(); // over the last reload, and not asked for yet
+void ReleaseKeptTextures();
 // After a batch of those: every other [Resource] that took an old texture by `= ref` holds its new one, and every view
 // a resource copy cached for an old one is dropped -- a copy runs again only when its mod draws, so for a mod off
 // screen the view kept the old texture alive. A null new: evicted, views only.

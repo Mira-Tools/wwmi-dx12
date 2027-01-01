@@ -386,6 +386,7 @@ static void FrameDriverConfig()
         MigotoPort::g_selection_watch.Clear();
         g_step_inputs_taken = false;
         const auto parse_start = std::chrono::steady_clock::now();
+        KeepMadeTextures();
         BumpGeneration();
         G->constants_run = false;
         ReloadConfig(&g_dev); // calls InitIniParams, including both [Constants] lists, before any cleanup save

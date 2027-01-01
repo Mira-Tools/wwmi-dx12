@@ -110,6 +110,8 @@ void TexReplace::ClearForParse()
     unsigned taken_out = 0;
     for (ID3D12Resource* res : held) taken_out += Forget(res);
     g_mod_textures.ClearForParse();
+    // Those that stay over the reload do not die, which is when a slot is given back; the new inis may want others there.
+    if (const auto kept = PortApi::TexturesKept(); !kept.empty()) g_stamps.UnstampDying(kept);
     if (taken_out)
         logger::write("TEXSTORE: parse -- %u texture(s) taken out of the store, their SRV slots quarantined", taken_out);
 }
@@ -615,6 +617,8 @@ void TexReplace::SwapReady(std::vector<Loaded>& ready)
         if (x.enc && x.job.mips == Mips::No) ++pass_.encoded;
         if (x.job.from_file) ++pass_.banded;
         if (x.job.mips == Mips::Kept) ++pass_.kept;
+        if ((x.job.mips == Mips::OfThis || x.job.mips == Mips::OfFile) && !x.job.shift && to->GetDesc().MipLevels > 1)
+            PortApi::TextureMade(was.load.fq_name.c_str(), x.fresh);
         ++pass_.swapped;
         pass_.bytes += x.job.bytes;
         old_to_new[was.res] = x.fresh;

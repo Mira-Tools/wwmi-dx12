@@ -31,6 +31,7 @@ constexpr auto kSettle = std::chrono::seconds(1);
 constexpr auto kRecheck = std::chrono::seconds(30);
 constexpr auto kMipsSettle = std::chrono::milliseconds(300); // after the last texture came in
 constexpr auto kMipsRecheck = std::chrono::seconds(5); // while some wait for room or for being drawn
+constexpr auto kMipsKept = std::chrono::seconds(10); // those of before a reload that nobody asks for since
 constexpr uint64_t kMipsDrawnMs = 2000; // drawn this recently: on screen
 constexpr uint64_t kMipsPass = 128 * kMiBytes; // what the textures of one pass may take, before those they replace go
 
@@ -404,6 +405,11 @@ void TexBudget::Fit(bool only_mips)
             x.now = lo->second.level;
             x.mipped = lo->second.mipped;
             x.strip = x.mipped && (!g_settings.tex_mips || (!TexCollects(step) && g_tex_gc.Tight()));
+        } else if (x.t.made && x.rd.MipLevels > 1) { // from before the inis were reloaded
+            x.stored = { x.rd.Width, x.rd.Height, 1 };
+            x.mipped = true;
+            x.strip = !g_settings.tex_mips;
+            lowered_[x.t.load.fq_name] = Lowered{ x.stored, 0, x.t.dx12, true, x.rd.Format };
         } else {
             x.stored = { x.rd.Width, x.rd.Height, x.rd.MipLevels };
             const auto back = returning_.find(x.t.load.fq_name);
@@ -620,6 +626,13 @@ void TexBudget::Tick()
         kept_.clear();
         no_mips_.clear();
         CountMips();
+        kept_over_ = true;
+        kept_until_ = std::chrono::steady_clock::now() + kMipsKept;
+    }
+    if (kept_over_ &&
+        (g_tex_gc.Tight() || (std::chrono::steady_clock::now() > kept_until_ && !g_tex_defer.Loading()))) {
+        kept_over_ = false;
+        PortApi::ReleaseKeptTextures();
     }
     if (g_tex_replace.Busy() && (g_tex_gc.Tight() || !g_settings.tex_mips)) g_tex_replace.DropMips();
     if (!g_tex_replace.Busy() && Due(std::chrono::steady_clock::now())) Fit(only_mips_);

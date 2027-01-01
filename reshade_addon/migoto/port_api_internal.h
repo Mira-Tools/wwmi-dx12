@@ -57,6 +57,7 @@ struct SharedTexture {
     unsigned content = 0; // MigotoPort::SameFiles' number for it
     ID3D11Resource* texture = nullptr; // what those of them that have one hold, no reference; null while none has
     std::vector<CustomResource*> sections; // the first one's name is the texture's
+    ID3D11Resource* made = nullptr; // what TextureMade was told of, no reference; of no meaning unless it is `texture`
 };
 bool HoldsItsFile(const CustomResource& r, unsigned bind, unsigned misc); // ... alone, for shaders to read
 bool MayShareTexture(const CustomResource& r, unsigned bind, unsigned misc);
@@ -64,6 +65,7 @@ SharedTexture* SharedTextureOf(const CustomResource* r); // null: it is on its o
 // From now on r is one of the sections with this content that load it as `t` says.
 SharedTexture* JoinSharedTexture(CustomResource* r, const DeferredTexture& t, unsigned content);
 bool TakeSharedTexture(CustomResource* r); // r, which has no texture, holds what the others hold; false: they have none
+void KeepMadeTextures(); // right before the inis are read again
 
 // [Filter] matching (port_publish.cpp): this thread's game draw, and the add-on's dHash of a game texture's mip.
 unsigned CallNumber();

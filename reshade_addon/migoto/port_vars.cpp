@@ -576,7 +576,10 @@ static void LoadedTexturesWithPrefix(const std::wstring& prefix, std::vector<Loa
             }
         }
         t.whole = HoldsItsFile(r, t.load.bind_flags, t.load.misc_flags);
-        if (with) t.content = with->content;
+        if (with) {
+            t.content = with->content;
+            t.made = with->made && with->made == r.resource;
+        }
         r.resource->AddRef();
         out.push_back(std::move(t));
     }
@@ -642,7 +645,10 @@ static bool ReplaceTexture(const wchar_t* fq_name, ID3D11Resource* was, ID3D11Re
         replaced = true;
     }
     if (!replaced) return false;
-    if (with) with->texture = now;
+    if (with) {
+        with->texture = now;
+        with->made = nullptr;
+    }
     MigotoPort::g_selection_watch.BumpInputs();
     return true;
 }

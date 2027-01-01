@@ -74,6 +74,9 @@ private:
     bool mips_wanted_ = false; // ... and looked for at `mips_at_`
     size_t described_ = 0; // with A56: textures the store was told of, however they were loaded
     bool only_mips_ = false; // what is due now
+    bool kept_over_ = false; // textures with levels may have stayed over the reload, until the time below
+    std::chrono::steady_clock::time_point kept_until_{};
+    std::chrono::steady_clock::time_point mips_at_{};
     std::atomic<unsigned> mips_made_{ 0 };
     std::atomic<unsigned> mips_now_{ 0 };
     std::atomic<unsigned> mips_lowered_{ 0 };
