@@ -44,6 +44,9 @@ if ($Library) {
     if ($config -notmatch 'BenchLibrary') { throw 'The d3dx.ini of the package does not include Mods' }
     $BenchArgs += '--keys', '60:0x79,160:0x79'
 }
+# The engine beeps at every load that warns of something, and would without the line too.
+$config = ($config -replace '(?m)^[ \t]*show_warnings[ \t]*=.*\n', '') -replace '(?m)^(\[Logging\][ \t]*)(\r?)$', "`$1`$2`nshow_warnings = 0`$2"
+if ($config -notmatch '(?m)^show_warnings = 0') { throw 'The d3dx.ini of the package has no [Logging]' }
 [IO.File]::WriteAllText("$Stage/WWMI/d3dx.ini", $config)
 Copy-Item -Force $exe "$bin/frame_bench.exe"
 Copy-Item -Force $ReShade "$bin/dxgi.dll"

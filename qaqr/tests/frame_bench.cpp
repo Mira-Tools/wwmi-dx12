@@ -23,6 +23,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>
@@ -1508,6 +1509,16 @@ static HWND WINAPI BenchForeground()
     return g_window;
 }
 
+// A bench is not heard, whatever the scripts it loads are warned of.
+static BOOL WINAPI NoBeep(DWORD, DWORD)
+{
+    return TRUE;
+}
+static BOOL WINAPI NoMessageBeep(UINT)
+{
+    return TRUE;
+}
+
 static ULONGLONG WINAPI BenchTicks()
 {
     static const ULONGLONG start = GetTickCount64();
@@ -1517,21 +1528,25 @@ static ULONGLONG WINAPI BenchTicks()
 static void AnswerImports()
 {
     auto* const base = reinterpret_cast<uint8_t*>(GetModuleHandleW(L"wwmi_dx12.addon64"));
-    if (!base || (g_opt.keys.empty() && g_opt.clock_rate == 1)) return;
+    if (!base) return;
+    const bool played = !g_opt.keys.empty() || g_opt.clock_rate != 1;
     BenchTicks();
     const auto* const nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);
     const DWORD rva = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress;
     const HMODULE user = GetModuleHandleW(L"user32.dll");
+    const HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
     const std::pair<const void*, const void*> swap_in[] = {
+        { reinterpret_cast<const void*>(GetProcAddress(kernel, "Beep")), reinterpret_cast<const void*>(&NoBeep) },
+        { reinterpret_cast<const void*>(GetProcAddress(user, "MessageBeep")), reinterpret_cast<const void*>(&NoMessageBeep) },
         { reinterpret_cast<const void*>(GetProcAddress(user, "GetAsyncKeyState")), reinterpret_cast<const void*>(&BenchKeyState) },
         { reinterpret_cast<const void*>(GetProcAddress(user, "GetForegroundWindow")), reinterpret_cast<const void*>(&BenchForeground) },
-        { reinterpret_cast<const void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetTickCount64")),
+        { reinterpret_cast<const void*>(GetProcAddress(kernel, "GetTickCount64")),
             reinterpret_cast<const void*>(&BenchTicks) },
     };
     int done = 0;
     for (auto* d = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + rva); d->Name; ++d)
         for (auto* t = reinterpret_cast<const void**>(base + d->FirstThunk); *t; ++t)
-            for (const auto& [was, now] : swap_in)
+            for (const auto& [was, now] : std::span(swap_in).first(played ? std::size(swap_in) : 2))
                 if (*t == was) {
                     DWORD old = 0;
                     REQUIRE(VirtualProtect(t, sizeof *t, PAGE_READWRITE, &old));
@@ -1539,7 +1554,7 @@ static void AnswerImports()
                     VirtualProtect(t, sizeof *t, old, &old);
                     ++done;
                 }
-    REQUIRE(done >= 3);
+    REQUIRE(done >= (played ? 4 : 1)); // MessageBeep is a debug build's
 }
 
 // ---------------------------------------------------------------------------------------------- the sampling profiler

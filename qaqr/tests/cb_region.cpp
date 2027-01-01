@@ -48,7 +48,8 @@ void TestConstantBufferRegions()
 
     const auto root = fs::absolute("build_addon/compat-region");
     fs::create_directories(root);
-    std::ofstream(root / "d3dx.ini") << "[System]\nskip_early_includes_load = 0\n[Include]\ninclude = region.ini\n";
+    std::ofstream(root / "d3dx.ini") << "[Logging]\nshow_warnings = 0\n[System]\nskip_early_includes_load = 0\n"
+        "[Include]\ninclude = region.ini\n";
     {
         std::ofstream ini(root / "region.ini");
         ini << "[Constants]\nglobal $offset = 256\nglobal $size = 256\n"

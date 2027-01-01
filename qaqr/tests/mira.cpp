@@ -121,8 +121,14 @@ std::filesystem::path Scripts(
     const fs::path root = fs::absolute(fs::path("build_addon/mira-test") / name);
     fs::remove_all(root);
     for (const auto& [file, text] : files) {
+        std::string written(text);
+        if (std::string_view(file) == "d3dx.ini") { // or the engine beeps at every warning of a script
+            const size_t at = written.find("[Logging]\n");
+            written.insert(at == written.npos ? 0 : at + 10,
+                at == written.npos ? "[Logging]\nshow_warnings = 0\n" : "show_warnings = 0\n");
+        }
         fs::create_directories((root / file).parent_path());
-        std::ofstream(root / file, std::ios::binary) << text;
+        std::ofstream(root / file, std::ios::binary) << written;
     }
     InitModSets();
     g_addon.d3d12_device = gpu.device.Get();

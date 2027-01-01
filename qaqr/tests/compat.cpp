@@ -208,7 +208,7 @@ static void MenuAndUid(const wchar_t* starIni)
     namespace fs = std::filesystem;
     const auto root = fs::absolute("build_addon/compat-ini");
     fs::create_directories(root);
-    std::ofstream(root / "d3dx.ini") << "[System]\nskip_early_includes_load = 0\n"
+    std::ofstream(root / "d3dx.ini") << "[Logging]\nshow_warnings = 0\n[System]\nskip_early_includes_load = 0\n"
         "[Include]\ninclude = core.ini\ninclude = scale.ini\ninclude = ui.ini\n";
     if (starIni) {
         // Copy only the four regex sections into an isolated include, not the mod assets or commands.
