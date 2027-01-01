@@ -275,10 +275,17 @@ void TestRegexMask();
 
 void TestStarQueue(const void* data, size_t size);
 
+void TestConstantBufferRegions();
 void TestLookFile();
 
 int wmain(int argc, wchar_t** argv)
 {
+    if (argc == 2 && !wcscmp(argv[1], L"regions")) { // the engine loads one ini root per process
+        migoto_handle = GetModuleHandleW(nullptr);
+        TestConstantBufferRegions();
+        fflush(stdout);
+        _Exit(0); // the engine's globals hold objects of a device that is gone by the time they are destroyed
+    }
     TestRegexMask();
     Draws();
     Readback();

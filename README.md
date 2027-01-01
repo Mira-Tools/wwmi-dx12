@@ -65,9 +65,6 @@ engine with the game in **DirectX 12**, on the WWMI folder and mods you already 
 ## What it can't do yet
 
 - **Ray tracing** - with it on, the add-on switches itself off and says so
-- **Constant buffer regions** - binding part of a buffer as a constant buffer
-  (`vs-cb0 = ref ResourceFoo->Region($offset, $size)`, XXSetConstantBuffers1) is skipped and logged once;
-  no WWMI mod is known to use it
 
 ## Why DirectX 12
 
