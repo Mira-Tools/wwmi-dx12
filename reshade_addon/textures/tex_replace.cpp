@@ -381,6 +381,8 @@ void TexReplace::Run()
         ID3D11Resource* fresh = nullptr;
         if (!current) {
             why = "the inis were reloaded";
+        } else if (!PortApi::TextureFileUnchanged(job.was.load)) {
+            why = "it is not the file any more that others have the same of";
         } else if (job.from_file) {
             stream = std::make_shared<TexEncoder::Stream>();
             if (!TexEncoder::Open(job.was.load.filename, job.shift, stream.get(), &why)) stream.reset();
@@ -555,7 +557,7 @@ void TexReplace::Tick(ID3D12CommandQueue* queue)
         encoding_.erase(encoding_.begin() + (ptrdiff_t)i);
     }
     for (Loaded& x : got) {
-        if (x.job.from_file) {
+        if (x.job.from_file || x.why) {
             if (x.stream) freed += x.job.bytes;
             if (x.job.gen != gen) {
                 if (x.stream) x.stream->dropped.store(true, std::memory_order_release);

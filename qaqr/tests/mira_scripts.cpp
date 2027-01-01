@@ -91,46 +91,6 @@ void Read(void* user)
     ++e.seen;
 }
 
-void Reload(Gpu& gpu)
-{
-    const unsigned before = PortApi::LoadGeneration();
-    PortApi::RequestReload();
-    for (int i = 0; i < 20 && PortApi::LoadGeneration() == before; ++i) Frame(gpu);
-    REQUIRE(PortApi::LoadGeneration() != before);
-}
-
-// Counts an object that goes, whoever held it last.
-struct Gone final : IUnknown {
-    ULONG users = 1;
-    int* count;
-    explicit Gone(int* c)
-        : count(c)
-    {}
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void** out) override
-    {
-        *out = nullptr;
-        return E_NOINTERFACE;
-    }
-    ULONG STDMETHODCALLTYPE AddRef() override { return ++users; }
-    ULONG STDMETHODCALLTYPE Release() override
-    {
-        const ULONG left = --users;
-        if (!left) {
-            ++*count;
-            delete this;
-        }
-        return left;
-    }
-};
-
-void Watch(ID3D12Resource* res, int* count)
-{
-    static constexpr GUID kGuid = { 0x52d6c1a0, 0x7b0e, 0x4b39, { 0x9a, 0x11, 0x3c, 0x60, 0x0d, 0x8e, 0x52, 0x17 } };
-    Gone* const watch = new Gone(count);
-    REQUIRE(SUCCEEDED(res->SetPrivateDataInterface(kGuid, watch)));
-    watch->Release();
-}
-
 void Evicted(Gpu& gpu)
 {
     const std::wstring name = L"resource\\mod\\mesh"; // as their table has it

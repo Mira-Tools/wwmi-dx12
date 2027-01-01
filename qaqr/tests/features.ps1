@@ -102,6 +102,11 @@ if (Wanted 'textures') {
     Check "without a limit mod textures load as stored" ((& $lowered $full.log) -eq 0 -and $full.log -match 'TEXDEFER')
     Check "a limit loads them from a smaller mip ($(& $lowered $small.log) textures)" ((& $lowered $small.log) -ge 48)
     Check 'at this size on the screen they look the same' ($full.hash -eq $small.hash)
+    $once = Run 'once' $Addon '' '--mod-texture 1024 --twins'
+    $each = Run 'each' $Addon 'tex_share=0' '--mod-texture 1024 --twins'
+    $shared = { param($log) ([regex]::Matches($log, 'shared (\d+) loaded before') | Measure-Object { [int]$_.Groups[1].Value } -Sum).Sum }
+    Check "textures with the same file are loaded once ($(& $shared $once.log) shared)" ((& $shared $once.log) -ge 24 -and (& $shared $each.log) -eq 0)
+    Check 'and look as if each had its own' ($once.hash -eq $each.hash -and $once.hash -ne $full.hash)
 }
 if ($failed) { throw "$($failed.Count) check(s) failed" }
 Write-Output 'The options passed.'

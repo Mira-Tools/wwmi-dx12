@@ -79,12 +79,13 @@ bool TexDefer::Offer(const PortApi::DeferredTexture& t, void* user)
         if (mod >= 0) self->Slot(mod).fetch_add(1, std::memory_order_acq_rel);
         self->in_flight_.fetch_add(1, std::memory_order_acq_rel);
         Job job{ t, mod, gen };
-        const auto back = self->returns_.find(t.fq_name);
+        const auto back = self->returns_.find(t.shared_as.empty() ? t.fq_name : t.shared_as);
         if (back != self->returns_.end()) {
             if (back->second.gen == gen) job.tex.maxsize = back->second.maxsize;
             self->returns_.erase(back);
         }
-        job.tex.maxsize = TexSideWithin(job.tex.maxsize, (unsigned)g_settings.tex_max_size);
+        job.tex.limit = (unsigned)g_settings.tex_max_size;
+        job.tex.maxsize = TexSideWithin(job.tex.maxsize, job.tex.limit);
         self->queue_.push_back(std::move(job));
         if (!self->thread_.joinable()) self->thread_ = std::thread(&TexDefer::Run, self);
     }
@@ -108,6 +109,7 @@ void TexDefer::Run()
         QueryPerformanceFrequency(&f);
         QueryPerformanceCounter(&t0);
         unsigned made = 0;
+        unsigned shared = 0;
         unsigned stale = 0;
         unsigned smaller = 0;
         LONGLONG locked = 0;
@@ -122,30 +124,26 @@ void TexDefer::Run()
             } else {
                 LARGE_INTEGER a;
                 LARGE_INTEGER b;
-                LARGE_INTEGER c;
+                LONGLONG on_lock = 0;
                 QueryPerformanceCounter(&a);
-                ID3D11Resource* res = PortApi::LoadDeferredTexture(job.tex);
+                const PortApi::BroughtIn in = PortApi::BringInTexture(job.tex, job.gen, &on_lock);
                 QueryPerformanceCounter(&b);
-                if (res) {
-                    if (PortApi::PublishDeferredTexture(job.tex.fq_name.c_str(), res)) {
-                        ++made;
-                        if (job.tex.maxsize) ++smaller;
-                    } else {
-                        res->Release();
-                    }
-                } else {
-                    PortApi::DeferredTextureFailed(job.tex.fq_name.c_str(), job.gen);
+                if (in == PortApi::BroughtIn::Loaded) {
+                    ++made;
+                    if (job.tex.maxsize) ++smaller;
+                } else if (in == PortApi::BroughtIn::Shared) {
+                    ++shared;
+                    shared_.fetch_add(1, std::memory_order_acq_rel);
                 }
-                QueryPerformanceCounter(&c);
-                locked += c.QuadPart - b.QuadPart;
-                if (b.QuadPart - a.QuadPart > longest) longest = b.QuadPart - a.QuadPart;
+                locked += on_lock;
+                longest = (std::max)(longest, b.QuadPart - a.QuadPart - on_lock);
             }
             std::lock_guard l(mtx_);
             if (job.mod >= 0 && job.gen == gen_.load(std::memory_order_relaxed))
                 Slot(job.mod).fetch_sub(1, std::memory_order_acq_rel);
             in_flight_.fetch_sub(1, std::memory_order_acq_rel);
         }
-        loaded_.fetch_add(made, std::memory_order_acq_rel);
+        loaded_.fetch_add(made + shared, std::memory_order_acq_rel);
         QueryPerformanceCounter(&t1);
         std::vector<std::wstring> namespaces;
         for (const Job& job : batch) {
@@ -155,9 +153,9 @@ void TexDefer::Run()
         }
         const double ms = 1000.0 / (double)f.QuadPart;
         logger::write(
-            "TEXDEFER '%ls'%s: loaded %u of %zu texture(s), %u of them asked for below their stored size, "
-            "in %.0f ms, %.0f ms of it under the engine lock (longest texture %.0f ms)%s",
-            namespaces.front().c_str(), namespaces.size() > 1 ? " and others" : "", made, batch.size(), smaller,
+            "TEXDEFER '%ls'%s: loaded %u of %zu texture(s), %u of them asked for below their stored size, and shared "
+            "%u loaded before, in %.0f ms, %.0f ms of it under the engine lock (longest texture %.0f ms)%s",
+            namespaces.front().c_str(), namespaces.size() > 1 ? " and others" : "", made, batch.size(), smaller, shared,
             (double)(t1.QuadPart - t0.QuadPart) * ms, (double)locked * ms, (double)longest * ms,
             stale ? " -- some were asked for before the inis were reloaded, not loaded" : "");
     }

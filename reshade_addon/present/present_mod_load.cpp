@@ -6,6 +6,7 @@
 #include "../hud/wwmi_ui.h"
 #include "../textures/tex_place.h"
 #include "../textures/mod_texture_store.h"
+#include "../textures/tex_defer.h"
 #include "../migoto/port_api.h"
 #include "present_toggles.h"
 
@@ -18,8 +19,10 @@ void ModTexturesLoad::Tick()
     if (started_) {
         g_wwmi_ui.Tick();
         const size_t described = g_mod_textures.Resources().size();
+        const unsigned shared = g_tex_defer.Shared(); // those got a texture that is described already
         g_mod_textures.SubstantiateWclResources();
-        if (g_mod_textures.Resources().size() > described) {
+        if (g_mod_textures.Resources().size() > described || shared != shared_) {
+            shared_ = shared;
             g_tex_place.ApplyQueued();
             if (g_present_toggles.skip_engine_tick)
                 g_tex_place.RetryMissed("new mod textures described");

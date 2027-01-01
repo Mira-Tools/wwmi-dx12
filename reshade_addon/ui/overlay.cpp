@@ -17,7 +17,7 @@
 #include "../textures/tex_ref_take.h" // the reference take (A21)
 #include "../textures/tex_gc.h" // the video memory reading under A19
 #include "../hooks/stamp_ledger.h" // SetAddonDisabled (A1)
-#include "../migoto/port_toggles.h" // g_buffers_in_vram
+#include "../migoto/port_toggles.h" // g_buffers_in_vram, g_share_textures
 #include "../shapekeys/sk_toggles.h" // g_sk_toggles.game_batches (A22)
 #include "../migoto/port_api.h"
 #include "../core/utils.h"
@@ -538,6 +538,10 @@ bool OverlayPanel::DrawMaster()
         NHint("Larger textures load from a smaller size in their file: less video memory, faster loading. A file "
               "without smaller sizes loads whole. Needs A12. Takes effect after F10.");
     }
+    if (NCheckbox("A55", "Load equal mod textures once", &MigotoPort::g_share_textures))
+        g_settings.Save(L"tex_share", MigotoPort::g_share_textures);
+    NHint("Textures with the same file, byte for byte, take video memory once. They go down, up and out together, by "
+          "the one that needs the most. Needs A12. Takes effect after F10.");
     if (NCheckbox("A16", "Mod buffers in video memory", &MigotoPort::g_buffers_in_vram))
         g_settings.Save(L"buffers_in_vram", MigotoPort::g_buffers_in_vram);
     NHint("Off: system memory, for cards short on video memory; slower with large mods. Takes effect at the next "
@@ -567,6 +571,9 @@ bool OverlayPanel::DrawMaster()
     if (const ModBuffers::Totals t = g_mod_buffers.Now(); t.loads)
         ImGui::Text("  Mod meshes in memory: %u (%.0f MB); loaded %u times, let go %u times", t.units,
             (double)t.bytes / kMiB, t.loads, t.let_go);
+    if (const PortApi::SharedTextureTotals t = PortApi::SharedTexturesNow(); t.textures)
+        ImGui::Text("  Equal mod textures: %u loaded as %u (%.0f MB saved)", t.sections, t.textures,
+            (double)t.saved / kMiB);
     ImGui::SeparatorText("Beta features");
     ImGui::Indent();
     if (NCheckbox("A52", "Mod textures with ray tracing on", &g_settings.rt_textures))

@@ -219,8 +219,10 @@ void TexBudget::Fit()
         Stored stored;
         unsigned now = 0;
         unsigned want = 0;
+        unsigned here = 0; // ... by the budget of the mod being looked at
         unsigned most = 0; // the furthest down it may go
         bool fixed = false;
+        bool several = false; // mods share it: the one whose budget leaves it the largest decides
         bool evict = false;
     };
     std::vector<PortApi::LoadedTexture> all;
@@ -271,18 +273,24 @@ void TexBudget::Fit()
     std::vector<std::wstring> mods;
     std::unordered_map<std::wstring, size_t> mod_index;
     std::vector<std::vector<size_t>> members;
-    std::vector<size_t> mod_of(texs.size());
+    std::vector<size_t> mod_of(texs.size()); // the first, of one that several mods share
     for (size_t i = 0; i < texs.size(); ++i) {
-        const std::wstring ns = PortApi::NamespaceOfResource(texs[i].t.load.fq_name);
-        const auto it = mods_of_ns_.find(Lower(ns));
-        const std::wstring& mod = it != mods_of_ns_.end() ? it->second : ns;
-        const auto at_mod = mod_index.emplace(Lower(mod), mods.size());
-        if (at_mod.second) {
-            mods.push_back(mod);
-            members.emplace_back();
+        for (const std::wstring& ns : texs[i].t.namespaces) {
+            const auto it = mods_of_ns_.find(Lower(ns));
+            const std::wstring& mod = it != mods_of_ns_.end() ? it->second : ns;
+            const auto at_mod = mod_index.emplace(Lower(mod), mods.size());
+            if (at_mod.second) {
+                mods.push_back(mod);
+                members.emplace_back();
+            }
+            std::vector<size_t>& of = members[at_mod.first->second];
+            if (!of.empty() && of.back() == i) continue; // from another ini of the same mod
+            of.push_back(i);
+            if (&ns == texs[i].t.namespaces.data())
+                mod_of[i] = at_mod.first->second;
+            else
+                texs[i].several = true;
         }
-        members[at_mod.first->second].push_back(i);
-        mod_of[i] = at_mod.first->second;
     }
 
     auto at = [](const Tex& x, unsigned k) {
@@ -293,27 +301,32 @@ void TexBudget::Fit()
     std::vector<uint64_t> before(mods.size());
     std::vector<char> over(mods.size());
     unsigned mods_over = 0;
+    for (Tex& x : texs)
+        if (!x.fixed) x.want = kMaxDown;
     for (size_t m = 0; m < mods.size(); ++m) {
         uint64_t after = 0;
         for (size_t i : members[m]) {
             Tex& x = texs[i];
             before[m] += at(x, x.now);
-            if (!x.fixed) x.want = 0;
-            after += at(x, x.want);
+            x.here = x.fixed ? x.now : 0;
+            after += at(x, x.here);
         }
         while (budget && after > budget) {
             Tex* pick = nullptr;
             for (size_t i : members[m]) {
                 Tex& x = texs[i];
-                if (x.fixed || x.want >= x.most) continue;
-                if (!pick || at(x, x.want) > at(*pick, pick->want) ||
-                    (at(x, x.want) == at(*pick, pick->want) && x.t.load.fq_name < pick->t.load.fq_name))
+                if (x.fixed || x.here >= x.most) continue;
+                if (pick && pick->several != x.several) {
+                    if (pick->several) pick = &x; // what it saves is this mod's to decide
+                } else if (!pick || at(x, x.here) > at(*pick, pick->here) ||
+                    (at(x, x.here) == at(*pick, pick->here) && x.t.load.fq_name < pick->t.load.fq_name))
                     pick = &x;
             }
             if (!pick) break;
-            after -= at(*pick, pick->want) - at(*pick, pick->want + 1);
-            ++pick->want;
+            after -= at(*pick, pick->here) - at(*pick, pick->here + 1);
+            ++pick->here;
         }
+        for (size_t i : members[m]) texs[i].want = (std::min)(texs[i].want, texs[i].here);
         if (budget && after > budget) {
             over[m] = 1;
             ++mods_over;
@@ -346,6 +359,10 @@ void TexBudget::Fit()
         unsigned evicted = 0;
         for (size_t i : members[m]) {
             Tex& x = texs[i];
+            if (mod_of[i] != m) { // ordered with the mod it is listed under
+                if (!x.evict) after += at(x, x.want);
+                continue;
+            }
             if (x.evict) {
                 ++evicted;
                 planned_[x.t.load.fq_name] = Lowered{ x.stored, x.want, nullptr };

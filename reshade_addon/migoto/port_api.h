@@ -438,14 +438,28 @@ struct DeferredTexture {
     unsigned misc_flags;
     unsigned dds_flags; // DirectX::DDS_LOADER_FLAGS: the ini's color_space
     unsigned maxsize = 0; // the loader's: mips larger than this are skipped; 0 = all
+    unsigned limit = 0; // what A53 allows, which `maxsize` is within; 0 = any
+    bool share = false; // one texture may stand for it and for others whose files are the same
+    std::wstring shared_as{}; // the name of the texture it is part of, when that has been loaded before
+    unsigned content = 0; // of a texture that several hold: what its file has to have in it (SameFiles)
 };
 // The first time a draw's slot asks for a .dds [Resource] not yet loaded, `sink` is offered it, on the drawing thread
-// under the engine lock. Taken: the slot gets null until PublishDeferredTexture. Not taken, or no sink: it loads
-// there, as on DX11.
+// under the engine lock. Taken: the slot gets null until BringInTexture. Not taken, or no sink: it loads there, as on
+// DX11.
 void SetTextureDeferral(bool (*sink)(const DeferredTexture& t, void* user), void* user);
+// The one background thread's: the texture offered in the load `gen` is loaded, or found loaded for another [Resource]
+// with the same file, and put in its [Resource]. Adds the time spent on the engine lock.
+enum class BroughtIn { No, Loaded, Shared };
+BroughtIn BringInTexture(const DeferredTexture& t, unsigned gen, long long* locked);
 ID3D11Resource* LoadDeferredTexture(const DeferredTexture& t);
-bool PublishDeferredTexture(const wchar_t* fq_name, ID3D11Resource* res);
-void DeferredTextureFailed(const wchar_t* fq_name, unsigned gen);
+// Of a texture that several hold: its file is still the one they have in common.
+bool TextureFileUnchanged(const DeferredTexture& t);
+struct SharedTextureTotals {
+    unsigned sections = 0; // [Resource]s that hold a texture together with others
+    unsigned textures = 0; // the textures they hold
+    uint64_t saved = 0; // bytes that one each would take more
+};
+SharedTextureTotals SharedTexturesNow();
 // This thread's section run bound a slot to a texture still loading in the background, whatever its namespace: its
 // null is "not yet". Cleared as a section run starts.
 // Their engine holds a list's ps-tN and cb binds back until its next draw: this sends them to our context now.
@@ -453,11 +467,12 @@ void SendHeldBinds();
 void ClearBoundLoading();
 bool BoundLoading();
 // Every .dds [Resource*] of this namespace that holds a loaded 2D texture: how to load it again, and it (a reference
-// held for the caller).
+// held for the caller). One that several share comes once, by the name of the first of them.
 struct LoadedTexture {
     DeferredTexture load;
     ID3D11Resource* res;
     ID3D12Resource* dx12;
+    std::vector<std::wstring> namespaces; // of those that hold it
 };
 inline std::wstring NamespaceOfResource(const std::wstring& fq_name) // Resource\<namespace>\<name>
 {
@@ -469,7 +484,8 @@ void LoadedTexturesOf(const wchar_t* ns, std::vector<LoadedTexture>& out);
 void LoadedTexturesAll(std::vector<LoadedTexture>& out); // ... of every namespace
 // An empty texture made as LoadDeferredTexture would make `like`'s, with one level of this size and format.
 ID3D11Resource* CreateEmptyTexture(const DeferredTexture& like, unsigned width, unsigned height, DXGI_FORMAT format);
-// The [Resource] holds `fresh` instead of `was`, if it still holds `was`; the caller's reference on `fresh` moves in.
+// The [Resource], and who shares with it, hold `fresh` instead of `was`, if they still hold `was`; the caller's
+// reference on `fresh` moves in.
 bool SwapTextureResource(const wchar_t* fq_name, ID3D11Resource* was, ID3D11Resource* fresh);
 // ... or nothing, as before its first load: the next draw that asks for it loads it again.
 bool EvictTexture(const wchar_t* fq_name, ID3D11Resource* was);
@@ -478,6 +494,7 @@ bool EvictTexture(const wchar_t* fq_name, ID3D11Resource* was);
 // screen the view kept the old texture alive. A null new: evicted, views only.
 void ReleaseOldTextures(const std::unordered_map<ID3D11Resource*, ID3D11Resource*>& old_to_new);
 // Of these ([Resource] name, its texture), the textures another [Resource] holds by `= ref`: evicting one frees nothing.
+// Those that share it are let go of with it and do not count.
 std::unordered_set<ID3D11Resource*> HeldByRef(const std::vector<std::pair<std::wstring, ID3D11Resource*>>& textures);
 
 void TextureOverrideSection(uint32_t texture_hash, wchar_t* out, size_t out_chars);

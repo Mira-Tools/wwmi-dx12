@@ -196,6 +196,8 @@
     <ClCompile Include="reshade_addon\migoto\port_api.cpp" />
     <ClCompile Include="reshade_addon\migoto\hacker_context_shim.cpp" />
     <ClCompile Include="reshade_addon\migoto\port_vars.cpp" />
+    <ClCompile Include="reshade_addon\migoto\port_shared_textures.cpp" />
+    <ClCompile Include="reshade_addon\migoto\same_files.cpp" />
     <ClCompile Include="reshade_addon\migoto\port_publish.cpp" />
     <ClCompile Include="reshade_addon\migoto\port_parse_index.cpp" />
     <ClCompile Include="reshade_addon\migoto\regex_fit.cpp" />

@@ -33,7 +33,7 @@
 #include "textures/tex_gc.h"
 #include "textures/tex_replace.h"
 #include "migoto/dx12_wrap.h" // BackBufferForget
-#include "migoto/port_toggles.h" // g_buffers_in_vram
+#include "migoto/port_toggles.h" // g_buffers_in_vram, g_share_textures
 #include "shapekeys/sk_toggles.h" // g_sk_toggles.game_batches (A22)
 #include "instrumentation/removal_pin.h"
 #include "instrumentation/hot_path.h"
@@ -542,6 +542,7 @@ extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon_module, HMODULE)
             g_addon.reshade_api, (unsigned)RESHADE_API_VERSION);
 
     MigotoPort::g_buffers_in_vram = g_settings.Int(L"buffers_in_vram", 1) != 0;
+    MigotoPort::g_share_textures = g_settings.Int(L"tex_share", 1) != 0;
 #ifdef WWMI_DEBUG
     g_sk_toggles.game_batches = g_settings.Int(L"shapekey_game_batches", 1) != 0;
 #endif
@@ -552,12 +553,12 @@ extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon_module, HMODULE)
     ::logger::write(
         "Config: decensor=%d hide_uid=%d hide_char_outlines=%d outline_width=%d hud_key=%d rt_textures=%d "
         "tex_max_size=%d lod_resemblance=%d lod_cache=%d seed_retractions=%d "
-        "buffers_in_vram=%d tex_mod_budget=%s tex_distance=%d shapekey_game_batches=%d texture_filters=%d "
+        "buffers_in_vram=%d tex_share=%d tex_mod_budget=%s tex_distance=%d shapekey_game_batches=%d texture_filters=%d "
         "workers_low_priority=%d shader_regex=%d char_lights=%d",
         (int)g_settings.decensor, (int)g_settings.hide_uid, (int)g_settings.hide_char_outlines,
         g_settings.char_outline_width, g_settings.hud_key, (int)g_settings.rt_textures, g_settings.tex_max_size,
         (int)g_settings.texlod_resemblance, (int)g_settings.texlod_cache, (int)g_settings.seed_retractions,
-        (int)MigotoPort::g_buffers_in_vram,
+        (int)MigotoPort::g_buffers_in_vram, (int)MigotoPort::g_share_textures,
         TexBudgetName(g_settings.tex_mod_budget), (int)g_settings.tex_distance, (int)g_sk_toggles.game_batches,
         (int)g_tex_toggles.dhash_filters, (int)g_settings.workers_low_priority, (int)g_settings.shader_regex,
         (int)g_settings.char_lights);

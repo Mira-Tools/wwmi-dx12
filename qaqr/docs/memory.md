@@ -1,4 +1,4 @@
-# Memory: mod meshes, texture looks, the readback, what is kept per descriptor and per command
+# Memory: mod meshes, equal textures, texture looks, the readback, what is kept per descriptor and per command
 
 ## Mod meshes
 
@@ -12,6 +12,17 @@ The buffers a mod ships in files (indices, positions, vectors, colours, texture 
 `Mod meshes in memory` in the `wwmi-dx12` window and in the performance report gives the number loaded, their size, and how often mods were loaded and let go. The log (Debug log on) has a `MODBUF` line for each.
 
 `Mod buffers in video memory` still decides where loaded buffers are.
+
+## Equal textures
+
+Many mods ship one texture under several names. `[Resource]`s whose `.dds` files are the same byte for byte, and that load them the same way (`color_space`, flags, `tex_max_size`), hold one texture, also across mods. It is uploaded once.
+
+* The background thread that loads textures compares them. Only files of one size are looked at, 64 small pieces of each tell nearly all of those apart, and the rest is compared whole with the one that is loaded. What a file was the same as is remembered until it is written to, so after F10 none is compared again and the copies are not read.
+* A shared texture is one texture to the texture budget. It goes down a size or out only when none of its `[Resource]`s is on screen, or as far as the one that needs the most allows, and for all of them at once. With a size as budget it counts for each mod, and the mod that has room for it decides.
+* Not shared: what a script or a pool writes into, what a shader can write into, and what a compute shader or a copy reads before the background thread had it. Nor is anything with `tex_background=0`, where the engine loads textures itself, or with `share_duplicate_resources = 0` in `d3dx.ini`.
+* When a file cannot be compared its `[Resource]` loads a texture of its own, as all do with `tex_share=0` in `wwmi_dx12.ini`. The setting takes effect after F10.
+
+`Equal mod textures` in the `wwmi-dx12` window and in the performance report says how many `[Resource]`s were loaded as how many textures, and the video memory that saves now. The log's `TEXDEFER` lines count those that got a texture loaded before.
 
 ## Texture looks
 

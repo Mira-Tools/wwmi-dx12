@@ -8,12 +8,15 @@
 #include "dx12_wrap.h"
 #include "dx12_pipeline.h"
 #include "command_observer.h"
+#include "port_toggles.h"
+#include "same_files.h"
 #include "selection_watch.h"
 #include "vkeys.h"
 #include <DDSTextureLoader.h>
 #include "../core/log.h"
 #include "../core/fold_case.h"
 
+#include <algorithm>
 #include <atomic>
 #include <string>
 #include <unordered_map>
@@ -354,13 +357,17 @@ void DeferTexture(CustomResource* r)
     if (r->override_bind_flags != CustomResourceBindFlags::INVALID) bind = (D3D11_BIND_FLAG)r->override_bind_flags;
     D3D11_RESOURCE_MISC_FLAG misc = r->misc_flags;
     if (r->override_misc_flags != ResourceMiscFlags::INVALID) misc = (D3D11_RESOURCE_MISC_FLAG)r->override_misc_flags;
-    if (!sink({ *n->second, fn, (unsigned)bind, (unsigned)misc, DdsFlags(r->override_color_space) },
-            g_defer_user.load(std::memory_order_acquire)))
-        return;
+    DeferredTexture t{ *n->second, fn, (unsigned)bind, (unsigned)misc, DdsFlags(r->override_color_space) };
+    t.share = MayShareTexture(*r, t.bind_flags, t.misc_flags);
+    const bool here = t.share && TakeSharedTexture(r);
+    if (!here) {
+        if (const SharedTexture* const with = SharedTextureOf(r)) t.shared_as = *names.at(with->sections.front());
+        if (!sink(t, g_defer_user.load(std::memory_order_acquire))) return;
+        g_deferred_pending[r] = g_generation;
+    }
     r->substantiated = true; // Substantiate's first act, so the draw loads nothing itself
     r->bind_flags = bind;
     r->misc_flags = misc;
-    g_deferred_pending[r] = g_generation;
 }
 
 bool DeferredPending(CustomResource* r)
@@ -395,6 +402,7 @@ void LoadDeferredNow(CustomResource* r)
     const bool this_load = it->second == g_generation;
     g_deferred_pending.erase(it);
     if (!g_loaded || !this_load || r->resource || r->view) return;
+    // Not one that is shared, which may have been made smaller.
     ID3D11Resource* res = LoadDeferredTexture({ std::wstring(), r->filename, (unsigned)r->bind_flags,
         (unsigned)r->misc_flags, DdsFlags(r->override_color_space) });
     if (!res) return;
@@ -409,48 +417,119 @@ void LoadDeferredNow(CustomResource* r)
         n != names.end() ? n->second->c_str() : r->filename.c_str());
 }
 
-ID3D11Resource* LoadDeferredTexture(const DeferredTexture& t)
+static HRESULT CreateDds(const DeferredTexture& t, const MigotoPort::FileBytes& file, size_t maxsize, ID3D11Resource** res)
+{
+    ID3D11Device* const dev = g_dev.GetPassThroughOrigDevice1();
+    const auto flags = (DirectX::DDS_LOADER_FLAGS)t.dds_flags;
+    return file.data ? DirectX::CreateDDSTextureFromMemoryEx(dev, file.data.get(), file.size, maxsize,
+                           D3D11_USAGE_DEFAULT, t.bind_flags, 0, t.misc_flags, flags, res, nullptr, nullptr)
+                     : DirectX::CreateDDSTextureFromFileEx(dev, t.filename.c_str(), maxsize, D3D11_USAGE_DEFAULT,
+                           t.bind_flags, 0, t.misc_flags, flags, res, nullptr, nullptr);
+}
+
+static ID3D11Resource* LoadDds(const DeferredTexture& t, const MigotoPort::FileBytes& file) // empty: not read yet
 {
     EnsureCOM();
     ID3D11Resource* res = nullptr;
-    HRESULT hr = DirectX::CreateDDSTextureFromFileEx(g_dev.GetPassThroughOrigDevice1(), t.filename.c_str(), t.maxsize,
-        D3D11_USAGE_DEFAULT, t.bind_flags, 0, t.misc_flags, (DirectX::DDS_LOADER_FLAGS)t.dds_flags, &res, nullptr, nullptr);
+    HRESULT hr = CreateDds(t, file, t.maxsize, &res);
     if (FAILED(hr) && t.maxsize) {
         logger::write("PORT: %ls did not load at %u px or less (0x%08x) -- loaded in full", t.filename.c_str(),
             t.maxsize, (unsigned)hr);
-        hr = DirectX::CreateDDSTextureFromFileEx(g_dev.GetPassThroughOrigDevice1(), t.filename.c_str(), 0,
-            D3D11_USAGE_DEFAULT, t.bind_flags, 0, t.misc_flags, (DirectX::DDS_LOADER_FLAGS)t.dds_flags, &res, nullptr, nullptr);
+        hr = CreateDds(t, file, 0, &res);
     }
     if (FAILED(hr))
         logger::write("PORT: failed to load custom texture resource %ls: 0x%08x", t.filename.c_str(), (unsigned)hr);
     return SUCCEEDED(hr) ? res : nullptr;
 }
 
-bool PublishDeferredTexture(const wchar_t* fq_name, ID3D11Resource* res)
+ID3D11Resource* LoadDeferredTexture(const DeferredTexture& t)
+{
+    return LoadDds(t, {});
+}
+
+bool TextureFileUnchanged(const DeferredTexture& t)
+{
+    return !t.content || MigotoPort::g_same_files.Known(t.filename) == t.content;
+}
+
+// The [Resource] the background thread brings a texture for, if it has none yet; under the engine lock. One of a later
+// load may have the name and another file, and asks for itself.
+static CustomResource* WaitingForTexture(const DeferredTexture& t, unsigned gen)
+{
+    const auto it = g_loaded && gen == g_generation ? customResources.find(t.fq_name) : customResources.end();
+    return it == customResources.end() || it->second.resource || it->second.view ? nullptr : &it->second;
+}
+
+static bool ShareTexture(const DeferredTexture& t, unsigned gen, unsigned content)
 {
     std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
-    if (!g_loaded || !fq_name || !res) return false;
-    auto it = customResources.find(fq_name);
-    if (it == customResources.end() || it->second.resource || it->second.view) return false;
-    CustomResource& r = it->second;
-    r.resource = res;
-    r.device = g_dev.GetPassThroughOrigDevice1();
-    r.is_null = false; // LoadFromFile's outcome
-    g_deferred_pending.erase(&r);
+    CustomResource* const r = WaitingForTexture(t, gen);
+    if (!r || !MayShareTexture(*r, t.bind_flags, t.misc_flags)) return false;
+    JoinSharedTexture(r, t, content);
+    if (!TakeSharedTexture(r)) return false;
+    g_deferred_pending.erase(r);
+    return true;
+}
+
+static bool PublishTexture(const DeferredTexture& t, unsigned gen, unsigned content, ID3D11Resource* res)
+{
+    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    CustomResource* const r = WaitingForTexture(t, gen);
+    if (!r) return false;
+    if (content && MayShareTexture(*r, t.bind_flags, t.misc_flags)) {
+        SharedTexture* const with = JoinSharedTexture(r, t, content);
+        if (!with->texture) with->texture = res;
+    }
+    r->resource = res;
+    r->device = g_dev.GetPassThroughOrigDevice1();
+    r->is_null = false; // LoadFromFile's outcome
+    g_deferred_pending.erase(r);
     MigotoPort::g_selection_watch.BumpInputs();
     return true;
 }
 
-void DeferredTextureFailed(const wchar_t* fq_name, unsigned gen)
+static void TextureFailed(const DeferredTexture& t, unsigned gen)
 {
     std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
-    if (!g_loaded || !fq_name || gen != g_generation) return;
-    auto it = customResources.find(fq_name);
-    if (it == customResources.end() || it->second.resource || it->second.view) return;
-    auto pending = g_deferred_pending.find(&it->second);
+    CustomResource* const r = WaitingForTexture(t, gen);
+    if (!r) return;
+    auto pending = g_deferred_pending.find(r);
     if (pending == g_deferred_pending.end() || pending->second != gen) return;
     g_deferred_pending.erase(pending);
     MigotoPort::g_selection_watch.BumpInputs();
+}
+
+BroughtIn BringInTexture(const DeferredTexture& t, unsigned gen, long long* locked)
+{
+    const auto timed = [locked](auto&& on_the_lock) {
+        LARGE_INTEGER a;
+        LARGE_INTEGER b;
+        QueryPerformanceCounter(&a);
+        const bool done = on_the_lock();
+        QueryPerformanceCounter(&b);
+        *locked += b.QuadPart - a.QuadPart;
+        return done;
+    };
+    unsigned content = 0;
+    MigotoPort::FileBytes file;
+    if (t.share) {
+        const unsigned known = MigotoPort::g_same_files.Known(t.filename);
+        if (known && timed([&] { return ShareTexture(t, gen, known); })) return BroughtIn::Shared;
+        file = MigotoPort::ReadWholeFile(t.filename);
+        if (file.data) content = MigotoPort::g_same_files.ContentOf(t.filename, file);
+        if (content && content != known && timed([&] { return ShareTexture(t, gen, content); })) return BroughtIn::Shared;
+    }
+    ID3D11Resource* const res = LoadDds(t, file);
+    file.data.reset();
+    if (res && timed([&] { return PublishTexture(t, gen, content, res); })) return BroughtIn::Loaded;
+    if (res)
+        res->Release();
+    else
+        timed([&] {
+            TextureFailed(t, gen);
+            return true;
+        });
+    return BroughtIn::No;
 }
 
 // This ini load's .dds [Resource]s, under the engine lock.
@@ -475,15 +554,29 @@ static void LoadedTexturesWithPrefix(const std::wstring& prefix, std::vector<Loa
 {
     std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
     if (!g_loaded) return;
+    std::unordered_set<const SharedTexture*> told;
+    const auto& names = CustomResourceNameIndex();
     for (const auto& [fq, rp] : DdsResources()) {
         CustomResource& r = *rp;
         if (!r.resource || _wcsnicmp(fq->c_str(), prefix.c_str(), prefix.size()) != 0) continue;
         MigotoPort::WrapResource* wr = MigotoPort::AsWrapResource(r.resource);
         if (!wr || !wr->dx12 || wr->dim != D3D11_RESOURCE_DIMENSION_TEXTURE2D) continue;
+        const SharedTexture* const with = SharedTextureOf(&r);
+        if (with && !told.insert(with).second) continue;
+        LoadedTexture t{ { *fq, r.filename, (unsigned)r.bind_flags, (unsigned)r.misc_flags,
+                             DdsFlags(r.override_color_space) },
+            r.resource, wr->dx12, { NamespaceOfResource(*fq) } };
+        if (with && with->sections.size() > 1) {
+            t.load.fq_name = *names.at(with->sections.front());
+            t.load.content = with->content;
+            for (const CustomResource* const s : with->sections) {
+                if (!s->resource) continue;
+                std::wstring ns = NamespaceOfResource(*names.at(s));
+                if (std::ranges::find(t.namespaces, ns) == t.namespaces.end()) t.namespaces.push_back(std::move(ns));
+            }
+        }
         r.resource->AddRef();
-        out.push_back({ { *fq, r.filename, (unsigned)r.bind_flags, (unsigned)r.misc_flags,
-                            DdsFlags(r.override_color_space) },
-            r.resource, wr->dx12 });
+        out.push_back(std::move(t));
     }
 }
 
@@ -520,22 +613,41 @@ ID3D11Resource* CreateEmptyTexture(const DeferredTexture& like, unsigned width, 
     return tex;
 }
 
+// Where the section of this name, and those that share with it, hold `was`, they hold `now` from here on. Null: nothing,
+// as before their first load.
+static bool ReplaceTexture(const wchar_t* fq_name, ID3D11Resource* was, ID3D11Resource* now)
+{
+    const auto it = customResources.find(fq_name);
+    if (it == customResources.end()) return false;
+    SharedTexture* const with = SharedTextureOf(&it->second);
+    const std::vector<CustomResource*> alone{ &it->second };
+    bool replaced = false;
+    for (CustomResource* const r : with ? with->sections : alone) {
+        if (r->resource != was) continue;
+        if (now && replaced) now->AddRef();
+        r->resource = now;
+        was->Release();
+        if (r->view) {
+            r->view->Release();
+            r->view = nullptr;
+        }
+        r->is_null = !now;
+        if (!now) {
+            r->substantiated = false;
+            g_deferred_pending.erase(r);
+        }
+        replaced = true;
+    }
+    if (!replaced) return false;
+    if (with) with->texture = now;
+    MigotoPort::g_selection_watch.BumpInputs();
+    return true;
+}
+
 bool SwapTextureResource(const wchar_t* fq_name, ID3D11Resource* was, ID3D11Resource* fresh)
 {
     std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
-    if (!g_loaded || !fq_name || !was || !fresh) return false;
-    auto it = customResources.find(fq_name);
-    if (it == customResources.end() || it->second.resource != was) return false;
-    CustomResource& r = it->second;
-    r.resource = fresh;
-    was->Release();
-    if (r.view) {
-        r.view->Release();
-        r.view = nullptr;
-    }
-    r.is_null = false;
-    MigotoPort::g_selection_watch.BumpInputs();
-    return true;
+    return g_loaded && fq_name && was && fresh && ReplaceTexture(fq_name, was, fresh);
 }
 
 void ReleaseOldTextures(const std::unordered_map<ID3D11Resource*, ID3D11Resource*>& old_to_new)
@@ -583,7 +695,9 @@ std::unordered_set<ID3D11Resource*> HeldByRef(const std::vector<std::pair<std::w
     }
     for (const auto& kv : customResources) {
         const auto it = kv.second.resource ? own_of.find(kv.second.resource) : own_of.end();
-        if (it != own_of.end() && it->second != &kv.second) held.insert(it->first);
+        if (it == own_of.end() || it->second == &kv.second) continue;
+        const SharedTexture* const with = SharedTextureOf(it->second);
+        if (!with || with != SharedTextureOf(&kv.second)) held.insert(it->first);
     }
     return held;
 }
@@ -591,21 +705,7 @@ std::unordered_set<ID3D11Resource*> HeldByRef(const std::vector<std::pair<std::w
 bool EvictTexture(const wchar_t* fq_name, ID3D11Resource* was)
 {
     std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
-    if (!g_loaded || !fq_name || !was) return false;
-    auto it = customResources.find(fq_name);
-    if (it == customResources.end() || it->second.resource != was) return false;
-    CustomResource& r = it->second;
-    r.resource = nullptr;
-    was->Release();
-    if (r.view) {
-        r.view->Release();
-        r.view = nullptr;
-    }
-    r.is_null = true;
-    r.substantiated = false;
-    g_deferred_pending.erase(&r);
-    MigotoPort::g_selection_watch.BumpInputs();
-    return true;
+    return g_loaded && fq_name && was && ReplaceTexture(fq_name, was, nullptr);
 }
 
 size_t EvictBuffers(const std::vector<std::wstring>& fq_names)

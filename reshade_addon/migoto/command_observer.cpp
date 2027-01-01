@@ -583,7 +583,7 @@ void ObservedCommand::run(CommandListState* state)
         const bool waits = file_to_custom && !t_load_copies_now;
         if (waits && !file->substantiated) {
             PortApi::DeferTexture(file);
-            if (file->substantiated)
+            if (file->substantiated && !file->resource)
                 logger::write("TEXDEFER-COPY %ls: a copy into a mod resource waits for the background load", file->filename.c_str());
         }
         if (waits && !file->resource && PortApi::DeferredPending(file)) {
@@ -594,10 +594,8 @@ void ObservedCommand::run(CommandListState* state)
         }
     }
     if (file_to_slot) {
-        if (!file->substantiated)
-            PortApi::DeferTexture(file);
-        else
-            NoteTextureUse(file->resource);
+        if (!file->substantiated) PortApi::DeferTexture(file);
+        NoteTextureUse(file->resource);
         src_loading = !file->resource && PortApi::DeferredPending(file);
         if (src_loading) t_bound_loading = true;
     }

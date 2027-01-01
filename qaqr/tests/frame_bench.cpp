@@ -79,6 +79,7 @@ struct Options {
     int clock_rate = 1; // the add-on's GetTickCount64 runs this many times faster
     bool skin_mod = false; // the last character gets a mod of textures alone
     int mod_texture = 512; // the side of the mods' textures
+    bool twins = false; // every second texture of a mod is a copy of the one before
     std::vector<std::pair<int, std::vector<int>>> keys; // frame -> virtual keys held for four frames from it
     int rt_at = -1; // an acceleration structure is built in this frame, as with ray tracing on
     std::string back_image; // the back buffer of the last frame as it was presented
@@ -481,10 +482,11 @@ static void WriteSkin(const fs::path& dir, const std::vector<uint32_t>& tex_hash
     std::ofstream f(dir / "mod.ini");
     for (size_t t = 0; t < tex_hashes.size(); ++t) {
         const std::string name = "t" + std::to_string(t) + ".dds";
+        const size_t as = g_opt.twins ? t / 2 * 2 : t;
         f << "[ResourceTexture" << t << "]\nfilename = " << name << "\n[TextureOverrideTexture" << t << "]\nhash = "
           << Hex(tex_hashes[t], 8) << "\nthis = ResourceTexture" << t << "\n\n";
         WriteDds(dir / name,
-            MakeTexture((uint32_t)g_opt.mod_texture, (uint32_t)(5000 + which * 100 + t), 250, (uint8_t)(t % 2 * 120), 20));
+            MakeTexture((uint32_t)g_opt.mod_texture, (uint32_t)(5000 + which * 100 + as), 250, (uint8_t)(as % 2 * 120), 20));
     }
     REQUIRE(f.good());
 }
@@ -550,9 +552,10 @@ static void WriteMod(const fs::path& dir, const CharacterData& game, const std::
     for (size_t t = 0; t < tex_hashes.size(); ++t) {
         f << "[ResourceTexture" << t << "]\nfilename = Textures/t" << t << ".dds\n[TextureOverrideTexture" << t
           << "]\nhash = " << Hex(tex_hashes[t], 8) << "\nmatch_priority = 0\nthis = ResourceTexture" << t << "\n\n";
-        const uint8_t c = (uint8_t)(60 + (t * 37 + which * 90) % 190);
+        const size_t as = g_opt.twins ? t / 2 * 2 : t;
+        const uint8_t c = (uint8_t)(60 + (as * 37 + which * 90) % 190);
         WriteDds(dir / "Textures" / ("t" + std::to_string(t) + ".dds"),
-            MakeTexture((uint32_t)g_opt.mod_texture, (uint32_t)(5000 + which * 100 + t), c, (uint8_t)(255 - c),
+            MakeTexture((uint32_t)g_opt.mod_texture, (uint32_t)(5000 + which * 100 + as), c, (uint8_t)(255 - c),
                 (uint8_t)(which * 80)));
     }
     if (const int extra_kb = which >= 20 ? g_opt.idle_kb : g_opt.mod_kb) {
@@ -2353,6 +2356,7 @@ int wmain(int argc, wchar_t** argv)
         else if (a == L"--hide-from") g_opt.hide_from = num();
         else if (a == L"--skin-mod") g_opt.skin_mod = true;
         else if (a == L"--mod-texture") g_opt.mod_texture = num();
+        else if (a == L"--twins") g_opt.twins = true;
         else if (a == L"--rt-at") g_opt.rt_at = num();
         else if (a == L"--back-image") g_opt.back_image = fs::path(next()).string();
         else if (a == L"--keys") { // <frame>:<vk>+<vk>,<frame>:<vk>

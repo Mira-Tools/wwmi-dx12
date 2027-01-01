@@ -68,6 +68,9 @@ std::wstring Section(const wchar_t* ns, const wchar_t* name);
 // What EngineFrame::Tick and FrameStepper::Step do around the modules. Returns the milliseconds that their own
 // step took.
 double Frame(Gpu& gpu);
+void Reload(Gpu& gpu); // F10
+// One more in `count` once nobody holds this object any longer.
+void Watch(ID3D12Resource* res, int* count);
 
 // A tool on the control channel.
 struct Client {

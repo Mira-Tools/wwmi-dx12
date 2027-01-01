@@ -159,6 +159,7 @@ Hover over a setting in the window for more about it, where available.
 | Vanilla share of video memory | shown with Balanced: the share kept free for the game's own textures and buffers, 10 to 80 %, 50 by default. Saved to `wwmi_dx12.ini` |
 | Mod textures follow the game's distance sizes | experimental, off by default: where the game draws a character's own texture at a lower size, as it does further from the camera, the mod's texture goes down as many sizes, and back up with the game's. Saves video memory. Needs Balanced, Mods first or a size above. Saved to `wwmi_dx12.ini` |
 | Largest side of a mod texture | off by default; 4096, 2048, 1024 or 512: larger mod textures load from a smaller size stored in their file. Less video memory and faster loading. A file without smaller sizes loads whole. Takes effect after F10, saved to `wwmi_dx12.ini` as `tex_max_size` |
+| Load equal mod textures once | on by default: textures with the same file take video memory once (see [memory.md](qaqr/docs/memory.md)). Takes effect after F10, saved to `wwmi_dx12.ini` as `tex_share` |
 | Match textures by look | on by default (see Texture matches); saved to `wwmi_dx12.ini` |
 | Texture match cache | on by default; off: no texture matches are learned, read or saved (see Texture matches) |
 | Mod buffers in video memory | on by default (faster); saved to `wwmi_dx12.ini` |

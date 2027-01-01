@@ -50,6 +50,19 @@ void DeferTexture(CustomResource* r);
 // ... and whether the background loader still has it.
 bool DeferredPending(CustomResource* r);
 
+// One texture for several [Resource] sections, as their files are the same (port_shared_textures.cpp). All under the
+// engine lock.
+struct SharedTexture {
+    unsigned content = 0; // MigotoPort::SameFiles' number for it
+    ID3D11Resource* texture = nullptr; // what those of them that have one hold, no reference; null while none has
+    std::vector<CustomResource*> sections; // the first one's name is the texture's
+};
+bool MayShareTexture(const CustomResource& r, unsigned bind, unsigned misc);
+SharedTexture* SharedTextureOf(const CustomResource* r); // null: it is on its own
+// From now on r is one of the sections with this content that load it as `t` says.
+SharedTexture* JoinSharedTexture(CustomResource* r, const DeferredTexture& t, unsigned content);
+bool TakeSharedTexture(CustomResource* r); // r, which has no texture, holds what the others hold; false: they have none
+
 // [Filter] matching (port_publish.cpp): this thread's game draw, and the add-on's dHash of a game texture's mip.
 unsigned CallNumber();
 bool TextureDHash(ID3D12Resource* res, unsigned mip, unsigned view_format, uint64_t* out);

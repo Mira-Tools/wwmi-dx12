@@ -492,6 +492,7 @@ void PerfMonitor::WriteReport(FILE* f, double seconds) const
     std::fprintf(f, "  A13 Look-alike texture matches: %s\n", OnOff(g_settings.texlod_resemblance));
     std::fprintf(f, "  A14 Texture match cache: %s\n", OnOff(g_settings.texlod_cache));
     std::fprintf(f, "  A26 Wrong texture matches taken back: %s\n", OnOff(g_settings.seed_retractions));
+    std::fprintf(f, "  A55 Equal mod textures loaded once: %s\n", OnOff(MigotoPort::g_share_textures));
     std::fprintf(f, "  A16 Mod buffers in video memory: %s\n", OnOff(MigotoPort::g_buffers_in_vram));
     std::fprintf(f, "  A19 Mod texture budget: %s\n", TexBudgetName(g_settings.tex_mod_budget));
     if (g_settings.tex_mod_budget == kTexBudgetBalanced)
@@ -505,6 +506,9 @@ void PerfMonitor::WriteReport(FILE* f, double seconds) const
     const ModBuffers::Totals mesh = g_mod_buffers.Now();
     std::fprintf(f, "      Mod meshes in memory: %u (%.0f MB); loaded %u times, let go %u times\n", mesh.units,
         (double)mesh.bytes / kMiB, mesh.loads, mesh.let_go);
+    const PortApi::SharedTextureTotals same = PortApi::SharedTexturesNow();
+    std::fprintf(f, "      Equal mod textures: %u loaded as %u (%.0f MB saved)\n", same.sections, same.textures,
+        (double)same.saved / kMiB);
     {
         const TexGc::Reading& vr = g_tex_gc.Now();
         if (vr.valid) {

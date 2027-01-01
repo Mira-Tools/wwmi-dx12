@@ -8,6 +8,32 @@
 int failures = 0;
 extern HMODULE migoto_handle;
 
+namespace {
+// Counts an object that goes, whoever held it last.
+struct Gone final : IUnknown {
+    ULONG users = 1;
+    int* count;
+    explicit Gone(int* c)
+        : count(c)
+    {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void** out) override
+    {
+        *out = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++users; }
+    ULONG STDMETHODCALLTYPE Release() override
+    {
+        const ULONG left = --users;
+        if (!left) {
+            ++*count;
+            delete this;
+        }
+        return left;
+    }
+};
+} // namespace
+
 Gpu::Gpu(bool hardware)
 {
     ComPtr<IDXGIFactory4> factory;
@@ -177,6 +203,22 @@ double Frame(Gpu& gpu)
     return ms;
 }
 
+void Reload(Gpu& gpu)
+{
+    const unsigned before = PortApi::LoadGeneration();
+    PortApi::RequestReload();
+    for (int i = 0; i < 20 && PortApi::LoadGeneration() == before; ++i) Frame(gpu);
+    REQUIRE(PortApi::LoadGeneration() != before);
+}
+
+void Watch(ID3D12Resource* res, int* count)
+{
+    static constexpr GUID kGuid = { 0x52d6c1a0, 0x7b0e, 0x4b39, { 0x9a, 0x11, 0x3c, 0x60, 0x0d, 0x8e, 0x52, 0x17 } };
+    Gone* const watch = new Gone(count);
+    REQUIRE(SUCCEEDED(res->SetPrivateDataInterface(kGuid, watch)));
+    watch->Release();
+}
+
 std::string Ask(Gpu& gpu, const Client& client, const std::string& words)
 {
     std::string reply;
@@ -196,6 +238,7 @@ std::string Ask(Gpu& gpu, const Client& client, const std::string& words)
 void TestControl();
 void TestMatch();
 void TestScripts();
+void TestTextures();
 void TestCamera(bool hardware);
 void TestStage();
 void TestDance(bool hardware);
@@ -211,6 +254,8 @@ int main(int argc, char** argv)
         TestMatch();
     else if (part == "scripts")
         TestScripts();
+    else if (part == "textures")
+        TestTextures();
     else if (part == "camera")
         TestCamera(argc > 2);
     else if (part == "stage")
@@ -220,7 +265,7 @@ int main(int argc, char** argv)
     else if (part == "media")
         TestMedia(argc > 2);
     else
-        return puts("mira.exe control | match | camera [hardware] | stage | dance [hardware] | media [hardware]"), 2;
+        return puts("mira.exe control | scripts | textures | match | camera [hardware] | stage | dance [hardware] | media [hardware]"), 2;
     printf("%.*s: %s\n", (int)part.size(), part.data(), failures ? "FAILED" : "passed");
     fflush(stdout);
     // Worker threads and engine statics of a program that was never meant to end here.

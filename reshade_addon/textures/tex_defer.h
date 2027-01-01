@@ -17,7 +17,8 @@ public:
     void Start(); // hands the port its sink
     bool Pending(int mod) const { return Count(mod) != 0; } // a texture of this mod's namespace is still loading
     bool Loading() const { return in_flight_.load(std::memory_order_acquire) != 0; } // ... of any
-    unsigned Loaded() const { return loaded_.load(std::memory_order_acquire); } // textures it made, ever
+    unsigned Loaded() const { return loaded_.load(std::memory_order_acquire); } // [Resource]s it gave a texture, ever
+    unsigned Shared() const { return shared_.load(std::memory_order_acquire); } // ... one that was loaded already
     void ReturnAt(const std::wstring& fq_name, unsigned maxsize); // let go of: its next load skips mips over this side
     void Stop();
     ~TexDefer()
@@ -42,6 +43,7 @@ private:
     std::vector<std::unique_ptr<Table>> tables_; // under mtx_: every table ever published
     std::atomic<unsigned> gen_{ 0 }; // written under mtx_: the ini load the counts belong to
     std::atomic<unsigned> loaded_{ 0 };
+    std::atomic<unsigned> shared_{ 0 };
     std::atomic<unsigned> in_flight_{ 0 }; // offered, not yet published or dropped
     struct Job {
         PortApi::DeferredTexture tex;

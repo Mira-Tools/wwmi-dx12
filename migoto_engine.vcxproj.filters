@@ -108,6 +108,12 @@
     <ClCompile Include="reshade_addon\migoto\port_vars.cpp">
       <Filter>migoto</Filter>
     </ClCompile>
+    <ClCompile Include="reshade_addon\migoto\port_shared_textures.cpp">
+      <Filter>migoto</Filter>
+    </ClCompile>
+    <ClCompile Include="reshade_addon\migoto\same_files.cpp">
+      <Filter>migoto</Filter>
+    </ClCompile>
     <ClCompile Include="reshade_addon\migoto\port_publish.cpp">
       <Filter>migoto</Filter>
     </ClCompile>

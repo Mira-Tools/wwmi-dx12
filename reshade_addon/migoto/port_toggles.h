@@ -13,6 +13,8 @@ inline bool g_port_post_split = true;
 
 inline bool g_buffers_in_vram = true;
 
+inline bool g_share_textures = true;
+
 inline bool g_lazy_restore = true;
 
 inline bool g_upload_footprint_cache = true;
