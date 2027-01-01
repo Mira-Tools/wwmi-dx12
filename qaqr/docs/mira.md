@@ -33,7 +33,7 @@ While the add-on is switched off (F6) it does not step, the control channel does
 
 ## Hiding the Mods
 
-`mods hide` and `mods_key` leave the add-on running, unlike F6: uploads are still recognised, and what the game binds is still written down. In the engine no section runs for a draw, a dispatch or a texture while `G->fix_enabled` is false. The draw and dispatch hooks return early, which stops mesh replacement, skeletons, shape keys, RabbitFX and the textures of a part. Mod textures are taken out of the game's descriptor heaps, as the C1 switch does, and every slot is written down; so is every texture of the game that arrives meanwhile. When the Mods are shown again, all of these slots are looked at once.
+`mods hide`, `mods_key` and holding `show_original` leave the add-on running, unlike F6: uploads are still recognised, and what the game binds is still written down. In the engine no section runs for a draw, a dispatch or a texture while `G->fix_enabled` is false. The draw and dispatch hooks return early, which stops mesh replacement, skeletons, shape keys, RabbitFX and the textures of a part. Mod textures are taken out of the game's descriptor heaps, as the C1 switch does, and every slot is written down; so is every texture of the game that arrives meanwhile. When the Mods are shown again, all of these slots are looked at once.
 
 What the add-on's own settings do (outlines, UID, decensor) stays. A Mod that hides the UID shows it while it is hidden.
 

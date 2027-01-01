@@ -18,7 +18,6 @@ public:
 
 private:
     void Step(reshade::api::command_queue* queue, reshade::api::swapchain* sc, bool at_present);
-    void ShowOriginal(bool on);
     bool textures_off_ = false; // the textures of mods with a mesh are off (g_addon.meshes_off)
     std::atomic<reshade::api::swapchain*> step_sc_{ nullptr };
     bool other_thread_ = false; // FRAMESTEP: where the step runs, as last logged

@@ -143,6 +143,9 @@ void ParseHuntingSection()
     G->config_reloadable = RegisterIniKeyBinding(L"Hunting", L"reload_config", FlagConfigReload, NULL, 0, NULL);
     // theirs too: the mods' saved settings dropped, then the reload
     RegisterIniKeyBinding(L"Hunting", L"wipe_user_config", FlagConfigReload, NULL, 0, (void*)true);
+    // ... and the game without the mods while it is held, which hides them as mods_key does (mira/hide.cpp).
+    RegisterIniKeyBinding(L"Hunting", L"show_original", [](HackerDevice*, void*) { G->fix_enabled = false; },
+        [](HackerDevice*, void*) { G->fix_enabled = true; }, 0, NULL);
 }
 
 // CleanupShaderMaps drops a released shader from their hunting maps. We keep no such maps.

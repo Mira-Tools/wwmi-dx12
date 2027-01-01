@@ -152,7 +152,7 @@ private:
 bool on_draw_body(command_list* cmd_list, uint32_t vertex_count, uint32_t instance_count, uint32_t first_vertex,
     uint32_t first_instance)
 {
-    if (g_addon.disabled || g_addon.original || g_addon.faulted || !g_addon.is_dx12) return false;
+    if (g_addon.disabled || g_addon.faulted || !g_addon.is_dx12) return false;
     uint64_t vs_hash = 0;
     vs_hash = g_command_lists.Shaders(cmd_list).vs;
     auto* cl = reinterpret_cast<ID3D12GraphicsCommandList*>(cmd_list->get_native());
@@ -171,7 +171,7 @@ bool on_draw_indexed_body(command_list* cmd_list, uint32_t index_count, uint32_t
     int32_t vertex_offset, uint32_t first_instance)
 {
     PROF(PROF_DrawIndexed);
-    if (g_addon.disabled || g_addon.original || g_addon.faulted || !g_addon.is_dx12) return false;
+    if (g_addon.disabled || g_addon.faulted || !g_addon.is_dx12) return false;
     MigotoPort::FrameAnalysisDrawScope fa_scope;
     uint64_t vs_hash = 0;
     vs_hash = g_command_lists.Shaders(cmd_list).vs;

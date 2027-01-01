@@ -48,7 +48,7 @@ The structures could stay the game's, so reflections and ray-traced shadows woul
 * `F12` shows WWMI's user guide, `Ctrl+F12` the one for mod developers, `Alt+F12` switches the 0.6.X Compatibility Mode, `X` hides its messages. The guides' text is replaced by what applies on DirectX 12.
 * The startup line names both versions.
 * `F6` is the add-on's: it stops all mod work, where WWMI's own only tells the mods. Switching back on shows WWMI's note.
-* `show_original` of `d3dx.ini` (`F9`) works as a key that is held, when it names a single key without modifiers.
+* `show_original` of `d3dx.ini` (`F9`) shows the game without mods while it is held, hunting or not. It hides them as `mods_key` does, see [mira.md](mira.md#hiding-the-mods).
 * `wipe_user_config` (`Ctrl+Alt+F10`) deletes the saved settings of all mods, then reloads.
 * Hunting, shader dumps and frame analysis keys do nothing.
 

@@ -48,19 +48,6 @@ constexpr char kDeveloperGuide[] = "For mod developers, on DirectX 12\n"
                                    "\n"
                                    "Press CTRL+F12 to hide this message";
 
-int PlainKey(const wchar_t* binding)
-{
-    std::wstring text(binding);
-    int vk = 0;
-    wchar_t* at = nullptr;
-    for (wchar_t* t = wcstok_s(text.data(), L" \t", &at); t; t = wcstok_s(nullptr, L" \t", &at)) {
-        if (_wcsnicmp(t, L"no_", 3) == 0) continue;
-        const int key = PortApi::KeyOf(t);
-        if (key <= 0 || vk) return 0; // more than one key, or a modifier with it
-        vk = key;
-    }
-    return vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU ? 0 : vk;
-}
 } // namespace
 
 bool WwmiUi::KeyActs(const wchar_t* ns, const wchar_t* section)
@@ -98,9 +85,6 @@ void WwmiUi::Tick()
     if (const unsigned gen = PortApi::LoadGeneration(); gen != gen_) {
         gen_ = gen;
         Texts();
-        wchar_t key[128] = {};
-        const bool named = PortApi::GetSectionValue(L"Hunting", L"show_original", key, std::size(key));
-        show_original_.store(named ? PlainKey(key) : 0, std::memory_order_relaxed);
     }
     if (note_.exchange(false, std::memory_order_relaxed)) {
         PortApi::SetVarNs(kNs, L"option_toggle_time", PortApi::EngineTime());

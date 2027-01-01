@@ -119,7 +119,7 @@ with a `wwmi-dx12` window showing "Active mods" above 0.
 
 - `[Home]` - ReShade, with the `wwmi-dx12` window
 - `[F6]` - turn the add-on off and on
-- `[F9]`, held - the game without mods (`show_original` in `d3dx.ini`, when it names one key)
+- `[F9]`, held - the game without mods (`show_original` in `d3dx.ini`)
 - `[F10]` - reload mods
 - `[Ctrl]+[Alt]+[F10]` - reset the mods' saved settings, then reload
 - `[F12]`, `[Ctrl]+[F12]` - WWMI's user guide and its guide for mod developers, with what applies here
