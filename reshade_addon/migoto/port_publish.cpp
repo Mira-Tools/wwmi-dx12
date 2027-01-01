@@ -147,22 +147,48 @@ struct NoDrops : SlotCache::DropListener {
     void OnSlotDropped(wchar_t, unsigned) override {}
 };
 
-// Through a slot cache of its own: a slot read publishes while the engine's is being filled (PublishingForRead), and
-// emptying that one loses the slots already in it. At any other time the engine's may hold the slot: it is emptied.
+// The slot set on the context itself, not through the engine's slot cache: a slot read publishes while that is being
+// filled (PublishingForRead), and emptying it then loses the slots already in it. At any other time it may hold the
+// slot: it is emptied.
 bool SetViaTarget(ResourceCopyTarget& tgt, ID3D11Resource* res, ID3D11View* view)
 {
-    static SlotCache* const cache = new SlotCache; // under the engine lock, as every publisher
     if (!MigotoPort::PublishingForRead()) EndSlotCacheScope(&g_ctx);
+    ID3D11DeviceContext1* const ctx = g_ctx.GetPassThroughOrigContext1();
+    if (!ctx) return false;
+    if (tgt.type == ResourceCopyTargetType::CONSTANT_BUFFER) {
+        auto* const cb = (ID3D11Buffer*)res;
+        switch (tgt.shader_type) {
+        case L'v': ctx->VSSetConstantBuffers(tgt.slot, 1, &cb); return true;
+        case L'h': ctx->HSSetConstantBuffers(tgt.slot, 1, &cb); return true;
+        case L'd': ctx->DSSetConstantBuffers(tgt.slot, 1, &cb); return true;
+        case L'g': ctx->GSSetConstantBuffers(tgt.slot, 1, &cb); return true;
+        case L'p': ctx->PSSetConstantBuffers(tgt.slot, 1, &cb); return true;
+        case L'c': ctx->CSSetConstantBuffers(tgt.slot, 1, &cb); return true;
+        }
+        return false;
+    }
+    if (tgt.type == ResourceCopyTargetType::SHADER_RESOURCE) {
+        auto* const srv = (ID3D11ShaderResourceView*)view;
+        switch (tgt.shader_type) {
+        case L'v': ctx->VSSetShaderResources(tgt.slot, 1, &srv); return true;
+        case L'h': ctx->HSSetShaderResources(tgt.slot, 1, &srv); return true;
+        case L'd': ctx->DSSetShaderResources(tgt.slot, 1, &srv); return true;
+        case L'g': ctx->GSSetShaderResources(tgt.slot, 1, &srv); return true;
+        case L'p': ctx->PSSetShaderResources(tgt.slot, 1, &srv); return true;
+        case L'c': ctx->CSSetShaderResources(tgt.slot, 1, &srv); return true;
+        }
+        return false;
+    }
+    static SlotCache* const cache = new SlotCache; // under the engine lock, as every publisher
     CommandListState cls{};
     cls.mHackerDevice = &g_dev;
     cls.mHackerContext = &g_ctx;
     cls.mOrigDevice1 = g_dev.GetPassThroughOrigDevice1();
-    cls.mOrigContext1 = g_ctx.GetPassThroughOrigContext1();
+    cls.mOrigContext1 = ctx;
     cls.slot_cache = cache;
-    if (!cls.mOrigContext1) return false;
     tgt.SetResource(&cls, ResourceCopyInfo(res, view));
     NoDrops no_drops;
-    cache->Flush(cls.mOrigContext1, no_drops);
+    cache->Flush(ctx, no_drops);
     cache->Reset();
     return true;
 }
@@ -764,9 +790,14 @@ void SetPixelShaderTextures(uint64_t ini_hash, uint64_t lo, uint64_t hi, bool kn
         }
 }
 
+// A number no other call has; each thread takes them in runs, so that recording threads share the counter's cache line
+// once in a run and not once in a draw.
 DrawCallScope::DrawCallScope() : previous_(t_call_number)
 {
-    t_call_number = g_call_serial.fetch_add(1, std::memory_order_relaxed) + 1;
+    constexpr unsigned kRun = 1024;
+    static constinit thread_local unsigned t_next = 0;
+    if (t_next % kRun == 0) t_next = g_call_serial.fetch_add(1, std::memory_order_relaxed) * kRun + 1;
+    t_call_number = t_next++;
 }
 
 DrawCallScope::~DrawCallScope()

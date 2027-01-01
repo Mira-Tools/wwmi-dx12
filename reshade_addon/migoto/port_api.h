@@ -99,7 +99,12 @@ struct DrawInfo {
 // [ShaderOverride] dispatch by shader hash. Returns true if a section matched and ran.
 bool DispatchShaderOverride(uint64_t shader_hash, DrawInfo* draw);
 
-void RunPendingPost();
+inline constinit thread_local bool t_posts_queued = false; // this thread's, either stage
+void RunQueuedPosts();
+inline void RunPendingPost()
+{
+    if (t_posts_queued) RunQueuedPosts();
+}
 
 // Post lists queued while one is alive run after every other queued one: the GS and PS [ShaderOverride]s, whose
 // posts theirs run after the VS stage's, and so after the texture overrides WWMI's `CheckTextureOverride = vb0` on

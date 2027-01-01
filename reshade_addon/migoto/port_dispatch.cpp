@@ -165,6 +165,7 @@ void QueuePost(CommandList* list, const DrawCallInfo& ci)
         }
     }
     queue.push_back({ list, ci });
+    t_posts_queued = true;
 }
 
 } // namespace
@@ -180,9 +181,9 @@ LateStagePost::~LateStagePost()
     t_post_late = was_;
 }
 
-void RunPendingPost()
+void RunQueuedPosts()
 {
-    if (t_pending_post.empty() && t_late_post.empty()) return;
+    t_posts_queued = false;
     std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
     std::vector<PendingPost> run;
     run.swap(t_pending_post);

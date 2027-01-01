@@ -127,27 +127,43 @@ inline void ProfCalibrate()
 struct ProfScope;
 inline thread_local ProfScope* t_prof_cur = nullptr;
 struct ProfScope {
-    int b;
-    int64_t t0 = 0;
-    uint64_t child = 0; // ns spent in scopes that ran DIRECTLY inside this one
-    ProfScope* prev = nullptr; // the scope this one nests in, on this thread
-    int slot = 0; // this thread's per-thread row
-    explicit ProfScope(int bucket)
-        : b(g_prof_enabled ? bucket : -1)
+    int b = -1;
+    int slot; // this thread's per-thread row; this and the rest are set by Start
+    int64_t t0;
+    uint64_t child; // ns spent in scopes that ran DIRECTLY inside this one
+    ProfScope* prev; // the scope this one nests in, on this thread
+#pragma warning(suppress : 26495)
+    __forceinline explicit ProfScope(int bucket)
     {
-        if (b >= 0) {
-            slot = ProfThreadSlot();
-            prev = t_prof_cur;
-            t_prof_cur = this;
-            t0 = prof_qpc_now();
-        }
+        if (g_prof_enabled) [[unlikely]]
+            Start(bucket);
     }
-    explicit ProfScope(ProfLibStep step)
-        : ProfScope(g_prof_lib_bucket[step])
+    __forceinline explicit ProfScope(ProfLibStep step)
+        : ProfScope(g_prof_enabled ? g_prof_lib_bucket[step] : -1)
     {}
-    void End()
+    __forceinline void End()
     {
-        if (b < 0) return;
+        if (b >= 0) [[unlikely]]
+            Finish();
+    }
+    __forceinline ~ProfScope() { End(); }
+    ProfScope(const ProfScope&) = delete;
+    ProfScope& operator=(const ProfScope&) = delete;
+
+private:
+    // Out of line: every hook has a scope or more, and hardly anyone has the profiler on.
+    __declspec(noinline) void Start(int bucket)
+    {
+        if (bucket < 0) return;
+        b = bucket;
+        child = 0;
+        slot = ProfThreadSlot();
+        prev = t_prof_cur;
+        t_prof_cur = this;
+        t0 = prof_qpc_now();
+    }
+    __declspec(noinline) void Finish()
+    {
         const uint64_t ns = (uint64_t)((prof_qpc_now() - t0) * 1000000000.0 / (double)prof_qpc_freq());
         const uint64_t self = (ns > child) ? (ns - child) : 0; // clamped: a clock wobble must not underflow
         g_prof_calls_t[slot][b].fetch_add(1u, std::memory_order_relaxed);
@@ -159,7 +175,6 @@ struct ProfScope {
         }
         b = -1;
     }
-    ~ProfScope() { End(); }
 };
 #define PROF_CONCAT2(a, b) a##b
 #define PROF_CONCAT(a, b) PROF_CONCAT2(a, b)
