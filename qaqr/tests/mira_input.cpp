@@ -2,6 +2,7 @@
 // window, then the real thing. input.exe stands beside a ReShade64.dll named dxgi.dll, registers itself as its add-on,
 // and plays a game that reads window messages, on a desktop of its own. No key is pressed and the cursor stays.
 #include "mira.h"
+#include "silent.h"
 #include "../../reshade_addon/mira/camera_input.h"
 #include "Mira/Camera.h"
 #include "Mira/Keys.h"

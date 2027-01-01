@@ -150,6 +150,9 @@ mips = 0
 [ResourceVoice]
 type = Audio
 filename = silence.wav
+[NativeSoundChime]
+file = silence.wav
+duck_music = on
 [TextureOverrideScreen]
 hash = 55556666
 this = ResourceScreen
@@ -160,6 +163,7 @@ endif
 if $play == 1
   $play = 0
   sound_play = ResourceVoice, 0.5, 1, 20
+  sound.play = NativeSoundChime
 endif
 sound_position = $heard, ResourceVoice
 )" },

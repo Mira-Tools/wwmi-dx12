@@ -30,16 +30,16 @@ void Settings(Gpu& gpu, const Client& client, const std::filesystem::path& root)
     const auto ask = [&](const char* names) { return Ask(gpu, client, std::string("settings") + names); };
     const unsigned generation = PortApi::LoadGeneration();
     // No script has a sound or a video, so nobody has looked for mira-media.ini yet.
-    CHECK(Has(ask(""), R"("read":["media"],"unchanged":["camera","match","stage"],"failed":[],"reload":false)"));
-    CHECK(Has(ask(""), R"("read":[],"unchanged":["camera","match","media","stage"],"failed":[],"reload":false)"));
-    for (const char* const of_direct3d_11 : { " display", " video" })
+    CHECK(Has(ask(""), R"("read":["media"],"unchanged":["camera","match","packs","stage"],"failed":[],"reload":false)"));
+    CHECK(Has(ask(""), R"("read":[],"unchanged":["camera","match","media","packs","stage"],"failed":[],"reload":false)"));
+    for (const char* const of_direct3d_11 : { " display", " video", " game" }) // and this program is not the game
         CHECK(Has(ask(of_direct3d_11), "\"error\":\"not_found\""));
 
     save("mira-camera.ini", "[camera]\nenabled=on\n");
     save("mira-stage.ini", "[stage]\nenabled=on\n");
     save("mira-media.ini", "[Audio]\nvolume=0.5\n");
     CHECK(Has(ask(" camera"), R"("read":["camera"],"unchanged":[])"));
-    CHECK(Has(ask(""), R"("read":["media","stage"],"unchanged":["camera","match"])"));
+    CHECK(Has(ask(""), R"("read":["media","stage"],"unchanged":["camera","match","packs"])"));
     CHECK(Has(Ask(gpu, client, "camera"), "\"enabled\":true") && Has(Ask(gpu, client, "motion"), "\"enabled\":true"));
     CHECK(Has(Ask(gpu, client, "camera on"), "\"error\":\"unavailable\"")); // there is no game to look at
     save("mira-camera.ini", "[camera]\nenabled=on\n\nfov=x\n");
@@ -47,7 +47,7 @@ void Settings(Gpu& gpu, const Client& client, const std::filesystem::path& root)
     CHECK(Has(Ask(gpu, client, "camera"), "\"enabled\":true")); // the ones before stay
     save("mira-camera.ini", "[camera]\nenabled=off\n");
     save("mira-stage.ini", "[stage]\nenabled=off\n");
-    CHECK(Has(ask(""), R"("read":["camera","stage"],"unchanged":["match","media"],"failed":[])"));
+    CHECK(Has(ask(""), R"("read":["camera","stage"],"unchanged":["match","media","packs"],"failed":[])"));
     CHECK(Has(Ask(gpu, client, "camera"), "\"enabled\":false") && Has(Ask(gpu, client, "motion"), "\"enabled\":false"));
     CHECK(PortApi::LoadGeneration() == generation);
 }
@@ -116,8 +116,10 @@ endif
     REQUIRE(client.Open());
     const std::string status = Ask(gpu, client, "status");
     for (const char* const feature :
-        { "\"dx12\"", "\"camera\"", "\"matches\"", "\"matches_forget\"", "\"motion\"", "\"settings\"" })
+        { "\"dx12\"", "\"camera\"", "\"matches\"", "\"matches_forget\"", "\"motion\"", "\"settings\"", "\"pack\"",
+            "\"perf\"", "\"values\"", "\"diagnostics\"" })
         CHECK(Has(status, feature));
+    CHECK(status.find("\"game\"") == status.npos && Has(Ask(gpu, client, "game"), "unknown_command"));
     CHECK(Has(Ask(gpu, client, "motion"), "\"enabled\":false")); // no mira-stage.ini
     CHECK(Has(Ask(gpu, client, "camera"), "\"enabled\":false"));
     CHECK(Has(Ask(gpu, client, "camera on"), "\"error\":\"unsupported\"")); // no mira-camera.ini

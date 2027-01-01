@@ -9,6 +9,7 @@
 #include "store_readback.h"
 #include "../../reshade_addon/core/gpu_progress.h"
 #include "port_api.h"
+#include "silent.h"
 #include <dxgi1_6.h>
 #include <wrl/client.h>
 #include <cassert>

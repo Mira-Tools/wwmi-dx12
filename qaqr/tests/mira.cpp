@@ -1,5 +1,6 @@
 // The modules shared with the Direct3D 11 runtime, in the add-on. Each part is a run of its own: mira.exe <part>.
 #include "mira.h"
+#include "silent.h"
 #include "../../reshade_addon/core/log.h"
 #include <chrono>
 #include <dxgi1_6.h>
@@ -246,11 +247,17 @@ void TestCamera(bool hardware);
 void TestStage();
 void TestDance(bool hardware);
 void TestMedia(bool hardware);
+void TestObjects(bool play);
 
 int main(int argc, char** argv)
 {
     const std::string_view part = argc > 1 ? argv[1] : "";
     setvbuf(stdout, nullptr, _IONBF, 0);
+    if (wchar_t log[MAX_PATH]; GetEnvironmentVariableW(L"MIRA_LOG", log, MAX_PATH)) { // where the add-on's log is to go
+        logger::init(log);
+        logger::set_level(3);
+        g_debug = true;
+    }
     if (part == "control")
         TestControl();
     else if (part == "match")
@@ -269,8 +276,10 @@ int main(int argc, char** argv)
         TestDance(argc > 2);
     else if (part == "media")
         TestMedia(argc > 2);
+    else if (part == "objects")
+        TestObjects(argc > 2);
     else
-        return puts("mira.exe control | scripts | textures | mips [hardware] | match | camera [hardware] | stage | dance [hardware] | media [hardware]"), 2;
+        return puts("mira.exe control | scripts | textures | mips [hardware] | match | camera [hardware] | stage | dance [hardware] | media [hardware] | objects"), 2;
     printf("%.*s: %s\n", (int)part.size(), part.data(), failures ? "FAILED" : "passed");
     fflush(stdout);
     // Worker threads and engine statics of a program that was never meant to end here.

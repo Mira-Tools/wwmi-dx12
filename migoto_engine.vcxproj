@@ -82,7 +82,7 @@
     <!-- Match.cpp and MediaScript.cpp are compiled as a part of match_port.cpp and media_port.cpp in
          reshade_addon\mira\engine. -->
     <WwmiMiraCpp Include="$(WwmiRefDir)\DirectX11\Mira\*.cpp" Exclude="@(WwmiMiraSkip);$(WwmiRefDir)\DirectX11\Mira\Match.cpp;$(WwmiRefDir)\DirectX11\Mira\MediaScript.cpp;$(WwmiRefDir)\DirectX11\Mira\StageCamera.cpp" />
-    <WwmiMiraLib Include="$(WwmiRefDir)\DirectX11\Mira\**\*.cpp" Exclude="@(WwmiMiraSkip);$(WwmiRefDir)\DirectX11\Mira\*.cpp">
+    <WwmiMiraLib Include="$(WwmiRefDir)\DirectX11\Mira\**\*.cpp" Exclude="@(WwmiMiraSkip);$(WwmiRefDir)\DirectX11\Mira\*.cpp;$(WwmiRefDir)\DirectX11\Mira\unreal\Runtime.cpp">
       <Folder>%(RecursiveDir)</Folder>
     </WwmiMiraLib>
     <!-- On the side of the libraries: it includes theirs and nothing of the engine. -->
@@ -99,6 +99,12 @@
       <ConformanceMode>true</ConformanceMode>
       <AdditionalOptions>/utf-8 "/d1trimfile:$(WwmiRoot)\"</AdditionalOptions>
       <ObjectFileName>$(IntDir)Mira\%(Folder)</ObjectFileName>
+    </ClCompile>
+    <!-- It asks for the engine's folder and writes to its log, unlike the rest of its own. -->
+    <ClCompile Include="$(WwmiPristineDir)\Mira\unreal\Runtime.cpp">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <ObjectFileName>$(IntDir)Mira\unreal\</ObjectFileName>
     </ClCompile>
     <ClCompile Include="reshade_addon\mira\engine\*.cpp">
       <ObjectFileName>$(IntDir)Mira\engine\</ObjectFileName>

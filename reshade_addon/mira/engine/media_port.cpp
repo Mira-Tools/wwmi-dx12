@@ -392,6 +392,7 @@ void MediaFrame()
 
 bool Sounds(const CommandListCommand* command)
 {
+    if (known_cast<const Mira::NativeSoundCommand*>(command)) return true;
     const auto* const sound = known_cast<const Mira::SoundCommand*>(command);
     return sound && sound->verb != Mira::SoundCommand::Verb::Position;
 }

@@ -22,6 +22,8 @@ void Step();
 void Pause();
 // This code is about to be unloaded.
 void Shutdown();
+// The process ends as it should. From DllMain, when all other threads are gone: it may only tidy files up.
+void ProcessExit();
 
 // What a draw or dispatch of the game is looked at for in this frame, set by Step.
 enum Watch : uint32_t { kWatchMeshes = 1, kWatchCamera = 2, kWatchStage = 4 };

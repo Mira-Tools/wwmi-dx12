@@ -178,6 +178,7 @@ public:
         : inner(std::move(c))
     {
         ini_line = inner->ini_line;
+        script = inner->script;
         CommandListCommand* ic = inner.get();
         is_run = known_cast<RunExplicitCommandList*>(ic) != nullptr;
         sounds = MiraPort::Sounds(ic);

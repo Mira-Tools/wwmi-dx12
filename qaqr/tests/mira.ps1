@@ -1,7 +1,7 @@
 # The modules shared with the Direct3D 11 runtime, in the add-on and on the software adapter. Run after the Release
 # build in an x64 Developer PowerShell. No window is opened. -Hardware measures the camera on the graphics card, whose
 # upload heaps are as slow to read as in the game.
-param([string[]]$Part = @('control', 'scripts', 'textures', 'mips', 'match', 'camera', 'stage', 'dance', 'media'), [switch]$Hardware)
+param([string[]]$Part = @('control', 'scripts', 'textures', 'mips', 'match', 'camera', 'stage', 'dance', 'media', 'objects'), [switch]$Hardware)
 $ErrorActionPreference = 'Stop'
 Push-Location (Join-Path $PSScriptRoot '../..')
 try {
@@ -20,10 +20,10 @@ try {
     $flags = '/nologo', '/MP3', '/std:c++20', '/utf-8', '/MT', '/EHa', '/permissive', '/O2', '/DNOMINMAX', '/DIMGUI_DISABLE_INCLUDE_IMCONFIG_H',
         '/Ireshade_addon', '/Ireshade_addon/sdk/include', '/Ireshade_addon/core', '/Ireshade_addon/sdk/deps/imgui', '/Ibuild_addon/3dm_src', "/Fo$out/"
     # The motion library reads files as std::byte, which the rest does without.
-    & cl.exe $flags /c qaqr/tests/mira_dance.cpp
+    & cl.exe $flags /c qaqr/tests/mira_dance.cpp qaqr/tests/mira_objects.cpp
     if ($LASTEXITCODE) { throw 'Could not build the dance' }
     & cl.exe $flags /D_HAS_STD_BYTE=0 "/Fe$out/mira.exe" qaqr/tests/mira.cpp qaqr/tests/mira_control.cpp qaqr/tests/mira_scripts.cpp qaqr/tests/mira_textures.cpp qaqr/tests/mira_mips.cpp qaqr/tests/mira_match.cpp `
-        qaqr/tests/mira_camera.cpp qaqr/tests/mira_stage.cpp qaqr/tests/mira_media.cpp "$out/mira_dance.obj" `
+        qaqr/tests/mira_camera.cpp qaqr/tests/mira_stage.cpp qaqr/tests/mira_media.cpp "$out/mira_dance.obj" "$out/mira_objects.obj" `
         $objs build_addon/Release/migoto_engine.lib user32.lib gdi32.lib ole32.lib advapi32.lib d3d12.lib d3d11.lib d3dcompiler.lib `
         dxgi.lib xinput.lib dbghelp.lib shlwapi.lib psapi.lib shell32.lib uuid.lib
     if ($LASTEXITCODE) { throw 'Could not build the test' }

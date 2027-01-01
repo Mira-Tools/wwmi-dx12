@@ -1,6 +1,6 @@
 # Modules shared with the Direct3D 11 runtime
 
-The engine's folder `DirectX11/Mira` (in `third_party/3Dmigoto`) holds features that know no graphics API: the control channel, script animation, `mira-options.ini` and `mira-binds.ini`, the match counts, the free camera, sounds and videos. How they are used is described in that repository under `qaqr/docs` and is the same here; the settings files lie in the WWMI folder beside `d3dx.ini`. This page is about what Direct3D 12 adds.
+The engine's folder `DirectX11/Mira` (in `third_party/3Dmigoto`) holds features that know no graphics API: the control channel, script animation, `mira-options.ini` and `mira-binds.ini`, the match counts, the free camera, sounds and videos, dances, and what changes the game's own objects. How they are used is described in that repository under `qaqr/docs` and is the same here; the settings files lie in the WWMI folder beside `d3dx.ini`. This page is about what Direct3D 12 adds.
 
 ## Where the files are
 
@@ -12,9 +12,11 @@ The engine's folder `DirectX11/Mira` (in `third_party/3Dmigoto`) holds features 
 
 A further module gets a file in `reshade_addon/mira`, its calls in `mira.h` and, if it does something once a frame, a line in `MiraDx12::Step`.
 
+The engine is a library here, of which the linker takes what somebody asks for. A file that only adds itself to a list when the program starts is left out without a word. `mira.cpp` names `Mira::Game::added` for the features of the game layer; another file like that needs the same.
+
 ## The frame
 
-`PortApi::PresentPre` calls `FrameBegin` before the `[Present]` list and `FrameInput` after the keys were dispatched, `PortApi::PresentPost` calls `FrameEnd` after the last list, where sounds and videos move on, all under the engine lock. `MiraDx12::Step` follows `PresentPre` on the same thread without the lock. With frame generation all of it happens once per frame of the game; the lists that are replayed for a generated frame do not touch the modules, and the `sound_` commands in them do nothing then.
+`PortApi::PresentPre` calls `FrameBegin` before the `[Present]` list and `FrameInput` after the keys were dispatched, `PortApi::PresentPost` calls `FrameEnd` after the last list, where sounds and videos move on, all under the engine lock. `MiraDx12::Step` follows `PresentPre` on the same thread without the lock. With frame generation all of it happens once per frame of the game; the lists that are replayed for a generated frame do not touch the modules, and the `sound_` commands, `sound.play` and `sound.stop` in them do nothing then.
 
 While the add-on is switched off (F6) it does not step, the control channel does not answer either, and sounds go on unheard (`MiraDx12::Pause`).
 
@@ -31,7 +33,7 @@ While the add-on is switched off (F6) it does not step, the control channel does
 
 `version` in `status` is that of WWMI-DX12, not of the engine. `camera` and `matches` are as on Direct3D 11. `motion` is there as well, see [Stage](#stage).
 
-`settings` knows `camera`, `match`, `media` and `stage`. `display` and `video` are settings of the Direct3D 11 runtime and give `not_found`; the add-on's own are in `wwmi_dx12.ini`.
+`settings` knows `camera`, `match`, `media` and `stage`, and in the game itself `game`. `display` and `video` are settings of the Direct3D 11 runtime and give `not_found`; the add-on's own are in `wwmi_dx12.ini`.
 
 ## Hiding the Mods
 
@@ -40,6 +42,14 @@ While the add-on is switched off (F6) it does not step, the control channel does
 What the add-on's own settings do (outlines, UID, decensor) stays. A Mod that hides the UID shows it while it is hidden.
 
 Log: `HIDE: the Mods are hidden -- …` and `HIDE: the Mods are shown again -- …`.
+
+## The game's objects
+
+`mira-game.ini` and the command `game`: weather, picture, effects, interface, voices, close-ups and guests, as in the engine's `qaqr/docs/game.md` and `objects.md`. They know no graphics API and are the same files here. `mira-game.ini`, `mira-game-report.txt`, `mira-game-cache.txt` and `mira-game.mark` lie in the WWMI folder, as the engine takes the folder from `GetModuleFileName(migoto_handle)`, which is redirected (`Runtime.cpp` is therefore compiled like the files of the engine and not like those of a library). Nothing is written beside the game.
+
+The mark tells the next start that the last one ended in a crash. It goes when the layer is switched off, when the add-on is taken out, and when the process ends as it should: `DllMain` calls `MiraDx12::ProcessExit` for that, as ReShade may not get to the add-on's own end.
+
+Without `mira-game.ini` a frame costs one test.
 
 ## Matches and new hashes
 
@@ -160,6 +170,8 @@ Log, every 600 frames with a dancer: `STAGE: 600 frames: 53.0 draws looked at an
 
 ## Tests
 
-`qaqr/tests/mira.ps1`, after the Release build: the add-on's objects on the software adapter with a made-up game. `control` has a client on the pipe, hides and shows Mods and has settings read again, `scripts` reads every line of several loads of changing length while the text is there and asks for it again when it is gone, and has a buffer evicted that a command had bound, `textures` has textures with the same file loaded, made smaller, let go of and brought back with one of them on the screen, `match` moves a skinned mesh to another hash and has that forgotten while three threads draw it, `camera` reads the changed constants back from the card, `stage` draws with a table bound in place of the game's, `dance` has four threads record five passes of four characters, lets them dance and stand still, and reads back where the card put their vertices, `media` puts a video into a slot of the game's and binds another, and plays silence. `-Hardware` runs `camera`, `dance` and `media` on the graphics card, with its upload heaps and its video engine. With `MIRA_DEBUG_LAYER=1` in the environment, what the debug layer of Direct3D complains about fails the test; Windows has it as the optional feature Graphics Tools.
+`qaqr/tests/mira.ps1`, after the Release build: the add-on's objects on the software adapter with a made-up game. `control` has a client on the pipe, hides and shows Mods and has settings read again, `scripts` reads every line of several loads of changing length while the text is there and asks for it again when it is gone, and has a buffer evicted that a command had bound, `textures` has textures with the same file loaded, made smaller, let go of and brought back with one of them on the screen, `match` moves a skinned mesh to another hash and has that forgotten while three threads draw it, `camera` reads the changed constants back from the card, `stage` draws with a table bound in place of the game's, `dance` has four threads record five passes of four characters, lets them dance and stand still, and reads back where the card put their vertices, `media` puts a video into a slot of the game's and binds another, and plays silence, and `objects` runs itself as a program with the game's name, the engine's made-up Unreal and a window on a desktop of its own. `-Hardware` runs `camera`, `dance` and `media` on the graphics card, with its upload heaps and its video engine. With `MIRA_DEBUG_LAYER=1` in the environment, what the debug layer of Direct3D complains about fails the test; Windows has it as the optional feature Graphics Tools. `MIRA_LOG=<file>` has the add-on's log written there.
+
+No test is heard: `silent.h` takes the warning tones of the engine out of the program, and the scripts are written with `show_warnings = 0`.
 
 `qaqr/tests/input.ps1` is a program beside a real ReShade that flies the camera by window messages alone and looks at which of them reach its window. `compat.ps1` also draws made-up shaders with a near fade, before and after the change.

@@ -118,7 +118,7 @@ bool TakeSharedTexture(CustomResource* r)
 
 void TextureMade(const wchar_t* fq_name, ID3D11Resource* res)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     const auto it = g_loaded && fq_name ? customResources.find(fq_name) : customResources.end();
     SharedTexture* const with = it != customResources.end() ? SharedTextureOf(&it->second) : nullptr;
     if (with && with->texture == res && with->content) with->made = res;
@@ -139,7 +139,7 @@ void KeepMadeTextures()
 std::unordered_set<ID3D12Resource*> TexturesKept()
 {
     std::unordered_set<ID3D12Resource*> out;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     for (const auto& [recipe, res] : Now().kept)
         if (const MigotoPort::WrapResource* const wr = MigotoPort::AsWrapResource(res); wr && wr->dx12) out.insert(wr->dx12);
     return out;
@@ -147,7 +147,7 @@ std::unordered_set<ID3D12Resource*> TexturesKept()
 
 void ReleaseKeptTextures()
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     for (const auto& [recipe, res] : std::exchange(Now().kept, {})) res->Release();
 }
 

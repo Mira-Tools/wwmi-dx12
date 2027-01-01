@@ -25,6 +25,7 @@
     <WwmiPackageFile Include="$(WwmiRoot)third_party\3Dmigoto\LICENSE.GPL.txt" To="wwmi_dx12\licenses\3Dmigoto-LICENSE.GPL.txt" />
     <WwmiPackageFile Include="$(WwmiRoot)third_party\3Dmigoto\AUTHORS.txt" To="wwmi_dx12\licenses\3Dmigoto-AUTHORS.txt" />
     <WwmiPackageFile Include="$(WwmiRoot)third_party\3Dmigoto\DirectX11\Mira\motion\LICENSE" To="wwmi_dx12\licenses\EFMR-LICENSE.txt" />
+    <WwmiPackageFile Include="$(WwmiRoot)third_party\3Dmigoto\DirectX11\Mira\rig\LICENSE-SPF" To="wwmi_dx12\licenses\SPF-LICENSE.txt" />
     <WwmiPackageFile Include="$(WwmiRoot)third_party\pcre2\LICENCE.md" To="wwmi_dx12\licenses\PCRE2-LICENCE.txt" />
     <WwmiPackageFile Include="$(WwmiRoot)third_party\pcre2\deps\sljit\LICENSE" To="wwmi_dx12\licenses\sljit-LICENSE.txt" />
     <WwmiPackageFile Include="$(WwmiRoot)third_party\DirectXTK\LICENSE" To="wwmi_dx12\licenses\DirectXTK-LICENSE.txt" />

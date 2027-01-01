@@ -588,3 +588,11 @@ extern "C" __declspec(dllexport) void AddonUninit(HMODULE addon_module, HMODULE)
     CrashHandler::Uninstall(); // the process's previous filter comes back before this code is unmapped
     reshade::unregister_addon(addon_module);
 }
+
+// Called before the add-on is taken out as well, which AddonUninit has seen to by then. When the process ends, which
+// `ending` tells, ReShade may not have got to that.
+BOOL APIENTRY DllMain(HMODULE, DWORD why, void* ending)
+{
+    if (why == DLL_PROCESS_DETACH && ending) MiraDx12::ProcessExit();
+    return TRUE;
+}

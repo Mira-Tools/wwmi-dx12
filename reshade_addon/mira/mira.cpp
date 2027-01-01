@@ -10,6 +10,8 @@
 #include "Mira/Camera.h"
 #include "Mira/Control.h"
 #include "Mira/SettingsFiles.h"
+#include "Mira/game/Features.h"
+#include "Mira/unreal/Runtime.h"
 
 namespace MiraDx12 {
 
@@ -34,6 +36,7 @@ std::optional<std::string> Dx12Reply(const Mira::Control::Call& call)
 void Step()
 {
     static const bool s_told = [] {
+        if (!Mira::Game::added) logger::write("The features that change the game's objects are not there");
         // It comes along with the engine's loader of files, which the add-on gives its textures without.
         std::erase_if(Mira::SettingsFiles::Modules(), [](const auto& module) { return module->name == "video"; });
         Mira::Control::add_feature("dx12");
@@ -59,6 +62,11 @@ void Shutdown()
 {
     StageShutdown();
     MiraPort::Shutdown();
+}
+
+void ProcessExit()
+{
+    Mira::Unreal::Exit();
 }
 
 } // namespace MiraDx12
