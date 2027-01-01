@@ -126,6 +126,20 @@ with a `wwmi-dx12` window showing "Active mods" above 0.
 - `[Alt]+[F12]` - WWMI's 0.6.X Compatibility Mode; `[X]` - hide WWMI's messages
 - Keys a mod defines work as in DX11. Hunting mode is not here: its keys do nothing.
 
+## For tools and mod authors
+
+What the engine offers beyond WWMI works here as on DirectX 11. The settings files go next to `d3dx.ini`, none is
+needed, and what is not used costs nothing. [mira.md](qaqr/docs/mira.md) says what is different on DirectX 12.
+
+| | |
+|---|---|
+| [Control channel](https://github.com/Mira-Tools/XXMI-Libs-Package/blob/master/qaqr/docs/control.md) | a pipe for a program beside the game: list and press a mod's keys, set its variables, hide the mods, reload, and see which sections match |
+| [Options and keys](https://github.com/Mira-Tools/XXMI-Libs-Package/blob/master/qaqr/docs/options.md) | `mira-options.ini` and `mira-binds.ini`: a key that hides the mods, other keys for what a mod binds |
+| [Animations](https://github.com/Mira-Tools/XXMI-Libs-Package/blob/master/qaqr/docs/animation.md) | sections that move a mod's variables over time |
+| [New hashes](https://github.com/Mira-Tools/XXMI-Libs-Package/blob/master/qaqr/docs/match.md) | after a game update, a mesh that was exported again is found by its parts and its bones, and the mod goes on |
+| [Free camera](https://github.com/Mira-Tools/XXMI-Libs-Package/blob/master/qaqr/docs/camera.md) | `mira-camera.ini`: fly, orbit, zoom, play a path |
+| [Sounds and videos](https://github.com/Mira-Tools/XXMI-Libs-Package/blob/master/qaqr/docs/media.md) | `type = Audio` and `type = Video` |
+
 ## The wwmi-dx12 window
 
 Hover over a setting in the window for more about it, where available.

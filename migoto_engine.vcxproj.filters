@@ -10,11 +10,23 @@
     <Filter Include="3Dmigoto (unmodified)">
       <UniqueIdentifier>{d6272efc-d2de-536e-9d02-8371e78e4512}</UniqueIdentifier>
     </Filter>
+    <Filter Include="3Dmigoto (unmodified)\Mira">
+      <UniqueIdentifier>{7eadedd6-3f21-5a1e-8d25-38272bf5fe49}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="mira">
+      <UniqueIdentifier>{4ff9865d-fb7e-5438-b79f-8f52bd38315c}</UniqueIdentifier>
+    </Filter>
     <Filter Include="migoto">
       <UniqueIdentifier>{d1bbf353-5445-5b2c-a132-d84e118d5ae2}</UniqueIdentifier>
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="$(WwmiPristineDir)\Mira\**\*.cpp">
+      <Filter>3Dmigoto (unmodified)\Mira</Filter>
+    </ClCompile>
+    <ClCompile Include="reshade_addon\mira\engine\*.cpp">
+      <Filter>mira</Filter>
+    </ClCompile>
     <ClCompile Include="$(WwmiPristineDir)\CommandList.cpp">
       <Filter>3Dmigoto (unmodified)</Filter>
     </ClCompile>
@@ -25,6 +37,15 @@
       <Filter>migoto</Filter>
     </ClCompile>
     <ClCompile Include="$(WwmiPristineDir)\ResourceHash.cpp">
+      <Filter>3Dmigoto (unmodified)</Filter>
+    </ClCompile>
+    <ClCompile Include="$(WwmiPristineDir)\SlotCache.cpp">
+      <Filter>3Dmigoto (unmodified)</Filter>
+    </ClCompile>
+    <ClCompile Include="$(WwmiPristineDir)\BindHazards.cpp">
+      <Filter>3Dmigoto (unmodified)</Filter>
+    </ClCompile>
+    <ClCompile Include="$(WwmiPristineDir)\ResourceLoading.cpp">
       <Filter>3Dmigoto (unmodified)</Filter>
     </ClCompile>
     <ClCompile Include="$(WwmiPristineDir)\HackerInputLayout.cpp">

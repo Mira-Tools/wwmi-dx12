@@ -14,7 +14,11 @@
     "Load a mod's mesh buffers when its character appears and let them go by a budget after it is gone",
     "Read the texture looks through a file mapping and free the shared readback buffer when it is idle",
     "Answer WWMI's guide, compatibility and message keys, its show_original and wipe_user_config, and rewrite its guides for DirectX 12",
-    "Offer a key that hides the interface, an outline width, a texture size limit and mod textures with ray tracing on"
+    "Offer a key that hides the interface, an outline width, a texture size limit and mod textures with ray tracing on",
+    "Build the engine's Mira modules in: the control channel, script animation, mira-options.ini and mira-binds.ini, with the Mods hidden and shown without switching the add-on off",
+    "Count which sections match and let a mesh that a game update exported again go by the hash its scripts know",
+    "Show the picture through the free camera by changing the View constants the game binds from its upload heaps",
+    "Play the sounds of scripts and show their videos, decoded by the card through a texture it shares with Direct3D 12"
   ],
   "validation": "Release build with offline shader, draw and WARP regression tests in qaqr/tests. Game loading and rendering are unverified."
 }

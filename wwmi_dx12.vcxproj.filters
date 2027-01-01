@@ -25,6 +25,9 @@
     <Filter Include="migoto">
       <UniqueIdentifier>{db7a8c71-b599-5b91-bef3-ba43e31c5d3d}</UniqueIdentifier>
     </Filter>
+    <Filter Include="mira">
+      <UniqueIdentifier>{f3e47374-99ad-5fe8-8e59-e838745d3da4}</UniqueIdentifier>
+    </Filter>
     <Filter Include="mods">
       <UniqueIdentifier>{823f6562-5937-5d9e-a464-3f70fd5e3c33}</UniqueIdentifier>
     </Filter>
@@ -55,6 +58,9 @@
       <Filter>rabbitfx</Filter>
     </ClCompile>
     <ClCompile Include="reshade_addon\wwmi_addon.cpp" />
+    <ClCompile Include="reshade_addon\mira\*.cpp">
+      <Filter>mira</Filter>
+    </ClCompile>
     <ClCompile Include="reshade_addon\addon\addon.cpp">
       <Filter>addon</Filter>
     </ClCompile>
