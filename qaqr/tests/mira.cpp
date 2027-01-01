@@ -195,6 +195,7 @@ std::string Ask(Gpu& gpu, const Client& client, const std::string& words)
 
 void TestControl();
 void TestMatch();
+void TestScripts();
 void TestCamera(bool hardware);
 void TestStage();
 void TestDance(bool hardware);
@@ -208,6 +209,8 @@ int main(int argc, char** argv)
         TestControl();
     else if (part == "match")
         TestMatch();
+    else if (part == "scripts")
+        TestScripts();
     else if (part == "camera")
         TestCamera(argc > 2);
     else if (part == "stage")

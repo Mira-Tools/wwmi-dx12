@@ -12,6 +12,8 @@
 #include "profiling.h"
 #include "Overlay.h" // LogOverlayW
 #include "../core/log.h"
+#include "../mira/engine/media_port.h"
+#include "Mira/KnownCast.h"
 
 #include <algorithm>
 #include <atomic>
@@ -37,7 +39,7 @@ thread_local void* t_observer_user = nullptr;
 // Same thread-locality requirement, same reason: it points at the caller's stack frame.
 thread_local TypedCommandObserverFn t_typed = nullptr;
 thread_local void* t_typed_user = nullptr;
-thread_local const wchar_t* t_cur_ini_line = nullptr;
+thread_local const CommandListCommand* t_running = nullptr;
 thread_local bool t_in_store = false;
 thread_local uint64_t t_cmd_child = 0;
 thread_local bool t_bound_loading = false; // PortApi::BoundLoading
@@ -46,13 +48,13 @@ thread_local bool t_load_copies_now = false; // CommandObserver::SetLoadCopiesNo
 
 bool ClassifyCommand(const CommandListCommand* cmd, ::CommandListState* state, ObservedCmd& o)
 {
-    if (const RunExplicitCommandList* e = dynamic_cast<const RunExplicitCommandList*>(cmd)) {
+    if (const RunExplicitCommandList* e = known_cast<const RunExplicitCommandList*>(cmd)) {
         o.kind = ObservedCmd::Kind::RunList;
         o.run_explicit = (const void*)e->command_list_section;
-    } else if (const RunLinkedCommandList* r = dynamic_cast<const RunLinkedCommandList*>(cmd)) {
+    } else if (const RunLinkedCommandList* r = known_cast<const RunLinkedCommandList*>(cmd)) {
         o.kind = ObservedCmd::Kind::RunList;
         if (r->link) o.run_target = r->link->ini_section.c_str();
-    } else if (const ResourceCopyOperation* c = dynamic_cast<const ResourceCopyOperation*>(cmd)) {
+    } else if (const ResourceCopyOperation* c = known_cast<const ResourceCopyOperation*>(cmd)) {
         o.kind = ObservedCmd::Kind::ResourceCopy;
         o.dst_type = (int)c->dst.type;
         o.dst_shader = c->dst.shader_type;
@@ -70,7 +72,7 @@ bool ClassifyCommand(const CommandListCommand* cmd, ::CommandListState* state, O
 
 bool StaticTargets(const CommandListCommand* cmd)
 {
-    const ResourceCopyOperation* c = dynamic_cast<const ResourceCopyOperation*>(cmd);
+    const ResourceCopyOperation* c = known_cast<const ResourceCopyOperation*>(cmd);
     return !c ||
         (!c->dst.pool_dynamic_index_expression && !c->src.pool_dynamic_index_expression && !c->dst.slot_expression &&
             !c->src.slot_expression);
@@ -96,15 +98,15 @@ const char* TargetName(ResourceCopyTargetType t)
 
 std::string CostKindName(CommandListCommand* c)
 {
-    if (dynamic_cast<IfCommand*>(c)) return "if";
-    if (dynamic_cast<RunExplicitCommandList*>(c)) return "run = CommandList";
-    if (dynamic_cast<RunCustomShaderCommand*>(c)) return "run = CustomShader";
-    if (dynamic_cast<ParamOverride*>(c)) return "IniParam = expr";
-    if (dynamic_cast<VariableAssignment*>(c)) return "$var = expr";
-    if (dynamic_cast<DrawCommand*>(c)) return "draw";
-    if (dynamic_cast<CheckTextureOverrideCommand*>(c)) return "checktextureoverride";
-    if (dynamic_cast<ClearViewCommand*>(c)) return "clear";
-    if (const ResourceCopyOperation* rc = dynamic_cast<const ResourceCopyOperation*>(c)) {
+    if (known_cast<IfCommand*>(c)) return "if";
+    if (known_cast<RunExplicitCommandList*>(c)) return "run = CommandList";
+    if (known_cast<RunCustomShaderCommand*>(c)) return "run = CustomShader";
+    if (known_cast<ParamOverride*>(c)) return "IniParam = expr";
+    if (known_cast<VariableAssignment*>(c)) return "$var = expr";
+    if (known_cast<DrawCommand*>(c)) return "draw";
+    if (known_cast<CheckTextureOverrideCommand*>(c)) return "checktextureoverride";
+    if (known_cast<ClearViewCommand*>(c)) return "clear";
+    if (const ResourceCopyOperation* rc = known_cast<const ResourceCopyOperation*>(c)) {
         const int opts = (int)rc->options;
         const char* mode = (opts & (int)ResourceCopyOptions::REFERENCE) ? "ref"
             : (opts & (int)ResourceCopyOptions::COPY_DESC)              ? "copy_desc"
@@ -144,12 +146,12 @@ std::vector<const float*> g_expression_vars;
 
 void CollectVars(const CommandListEvaluatable* e, bool& only)
 {
-    if (const auto* operand = dynamic_cast<const CommandListOperand*>(e)) {
+    if (const auto* operand = known_cast<const CommandListOperand*>(e)) {
         if (operand->type == ParamOverrideType::VARIABLE && operand->var_ftarget)
             g_expression_vars.push_back(operand->var_ftarget);
         else
             only &= operand->type == ParamOverrideType::VALUE;
-    } else if (const auto* op = dynamic_cast<const CommandListOperator*>(e)) {
+    } else if (const auto* op = known_cast<const CommandListOperator*>(e)) {
         if (op->lhs) CollectVars(op->lhs.get(), only);
         if (op->rhs) CollectVars(op->rhs.get(), only);
     } else
@@ -190,15 +192,15 @@ public:
     {
         ini_line = inner->ini_line;
         CommandListCommand* ic = inner.get();
-        is_run = dynamic_cast<RunExplicitCommandList*>(ic) != nullptr;
-        sounds = ini_line.find(L"] sound_") != ini_line.npos && ini_line.find(L"] sound_position") == ini_line.npos;
-        if (dynamic_cast<IfCommand*>(ic))
+        is_run = known_cast<RunExplicitCommandList*>(ic) != nullptr;
+        sounds = MiraPort::Sounds(ic);
+        if (known_cast<IfCommand*>(ic))
             own_run = OwnRunKind::If;
         else if (typeid(*ic) == typeid(VariableAssignment) && static_cast<VariableAssignment*>(ic)->var)
             own_run = OwnRunKind::Assign;
         else if (typeid(*ic) == typeid(CheckTextureOverrideCommand))
             own_run = OwnRunKind::Lookup;
-        if (VariableAssignment* va = dynamic_cast<VariableAssignment*>(ic)) {
+        if (VariableAssignment* va = known_cast<VariableAssignment*>(ic)) {
             if (va->var) {
                 sel_var = &va->var->fval;
                 assign_tag = g_command_observer.AssignTag(va->var->name);
@@ -206,16 +208,16 @@ public:
             } else {
                 sel_always = true;
             }
-        } else if (StoreCommand* sc = dynamic_cast<StoreCommand*>(ic)) {
+        } else if (StoreCommand* sc = known_cast<StoreCommand*>(ic)) {
             is_store = true;
             if (sc->var)
                 sel_var = &sc->var->fval;
             else
                 sel_always = true;
-        } else if (dynamic_cast<PoolVariableOperation*>(ic) || dynamic_cast<CopyCommandListCommand*>(ic) ||
-            dynamic_cast<SlotRangeCopyOperation*>(ic) || dynamic_cast<PoolRangeCopyOperation*>(ic)) {
+        } else if (known_cast<PoolVariableOperation*>(ic) || known_cast<CopyCommandListCommand*>(ic) ||
+            known_cast<SlotRangeCopyOperation*>(ic) || known_cast<PoolRangeCopyOperation*>(ic)) {
             sel_always = true;
-        } else if (const ResourceCopyOperation* rc = dynamic_cast<const ResourceCopyOperation*>(ic)) {
+        } else if (const ResourceCopyOperation* rc = known_cast<const ResourceCopyOperation*>(ic)) {
             sel_always = rc->dst.type == ResourceCopyTargetType::POOL || rc->dst.custom_resource_pool ||
                 rc->src.custom_resource_pool;
             if (!sel_always && rc->dst.type == ResourceCopyTargetType::CUSTOM_RESOURCE &&
@@ -239,7 +241,7 @@ public:
         relevant = ClassifyCommand(inner.get(), nullptr, cached);
         cached_ok = relevant && StaticTargets(inner.get());
         if (cached_ok) {
-            if (const ResourceCopyOperation* rc = dynamic_cast<const ResourceCopyOperation*>(inner.get())) {
+            if (const ResourceCopyOperation* rc = known_cast<const ResourceCopyOperation*>(inner.get())) {
                 cached.dst_custom = const_cast<ResourceCopyTarget&>(rc->dst).GetCustomResource(nullptr);
                 cached.src_custom = const_cast<ResourceCopyTarget&>(rc->src).GetCustomResource(nullptr);
             }
@@ -250,9 +252,9 @@ public:
     void seal() override
     {
         const CommandListExpression* e = nullptr;
-        if (const auto* i = dynamic_cast<const IfCommand*>(inner.get()))
+        if (const auto* i = known_cast<const IfCommand*>(inner.get()))
             e = &i->expression;
-        else if (const auto* rc = dynamic_cast<const ResourceCopyOperation*>(inner.get()))
+        else if (const auto* rc = known_cast<const ResourceCopyOperation*>(inner.get()))
             e = rc->src.pool_dynamic_index_expression.get();
         if (e && e->evaluatable) {
             vars = (uint32_t)g_expression_vars.size();
@@ -261,7 +263,6 @@ public:
             var_count = (uint32_t)g_expression_vars.size() - vars;
         }
         inner->seal();
-        std::wstring().swap(ini_line); // the optimiser's, and the same as the inner one
     }
     bool noop(bool post, bool ignore_cto_pre, bool ignore_cto_post) override
     {
@@ -297,8 +298,8 @@ size_t WrapList(CommandList* list)
     size_t n = 0;
     if (!list) return 0;
     for (auto& cmd : list->commands) {
-        if (!cmd || dynamic_cast<ObservedCommand*>(cmd.get())) continue;
-        RefFileBackedCopy(dynamic_cast<ResourceCopyOperation*>(cmd.get()));
+        if (!cmd || known_cast<ObservedCommand*>(cmd.get())) continue;
+        RefFileBackedCopy(known_cast<ResourceCopyOperation*>(cmd.get()));
         cmd = std::make_shared<ObservedCommand>(cmd);
         ++n;
     }
@@ -325,7 +326,7 @@ void CommandObserver::Observe(const wchar_t* ini_line)
 
 const wchar_t* CommandObserver::CurrentIniLine() const
 {
-    return t_cur_ini_line;
+    return t_running ? t_running->ini_line.c_str() : nullptr;
 }
 
 bool CommandObserver::InStore() const
@@ -385,13 +386,13 @@ void CommandObserver::WrapAll(std::vector<CommandList*>& lists)
 
 CommandListCommand* CommandObserver::Unwrap(CommandListCommand* cmd)
 {
-    if (ObservedCommand* o = dynamic_cast<ObservedCommand*>(cmd)) return o->inner.get();
+    if (ObservedCommand* o = known_cast<ObservedCommand*>(cmd)) return o->inner.get();
     return cmd;
 }
 
 ExpressionReads CommandObserver::Reads(const CommandListCommand* cmd) const
 {
-    const ObservedCommand* o = dynamic_cast<const ObservedCommand*>(cmd);
+    const ObservedCommand* o = known_cast<const ObservedCommand*>(cmd);
     if (!o) return {};
     return { { g_expression_vars.data() + o->vars, o->var_count }, o->only_vars };
 }
@@ -549,13 +550,13 @@ bool ObservedCommand::RunOwn(CommandListState* state)
 void ObservedCommand::run(CommandListState* state)
 {
     if (own_run != OwnRunKind::None && !g_prof_enabled && !t_observer && TheirHooksIdle()) {
-        const wchar_t* outer = t_cur_ini_line;
-        t_cur_ini_line = inner->ini_line.c_str();
+        const CommandListCommand* const outer = t_running;
+        t_running = inner.get();
         uint32_t before = 0;
         if (sel_var) memcpy(&before, sel_var, sizeof before);
         if (!RunOwn(state)) inner->run(state);
         if (assign_var) g_command_observer.Assigned(assign_tag, assign_var);
-        t_cur_ini_line = outer;
+        t_running = outer;
         if (sel_always)
             g_selection_watch.BumpInputs();
         else if (sel_var)
@@ -583,8 +584,8 @@ void ObservedCommand::run(CommandListState* state)
             if (ClassifyCommand(inner.get(), state, o)) t_typed(o, t_typed_user);
         }
     }
-    const wchar_t* outer = t_cur_ini_line;
-    t_cur_ini_line = inner->ini_line.c_str();
+    const CommandListCommand* const outer = t_running;
+    t_running = inner.get();
     uint32_t before = 0;
     if (sel_var) memcpy(&before, sel_var, sizeof before);
     ID3D11Resource* res_before = sel_res ? sel_res->resource : nullptr;
@@ -629,7 +630,7 @@ void ObservedCommand::run(CommandListState* state)
         if (bound.view) bound.view->Release();
     }
     if (assign_var) g_command_observer.Assigned(assign_tag, assign_var);
-    t_cur_ini_line = outer;
+    t_running = outer;
     if (sel_always)
         g_selection_watch.BumpInputs();
     else if (sel_res) {

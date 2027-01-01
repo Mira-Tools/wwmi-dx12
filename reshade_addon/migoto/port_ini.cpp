@@ -4,6 +4,8 @@
 #include "port_ini.h"
 #include "port_keygate.h"
 #include "Mira/Match.h"
+#include <optional>
+#include <set>
 
 void PortOptimiseCommandLists(HackerDevice* device);
 void PortRegisterKeyBinding(const wchar_t* section, LPCWSTR ini_key, const wchar_t* key_name,
@@ -15,7 +17,7 @@ void KeepAndHold();
 }
 
 // At the end of a reload their code lets go of the text of the scripts, right after it called Mira::Match::Keep(). The
-// add-on reads that text when the reload is over: it is held meanwhile (PortSectionsRead).
+// add-on reads that text when the reload is over: it is held meanwhile, from there to PortReleaseSections.
 #define Keep KeepAndHold
 #define optimise_command_lists PortOptimiseCommandLists
 #define RegisterKeyBinding(...) PortRegisterKeyBinding(id, __VA_ARGS__)
@@ -27,7 +29,12 @@ void KeepAndHold();
 #undef RegisterKeyBinding
 
 namespace {
-IniSections g_held;
+// The sections, and the memory that they and the text their lines are pieces of were made in. It goes after them.
+struct Held {
+    Mira::LoadMemory::Blocks memory;
+    std::optional<IniSections> sections; // until PortSectionsRead
+};
+Held g_held;
 
 // What is asked for while the game runs, when the text is gone.
 struct Kept {
@@ -47,19 +54,18 @@ bool g_text_gone = false;
 // f(file, its namespace) for every script, once.
 template <class F> void EachFile(F f)
 {
-    std::unordered_set<wstring, WStringInsensitiveHash, WStringInsensitiveEquality> seen;
+    const auto less = [](const wstring* a, const wstring* b) { return compare_insensitive(*a, *b) < 0; };
+    std::set<const wstring*, decltype(less)> seen;
+    const wstring* last = nullptr; // sections lie in the order of their scripts
     for (const auto& [name, s] : ini_sections) {
-        const wstring& file = s.ini_path.empty() ? s.ini_namespace : s.ini_path;
-        if (file.empty() || seen.contains(file)) continue;
-        seen.insert(file);
-        f(file, s.ini_namespace);
+        const wstring* const file = &get_section_path(s);
+        if (std::exchange(last, file) != file && !file->empty() && seen.insert(file).second) f(*file, *s.ini_namespace);
     }
 }
 
 // A line `if ps == ...` or `elif !(vs ...`, by the part of it that the parser took for a key.
-bool AsksForShader(const wstring& key)
+bool AsksForShader(std::wstring_view k)
 {
-    std::wstring_view k(key);
     const auto skip = [&](const wchar_t* any) {
         const size_t at = k.find_first_not_of(any);
         k.remove_prefix(at == k.npos ? k.size() : at);
@@ -88,14 +94,17 @@ wstring HideUiNamespace();
 void Mira::Match::KeepAndHold()
 {
     Keep();
-    g_held.swap(ini_sections);
+    g_held.memory = ini_memory.Renew(); // what is made from now on is in other blocks, which they may let go of
+    g_held.sections.emplace(&ini_memory).swap(ini_sections);
+    last_section_found = ini_sections.end();
 }
 
 void PortSectionsRead()
 {
-    if (g_held.empty()) return;
-    ini_sections.swap(g_held);
-    g_held.clear();
+    if (!g_held.sections) return;
+    ini_sections.swap(*g_held.sections);
+    g_held.sections.reset();
+    last_section_found = ini_sections.end();
 }
 
 void PortReleaseSections()
@@ -105,10 +114,10 @@ void PortReleaseSections()
     for (const auto& [name, s] : ini_sections)
         if (!_wcsnicmp(name.c_str(), L"TextureOverride", 15) && AsksForShader(s)) kept.read_pipeline.insert(name);
     for (const auto& [name, shader] : customShaders) {
-        const wstring* const file = GetIniWstring(name.c_str(), L"ps");
+        const IniLine* const file = FindIniLine(name.c_str(), L"ps");
         if (!file) continue;
         Kept::PsFile& ps = kept.ps[&shader];
-        ps.file = *file;
+        ps.file = file->second;
         get_namespaced_section_path(name.c_str(), &ps.folder);
     }
     kept.menu_observers = MenuPreviewObservers();
@@ -116,6 +125,7 @@ void PortReleaseSections()
     g_kept = std::move(kept);
     g_text_gone = true;
     ReleaseScriptSections();
+    g_held.memory = {};
 }
 
 void PortOptimiseCommandLists(HackerDevice* device)
@@ -180,9 +190,9 @@ bool PortCustomShaderPsFile(const CustomShader* cs, wstring* ret)
         ps = i->second;
     } else {
         const auto i = std::ranges::find_if(customShaders, [cs](const auto& kv) { return &kv.second == cs; });
-        const wstring* const file = i == customShaders.end() ? nullptr : GetIniWstring(i->first.c_str(), L"ps");
+        const IniLine* const file = i == customShaders.end() ? nullptr : FindIniLine(i->first.c_str(), L"ps");
         if (!file) return false;
-        ps.file = *file;
+        ps.file = file->second;
         get_namespaced_section_path(i->first.c_str(), &ps.folder);
     }
     const wstring base = MigotoPort::MigotoDir();
@@ -232,18 +242,18 @@ std::vector<std::wstring> MenuPreviewObservers()
 {
     std::vector<std::wstring> names;
     for (const auto& [section, ini] : ini_sections) {
-        if (_wcsnicmp(section.c_str(), L"ShaderOverride", 14) || ini.ini_namespace.empty()) continue;
+        if (_wcsnicmp(section.c_str(), L"ShaderOverride", 14) || ini.ini_namespace->empty()) continue;
         bool hash = false, flag = false, other = false;
         for (const auto& line : ini.kv_vec) {
-            if (!_wcsicmp(line.first.c_str(), L"allow_duplicate_hash")) continue;
-            if (!_wcsicmp(line.first.c_str(), L"hash") && !hash)
-                hash = !_wcsicmp(line.second.c_str(), L"7654079a282f280f");
-            else if (!_wcsicmp(line.first.c_str(), L"$scale_preview_ui_seen") && !flag)
+            if (equal_insensitive(line.first, L"allow_duplicate_hash")) continue;
+            if (equal_insensitive(line.first, L"hash") && !hash)
+                hash = equal_insensitive(line.second, L"7654079a282f280f");
+            else if (equal_insensitive(line.first, L"$scale_preview_ui_seen") && !flag)
                 flag = line.second == L"1";
             else
                 other = true;
         }
-        if (hash && flag && !other) names.push_back(ini.ini_namespace);
+        if (hash && flag && !other) names.push_back(*ini.ini_namespace);
     }
     return names;
 }
@@ -254,19 +264,19 @@ std::wstring HideUiNamespace()
 {
     const wstring custom = L"CustomShaderUIDOFF";
     for (const auto& [section, ini] : ini_sections) {
-        if (_wcsnicmp(section.c_str(), L"ShaderOverride", 14) || ini.ini_namespace.empty()) continue;
+        if (_wcsnicmp(section.c_str(), L"ShaderOverride", 14) || ini.ini_namespace->empty()) continue;
         const auto& lines = ini.kv_vec;
-        if (lines.size() != 4 || _wcsicmp(lines[0].first.c_str(), L"hash") ||
-            _wcsicmp(lines[0].second.c_str(), L"27c40f8156ed5d63") ||
-            _wcsicmp(lines[1].raw_line.c_str(), L"if $UID == 1 && $\\WWMIv1\\enable_mods") ||
-            _wcsicmp(lines[2].first.c_str(), L"run") || _wcsicmp(lines[2].second.c_str(), custom.c_str()) ||
-            _wcsicmp(lines[3].raw_line.c_str(), L"endif")) continue;
+        if (lines.size() != 4 || !equal_insensitive(lines[0].first, L"hash") ||
+            !equal_insensitive(lines[0].second, L"27c40f8156ed5d63") ||
+            !equal_insensitive(lines[1].raw_line, L"if $UID == 1 && $\\WWMIv1\\enable_mods") ||
+            !equal_insensitive(lines[2].first, L"run") || !equal_insensitive(lines[2].second, custom) ||
+            !equal_insensitive(lines[3].raw_line, L"endif")) continue;
         wstring fq;
-        if (!get_namespaced_section_name_lower(&custom, &ini.ini_namespace, &fq)) continue;
-        const auto* file = GetIniWstring(fq.c_str(), L"ps");
-        const auto* draw = GetIniWstring(fq.c_str(), L"draw");
-        if (file && draw && !_wcsicmp(file->c_str(), L"225fe38faba0aaa7-ps_replace.txt") &&
-            !_wcsicmp(draw->c_str(), L"from_caller")) return ini.ini_namespace;
+        if (!get_namespaced_section_name_lower(&custom, ini.ini_namespace, &fq)) continue;
+        const IniLine* file = FindIniLine(fq.c_str(), L"ps");
+        const IniLine* draw = FindIniLine(fq.c_str(), L"draw");
+        if (file && draw && equal_insensitive(file->second, L"225fe38faba0aaa7-ps_replace.txt") &&
+            equal_insensitive(draw->second, L"from_caller")) return *ini.ini_namespace;
     }
     return {};
 }

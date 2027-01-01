@@ -31,9 +31,6 @@ inline DWORD PortGetModuleFileNameW(HMODULE h, wchar_t* buf, DWORD n)
     return (DWORD)wcslen(buf);
 }
 
-// For their CustomShader::compile: d3dcompiler.h declares it by this name then, and port_compat.cpp has it.
-#define D3DCompile PortD3DCompile
-
 #undef GetModuleFileName
 #undef GetModuleFileNameW
 #define GetModuleFileNameW PortGetModuleFileNameW

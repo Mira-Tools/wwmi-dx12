@@ -9,10 +9,12 @@
 #include <vector>
 
 struct ID3D12Resource;
+class CommandListCommand;
 
 namespace MiraPort {
 void MediaFrame(); // under the engine lock, after the last list of the frame
 void MediaPause(); // instead of it while the add-on is switched off; takes the lock
+bool Sounds(const CommandListCommand* command); // plays, stops or changes a sound
 }
 
 // ---- What the add-on tells it (../media.cpp) ----

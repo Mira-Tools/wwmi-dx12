@@ -468,8 +468,8 @@ void ShaderRegexGroup::apply_regex_patterns(std::string* asm_text, bool* match, 
 void ShaderRegexGroup::link_command_lists_and_filter_index(UINT64 shader_hash)
 {
     ShaderOverride*                         shader_override = NULL;
-    std::wstring                            match_section;
-    std::wstring                            ini_line;
+    Mira::CommandText                       match_section;
+    Mira::CommandText                       ini_line;
     CommandList::Commands::reverse_iterator i;
 
     if (command_list.noop() && post_command_list.noop() && filter_index == FLT_MAX)
@@ -508,7 +508,7 @@ void ShaderRegexGroup::link_command_lists_and_filter_index(UINT64 shader_hash)
         return;
     }
 
-    ini_line = L"[" + command_list.ini_section + L".Match] run = linked command list";
+    ini_line = Mira::CommandText::Line(command_list.ini_section + L".Match", L"run = linked command list");
 
     if (!command_list.noop())
         link = LinkCommandLists(&shader_override->command_list, &command_list, &ini_line);

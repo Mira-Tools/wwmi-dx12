@@ -7,6 +7,7 @@
 #include "HackerDevice.h"
 #include "ShaderRegex.h"
 #include "command_observer.h"
+#include "Mira/KnownCast.h"
 #include "port_ini.h"
 #include "../core/log.h"
 #include "../mira/engine/match_port.h"
@@ -269,8 +270,8 @@ bool GetSectionValue(const wchar_t* fq_section, const wchar_t* key, wchar_t* out
     GetIniSection(&sv, fq_section); // theirs; empty vector if the section is unknown
     if (!sv) return false;
     for (const IniLine& l : *sv) {
-        if (_wcsicmp(l.first.c_str(), key) != 0) continue;
-        wcsncpy_s(out, out_chars, l.second.c_str(), _TRUNCATE);
+        if (!equal_insensitive(l.first, key)) continue;
+        out[l.second.copy(out, out_chars - 1)] = 0;
         return true; // FIRST wins, as their own lookups do
     }
     return false;
@@ -338,13 +339,13 @@ static bool ListReaches(const CommandList* cl, const void* inner, int depth)
     if (!cl || depth > 8) return false;
     for (const auto& c : cl->commands) {
         const CommandListCommand* cmd = MigotoPort::g_command_observer.Unwrap(c.get());
-        if (const RunExplicitCommandList* e = dynamic_cast<const RunExplicitCommandList*>(cmd)) {
+        if (const RunExplicitCommandList* e = known_cast<const RunExplicitCommandList*>(cmd)) {
             if ((const void*)e->command_list_section == inner) return true;
             if (e->command_list_section &&
                 (ListReaches(&e->command_list_section->command_list, inner, depth + 1) ||
                     ListReaches(&e->command_list_section->post_command_list, inner, depth + 1)))
                 return true;
-        } else if (const RunLinkedCommandList* r = dynamic_cast<const RunLinkedCommandList*>(cmd)) {
+        } else if (const RunLinkedCommandList* r = known_cast<const RunLinkedCommandList*>(cmd)) {
             if (ListReaches(r->link, inner, depth + 1)) return true;
         }
     }
@@ -491,8 +492,8 @@ bool DrawsInPlace(const CustomShader& cs)
     bool from_caller = false;
     for (const auto& c : cs.command_list.commands) {
         const CommandListCommand* cmd = MigotoPort::g_command_observer.Unwrap(c.get());
-        skip |= dynamic_cast<const SkipCommand*>(cmd) != nullptr;
-        const DrawCommand* d = dynamic_cast<const DrawCommand*>(cmd);
+        skip |= known_cast<const SkipCommand*>(cmd) != nullptr;
+        const DrawCommand* d = known_cast<const DrawCommand*>(cmd);
         from_caller |= d && d->type == DrawCommandType::FROM_CALLER;
     }
     return skip && from_caller;
@@ -504,14 +505,14 @@ void CustomShadersRun(const CommandList& list, std::vector<const CustomShader*>&
     if (!seen.insert(&list).second) return;
     for (const auto& c : list.commands) {
         const CommandListCommand* cmd = MigotoPort::g_command_observer.Unwrap(c.get());
-        if (const RunCustomShaderCommand* r = dynamic_cast<const RunCustomShaderCommand*>(cmd)) {
+        if (const RunCustomShaderCommand* r = known_cast<const RunCustomShaderCommand*>(cmd)) {
             if (r->custom_shader && std::find(out.begin(), out.end(), r->custom_shader) == out.end())
                 out.push_back(r->custom_shader);
-        } else if (const IfCommand* i = dynamic_cast<const IfCommand*>(cmd)) {
+        } else if (const IfCommand* i = known_cast<const IfCommand*>(cmd)) {
             for (const auto* l : { &i->true_commands_pre, &i->true_commands_post, &i->false_commands_pre,
                      &i->false_commands_post })
                 if (*l) CustomShadersRun(**l, out, seen);
-        } else if (const RunExplicitCommandList* e = dynamic_cast<const RunExplicitCommandList*>(cmd)) {
+        } else if (const RunExplicitCommandList* e = known_cast<const RunExplicitCommandList*>(cmd)) {
             if (e->command_list_section) {
                 CustomShadersRun(e->command_list_section->command_list, out, seen);
                 CustomShadersRun(e->command_list_section->post_command_list, out, seen);
@@ -1067,8 +1068,12 @@ void ForEachSectionKey(
     IniSectionVector* sv = nullptr;
     GetIniSection(&sv, fq_section);
     if (!sv) return;
-    for (const IniLine& l : *sv) // file order: a command list depends on it
-        cb(l.first.c_str(), l.second.c_str(), user);
+    std::wstring key, value; // the lines are pieces of the script's text, without a null character
+    for (const IniLine& l : *sv) { // file order: a command list depends on it
+        key = l.first;
+        value = l.second;
+        cb(key.c_str(), value.c_str(), user);
+    }
 }
 
 void ForEachSectionLine(const wchar_t* fq_section, void (*cb)(const wchar_t* line, void* user), void* user)
@@ -1078,7 +1083,11 @@ void ForEachSectionLine(const wchar_t* fq_section, void (*cb)(const wchar_t* lin
     IniSectionVector* sv = nullptr;
     GetIniSection(&sv, fq_section);
     if (!sv) return;
-    for (const IniLine& l : *sv) cb(l.raw_line.c_str(), user);
+    std::wstring line;
+    for (const IniLine& l : *sv) {
+        line = l.raw_line;
+        cb(line.c_str(), user);
+    }
 }
 
 static void ForEachSectionName(const std::function<void(const std::wstring&)>& fn)
@@ -1341,12 +1350,12 @@ static bool SkipSectionBodyIsSafe(const CommandList* cl, int* skips)
     if (!cl) return true;
     for (const auto& c : cl->commands) {
         CommandListCommand* cmd = MigotoPort::g_command_observer.Unwrap(c.get());
-        if (dynamic_cast<SkipCommand*>(cmd)) {
+        if (known_cast<SkipCommand*>(cmd)) {
             ++*skips;
             continue;
         }
-        if (dynamic_cast<AssignmentCommand*>(cmd) || dynamic_cast<CommandPlaceholder*>(cmd)) continue;
-        if (auto* ic = dynamic_cast<IfCommand*>(cmd)) {
+        if (known_cast<AssignmentCommand*>(cmd) || known_cast<CommandPlaceholder*>(cmd)) continue;
+        if (auto* ic = known_cast<IfCommand*>(cmd)) {
             if (SkipSectionBodyIsSafe(ic->true_commands_pre.get(), skips) &&
                 SkipSectionBodyIsSafe(ic->true_commands_post.get(), skips) &&
                 SkipSectionBodyIsSafe(ic->false_commands_pre.get(), skips) &&

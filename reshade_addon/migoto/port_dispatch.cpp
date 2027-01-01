@@ -10,6 +10,7 @@
 #include "frame_analysis_engine.h"
 #include "profiling.h"
 #include "command_observer.h"
+#include "Mira/KnownCast.h"
 #include "selection_watch.h"
 #include "port_toggles.h" // g_port_post_split
 #include "dx12_context.h"
@@ -85,7 +86,7 @@ public:
         std::lock_guard<std::mutex> l(g_list_runs_mtx);
         ListRuns& r = g_list_runs[(uintptr_t)list_ | (post_ ? 1 : 0)];
         if (r.name.empty()) {
-            r.name = list_->ini_section.empty() ? L"(unnamed)" : list_->ini_section;
+            r.name = list_->ini_section.empty() ? L"(unnamed)" : list_->ini_section.str();
             r.post = post_;
         }
         ++r.runs;
@@ -641,16 +642,16 @@ bool ListAssignsThis(const CommandList* cl, std::vector<const void*>& seen)
     if (!cl) return false;
     for (const auto& cmd : cl->commands) {
         CommandListCommand* c = MigotoPort::g_command_observer.Unwrap(cmd.get());
-        if (auto* rc = dynamic_cast<ResourceCopyOperation*>(c))
+        if (auto* rc = known_cast<ResourceCopyOperation*>(c))
             if (rc->dst.type == ResourceCopyTargetType::THIS_RESOURCE) return true;
-        if (auto* ic = dynamic_cast<IfCommand*>(c)) {
+        if (auto* ic = known_cast<IfCommand*>(c)) {
             if (ListAssignsThis(ic->true_commands_pre.get(), seen) ||
                 ListAssignsThis(ic->true_commands_post.get(), seen) ||
                 ListAssignsThis(ic->false_commands_pre.get(), seen) ||
                 ListAssignsThis(ic->false_commands_post.get(), seen))
                 return true;
         }
-        if (auto* rc = dynamic_cast<RunExplicitCommandList*>(c)) {
+        if (auto* rc = known_cast<RunExplicitCommandList*>(c)) {
             ExplicitCommandListSection* s = rc->command_list_section;
             if (!s) continue;
             if (std::find(seen.begin(), seen.end(), (const void*)s) != seen.end()) continue;
@@ -682,9 +683,9 @@ void LogSelClass(TextureOverride* to, bool sel)
             CommandListCommand* c = MigotoPort::g_command_observer.Unwrap(cmd.get());
             cmds += " ";
             cmds += typeid(*c).name();
-            if (auto* ic = dynamic_cast<IfCommand*>(c))
+            if (auto* ic = known_cast<IfCommand*>(c))
                 cmds += "{" + commands(ic->true_commands_pre) + "/" + commands(ic->false_commands_pre) + "}";
-            if (auto* rc = dynamic_cast<ResourceCopyOperation*>(c))
+            if (auto* rc = known_cast<ResourceCopyOperation*>(c))
                 cmds += "(dst=" + std::to_string((unsigned)rc->dst.type) + ")";
         }
         logger::write("SELCLASS %ls: assigns this=%d | pre:%s | post=%zu", to->ini_section.c_str(), (int)sel,
@@ -754,7 +755,7 @@ bool PureSelectList(CommandList* cl, std::vector<CustomResource*>& srcs, std::ve
     if (cl->ResolveCommandList() != cl) return false;
     for (const auto& cmd : cl->commands) {
         CommandListCommand* c = MigotoPort::g_command_observer.Unwrap(cmd.get());
-        if (auto* ic = dynamic_cast<IfCommand*>(c)) {
+        if (auto* ic = known_cast<IfCommand*>(c)) {
             const MigotoPort::ExpressionReads reads = MigotoPort::g_command_observer.Reads(cmd.get());
             if (!reads.only_vars) return false;
             vars.insert(vars.end(), reads.vars.begin(), reads.vars.end());
@@ -765,14 +766,14 @@ bool PureSelectList(CommandList* cl, std::vector<CustomResource*>& srcs, std::ve
                 return false;
             continue;
         }
-        if (auto* re = dynamic_cast<RunExplicitCommandList*>(c)) {
+        if (auto* re = known_cast<RunExplicitCommandList*>(c)) {
             if (runs >= 8 || !re->command_list_section) return false;
             if (!PureSelectList(&re->command_list_section->command_list, srcs, vars, runs + 1) ||
                 !PureSelectList(&re->command_list_section->post_command_list, srcs, vars, runs + 1))
                 return false;
             continue;
         }
-        auto* rc = dynamic_cast<ResourceCopyOperation*>(c);
+        auto* rc = known_cast<ResourceCopyOperation*>(c);
         if (!rc || rc->dst.type != ResourceCopyTargetType::THIS_RESOURCE) return false;
         if (rc->src.type == ResourceCopyTargetType::EMPTY) continue;
         const int opts = (int)rc->options;
@@ -794,16 +795,16 @@ void SelectionWrites(CommandList* cl, std::vector<CommandListVariable*>& vars, s
     if (!cl || depth > 8) return;
     for (const auto& cmd : cl->ResolveCommandList()->commands) {
         CommandListCommand* c = MigotoPort::g_command_observer.Unwrap(cmd.get());
-        if (auto* va = dynamic_cast<VariableAssignment*>(c)) {
+        if (auto* va = known_cast<VariableAssignment*>(c)) {
             if (va->var) vars.push_back(va->var);
-        } else if (auto* po = dynamic_cast<ParamOverride*>(c)) {
+        } else if (auto* po = known_cast<ParamOverride*>(c)) {
             if (po->param_idx >= 0) params.push_back(po->param_idx);
-        } else if (auto* ic = dynamic_cast<IfCommand*>(c)) {
+        } else if (auto* ic = known_cast<IfCommand*>(c)) {
             SelectionWrites(ic->true_commands_pre.get(), vars, params, depth + 1);
             SelectionWrites(ic->true_commands_post.get(), vars, params, depth + 1);
             SelectionWrites(ic->false_commands_pre.get(), vars, params, depth + 1);
             SelectionWrites(ic->false_commands_post.get(), vars, params, depth + 1);
-        } else if (auto* re = dynamic_cast<RunExplicitCommandList*>(c)) {
+        } else if (auto* re = known_cast<RunExplicitCommandList*>(c)) {
             if (!re->command_list_section) continue;
             SelectionWrites(&re->command_list_section->command_list, vars, params, depth + 1);
             SelectionWrites(&re->command_list_section->post_command_list, vars, params, depth + 1);
@@ -965,12 +966,12 @@ void ListReadVars(const CommandList* cl, std::vector<const float*>& vars, std::v
         CommandListCommand* c = MigotoPort::g_command_observer.Unwrap(cmd.get());
         const MigotoPort::ExpressionReads reads = MigotoPort::g_command_observer.Reads(cmd.get());
         vars.insert(vars.end(), reads.vars.begin(), reads.vars.end());
-        if (auto* ic = dynamic_cast<IfCommand*>(c)) {
+        if (auto* ic = known_cast<IfCommand*>(c)) {
             ListReadVars(ic->true_commands_pre.get(), vars, seen);
             ListReadVars(ic->true_commands_post.get(), vars, seen);
             ListReadVars(ic->false_commands_pre.get(), vars, seen);
             ListReadVars(ic->false_commands_post.get(), vars, seen);
-        } else if (auto* re = dynamic_cast<RunExplicitCommandList*>(c)) {
+        } else if (auto* re = known_cast<RunExplicitCommandList*>(c)) {
             ExplicitCommandListSection* s = re->command_list_section;
             if (!s || std::find(seen.begin(), seen.end(), (const void*)s) != seen.end()) continue;
             seen.push_back(s);

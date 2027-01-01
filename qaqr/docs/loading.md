@@ -4,7 +4,9 @@
 
 ## The text of the scripts
 
-The engine releases the lines of the scripts once it has parsed them. The add-on builds the Mods from the same lines, when the reload is over: `port_ini.cpp` takes them over at that point (`Mira::Match::Keep`), and lets them go after the parse observer, `BuildModSet`, is done. So:
+The engine releases the lines of the scripts once it has parsed them. The add-on builds the Mods from the same lines, when the reload is over: `port_ini.cpp` takes them over at that point (`Mira::Match::Keep`), and lets them go after the parse observer, `BuildModSet`, is done.
+
+A line is a piece of its script's text (`std::wstring_view`, without a null character at its end), and the text, the lines and the map of the sections lie in the blocks of one `Mira::LoadMemory`, which goes back to the system as a whole. `Held` in `port_ini.cpp` therefore takes both the sections and the blocks (`Renew`), and drops the blocks last. Whoever keeps a piece past that reads memory that is gone; `mira.ps1 -Part scripts` reads every line over several loads and asks for everything again afterwards. So:
 
 * `PortApi::ForEachSectionKey`, `ForEachSectionLine` and `SectionFolder` answer in the parse observer and in what it calls, and nowhere else.
 * What is asked while the game runs is taken out of the lines before they go (`Kept` in `port_ini.cpp`): the scripts and their namespaces, the file of a `[CustomShader]`, the sections with a condition on a shader.
@@ -30,7 +32,7 @@ The engine turns every expression into steps after its optimiser is done with it
 
 ## Shaders
 
-`cache_shaders` is off in WWMI's `d3dx.ini`, so every reload compiled the HLSL of every `[CustomShader]` again. `PortD3DCompile` keeps what the last load used, by source, defines and flags. A file that changed is another source; one with an `#include` is always compiled.
+`cache_shaders` is off in WWMI's `d3dx.ini`, so every reload compiled the HLSL of every `[CustomShader]` again. The engine's `Mira::ShaderCompiles` now keeps what the last load compiled, by source, included files, defines and flags.
 
 ## Measuring
 

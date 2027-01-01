@@ -6,6 +6,7 @@
 #undef UpdateMediaResource
 
 #include "media_port.h"
+#include "Mira/KnownCast.h"
 #include "HackerContext.h"
 #include "HackerDevice.h"
 #include "../../core/gpu_progress.h"
@@ -387,6 +388,12 @@ void MediaFrame()
         video.shown = w.placed ? now : w.looked;
     }
     Mira::MediaFrame();
+}
+
+bool Sounds(const CommandListCommand* command)
+{
+    const auto* const sound = known_cast<const Mira::SoundCommand*>(command);
+    return sound && sound->verb != Mira::SoundCommand::Verb::Position;
 }
 
 void MediaPause()
