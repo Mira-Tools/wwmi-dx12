@@ -15,6 +15,7 @@ struct GeoMod {
     std::wstring fwdmap;
     std::wstring wcl_ns; // THE mod key: their engine's namespace, from PortApi::NamespaceForIni
     uint64_t ns_hash = 0;
+    uint64_t look_key = 0; // TexLookModOf(wcl_ns)
     float* det_slot = nullptr;
     float* enabled_slot = nullptr;
     uint32_t last_char_frame = 0; // g_frame_id of the last claimed draw of this unit's character; 0 = never

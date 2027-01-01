@@ -22,7 +22,7 @@ public:
     bool Live(uint64_t res) const;
     bool Live(const void* res) const { return Live(reinterpret_cast<uint64_t>(res)); }
     void NoteTexture(uint64_t res);
-    void ForgetTexture(uint64_t res);
+    bool ForgetTexture(uint64_t res); // was it one we knew?
     bool TextureLive(uint64_t res) const;
     // The resource a descriptor record names still exists: a record stays until its slot is written again.
     bool ViewedLive(const ResInfo& ri) const;

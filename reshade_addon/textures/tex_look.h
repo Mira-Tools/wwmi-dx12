@@ -133,6 +133,7 @@ private:
 extern TexLook g_tex_look;
 
 // The place keys: one per component draw's pass and slot, and per game character draw's.
-uint64_t TexLookPlaceOf(const wchar_t* ns, int comp, uint64_t ps); // a component draw's pass: one key on every install
+uint64_t TexLookModOf(const wchar_t* ns); // a mod's share of them
+uint64_t TexLookPlaceOf(uint64_t mod, int comp, uint64_t ps); // a component draw's pass: one key on every install
 uint64_t TexLookMeshPassOf(uint32_t ib_hash, uint32_t first_index, uint32_t index_count, uint64_t ps);
 uint64_t TexLookSlotOf(uint64_t pass, uint32_t slot);

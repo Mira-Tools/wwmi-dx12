@@ -295,7 +295,7 @@ uint16_t SectionTexturePublisher::Publish(command_list* cmd_list, int dm, int co
     uint16_t pushed = 0;
     uint64_t ps_hash = 0;
     ps_hash = g_command_lists.Shaders(cmd_list).ps;
-    const uint64_t pass = TexLookPlaceOf(Mods().At(dm).wcl_ns.c_str(), comp, ps_hash);
+    const uint64_t pass = TexLookPlaceOf(Mods().At(dm).look_key, comp, ps_hash);
     device* dev = cmd_list->get_device();
     ForEachPsTexture(
         cmd_list, g_debug, ps_regs, [](unsigned) { return true; },

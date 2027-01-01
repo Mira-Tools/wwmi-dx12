@@ -765,11 +765,16 @@ void TexLook::OnExit()
             sized_same_.load(), sized_other_.load());
 }
 
-uint64_t TexLookPlaceOf(const wchar_t* ns, int comp, uint64_t ps)
+uint64_t TexLookModOf(const wchar_t* ns)
 {
     uint64_t h = kFnv64Basis;
     for (const wchar_t* c = ns; c && *c; ++c) h = (h ^ (uint64_t)towlower(*c)) * kFnv64Prime;
-    h = (h ^ (uint64_t)(uint32_t)comp) * kFnv64Prime;
+    return h;
+}
+
+uint64_t TexLookPlaceOf(uint64_t mod, int comp, uint64_t ps)
+{
+    const uint64_t h = (mod ^ (uint64_t)(uint32_t)comp) * kFnv64Prime;
     return (h ^ ps) * kFnv64Prime;
 }
 

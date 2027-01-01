@@ -6,6 +6,7 @@
 #include "../addon/addon.h"
 #include "../core/log.h"
 #include "../textures/mod_texture_store.h"
+#include "../textures/tex_look.h"
 #include "../draw/draw_toggles.h"
 #include "../migoto/port_api.h"
 #include <algorithm>
@@ -145,6 +146,7 @@ void ModRegistry::Build()
             }
             by_ns_[gm.wcl_ns] = mod_id;
             gm.ns_hash = NsHash(gm.wcl_ns.c_str());
+            gm.look_key = TexLookModOf(gm.wcl_ns.c_str());
             if (gm.ns_hash) {
                 by_ns_hash_[gm.ns_hash] = mod_id;
                 gm.det_slot = PortApi::VarSlotNs(gm.wcl_ns.c_str(), L"object_detected");

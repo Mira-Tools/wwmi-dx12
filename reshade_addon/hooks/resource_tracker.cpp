@@ -76,10 +76,10 @@ void ResourceTracker::NoteTexture(uint64_t res)
     textures_.insert(res);
 }
 
-void ResourceTracker::ForgetTexture(uint64_t res)
+bool ResourceTracker::ForgetTexture(uint64_t res)
 {
     std::lock_guard lock(textures_mutex_);
-    textures_.erase(res);
+    return textures_.erase(res) != 0;
 }
 
 bool ResourceTracker::TextureLive(uint64_t res) const
@@ -290,15 +290,21 @@ void on_destroy_resource(device*, resource res)
     uint64_t gone_va = 0;
     uint32_t gone_bytes = 0;
     // Recorded BEFORE it is forgotten: this is the only moment the handle is known to have been ours.
-    if (g_resources.Forget(res.handle, &gone_va, &gone_bytes)) MorphDump::NoteResourceErased(res.handle);
-    ForgetMeshesAt(gone_va, gone_bytes, "the buffer is destroyed");
-    g_rt_rings.ForgetRange(gone_va, gone_bytes); // and the RT skin rings inside it
-    if (gone_va && gone_bytes) g_recognition.ForgetSkinOutRange(gone_va, gone_bytes); // and the skin-cache outputs
-    g_resources.ForgetTexture(res.handle);
-    TexOnDestroyed(res.handle);
-    if (g_hooks_toggles.reloc_forget_on_destroy) g_buffer_reloc.ForgetResource((uint64_t)res.handle);
-    g_stamps.ForgetResource(res.handle); // re-stamp must not target a reused ptr's old slot
+    const bool buffer = g_resources.Forget(res.handle, &gone_va, &gone_bytes);
+    if (buffer) {
+        MorphDump::NoteResourceErased(res.handle);
+        ForgetMeshesAt(gone_va, gone_bytes, "the buffer is destroyed");
+        g_rt_rings.ForgetRange(gone_va, gone_bytes); // and the RT skin rings inside it
+        if (gone_va && gone_bytes) g_recognition.ForgetSkinOutRange(gone_va, gone_bytes); // and the skin-cache outputs
+    }
+    const bool texture = !buffer && g_resources.ForgetTexture(res.handle);
+    if (!buffer) {
+        TexOnDestroyed(res.handle);
+        g_stamps.ForgetResource(res.handle); // re-stamp must not target a reused ptr's old slot
+    }
     g_resources.ForgetState(res.handle);
+    if (texture) return;
+    if (g_hooks_toggles.reloc_forget_on_destroy) g_buffer_reloc.ForgetResource((uint64_t)res.handle);
     SkOnDestroyed(reinterpret_cast<ID3D12Resource*>(res.handle));
     g_game_cbs.Forget(reinterpret_cast<ID3D12Resource*>(res.handle));
 }
