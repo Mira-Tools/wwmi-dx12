@@ -252,7 +252,7 @@ std::unordered_map<const void*, const std::wstring*>& CustomResourceNameIndex()
 bool HasSection(const wchar_t* fq_section)
 {
     if (!g_loaded || !fq_section) return false;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     const std::wstring w = fq_section;
     return SectionIndex().count(w) != 0 || ExplicitIndex().count(w) != 0;
 }
@@ -263,7 +263,7 @@ bool GetSectionValue(const wchar_t* fq_section, const wchar_t* key, wchar_t* out
     out[0] = 0;
     if (!g_loaded || !fq_section || !key) return false;
 
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     IniSectionVector* sv = nullptr;
     GetIniSection(&sv, fq_section); // theirs; empty vector if the section is unknown
     if (!sv) return false;
@@ -278,7 +278,7 @@ bool GetSectionValue(const wchar_t* fq_section, const wchar_t* key, wchar_t* out
 bool TextureOverrideDeclaresHash(unsigned hash)
 {
     if (!g_loaded || !hash) return false;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     return G->mTextureOverrideMap.find(hash) != G->mTextureOverrideMap.end();
 }
 
@@ -304,7 +304,7 @@ void ForEachBufferResize(
     void (*cb)(unsigned hash, unsigned stride, unsigned count, const wchar_t* section, void* user), void* user)
 {
     if (!g_loaded || !cb) return;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
 
     for (auto& kv : G->mTextureOverrideMap) {
         for (TextureOverride& to : kv.second) {
@@ -319,7 +319,7 @@ void ForEachTextureOverrideConfig(
     void* user)
 {
     if (!g_loaded || !cb) return;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     for (auto& kv : G->mTextureOverrideMap) {
         for (TextureOverride& to : kv.second) {
             cb(kv.first, to.override_byte_width, to.override_num_elements, to.priority, to.ini_section.c_str(), user);
@@ -375,7 +375,7 @@ bool GetIniParam(unsigned texel, float out_rgba[4])
 {
     for (int i = 0; i < 4; ++i) out_rgba[i] = 0.f;
     if (!g_loaded) return false;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (texel >= G->iniParams.size()) return false;
     out_rgba[0] = G->iniParams[texel].x;
     out_rgba[1] = G->iniParams[texel].y;
@@ -434,7 +434,7 @@ ShaderRegexLinks g_regex_links;
 bool ShaderRegexGroupLoaded(const wchar_t* ns, const wchar_t* group)
 {
     if (!g_loaded || !ns || !group) return false;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     std::lock_guard<std::mutex> l(g_regex_links.mtx);
     g_regex_links.ForReload();
     return g_regex_links.loaded.count(GroupId(ns, group)) != 0;
@@ -449,7 +449,7 @@ bool ShaderRegexLinked(uint64_t ini_hash)
 bool LinkShaderRegexGroup(uint64_t ini_hash, const wchar_t* ns, const wchar_t* group)
 {
     if (!g_loaded || !ini_hash || !ns || !group) return false;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     const std::wstring want = GroupId(ns, group);
     ShaderRegexGroup* found = nullptr;
     const std::wstring* name = nullptr;
@@ -783,7 +783,7 @@ bool ShaderRegexStageWanted(char stage)
 
 void EnableShaderRegex(bool on, bool auto_masks)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     g_mask_enabled.store(on || auto_masks, std::memory_order_release);
     if (g_regex_enabled.exchange(on, std::memory_order_release) == on || !g_loaded) return;
     if (on)
@@ -971,7 +971,7 @@ bool ShaderRegexSelect(const ShaderRegexInput* shaders, size_t n, unsigned seria
                     maybe->key.c_str());
     }
     if (hits.empty()) return true;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (g_regex_serial.load(std::memory_order_acquire) != serial || !ShaderRegexEnabled()) return false;
     bool new_override = false;
     for (const auto& [s, gi] : hits) {
@@ -1029,7 +1029,7 @@ void GetIniParams(float* out_rgba, int texels)
     if (!out_rgba || texels <= 0) return;
     for (int i = 0; i < texels * 4; ++i) out_rgba[i] = 0.f;
     if (!g_loaded) return;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     const int n = (int)G->iniParams.size();
     for (int i = 0; i < texels && i < n; ++i) {
         out_rgba[i * 4 + 0] = G->iniParams[i].x;
@@ -1042,7 +1042,7 @@ void GetIniParams(float* out_rgba, int texels)
 bool SectionReadsPipelineState(const wchar_t* fq_section)
 {
     if (!g_loaded || !fq_section) return false;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     return PortReadsPipelineState(fq_section);
 }
 
@@ -1051,7 +1051,7 @@ bool SectionFolder(const wchar_t* fq_section, wchar_t* out, size_t out_chars)
     if (!out || !out_chars) return false;
     out[0] = 0;
     if (!g_loaded || !fq_section) return false;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     std::wstring folder;
     if (!PortSectionFolder(fq_section, &folder) || folder.empty()) return false;
     wcsncpy_s(out, out_chars, folder.c_str(), _TRUNCATE);
@@ -1062,7 +1062,7 @@ void ForEachSectionKey(
     const wchar_t* fq_section, void (*cb)(const wchar_t* key, const wchar_t* val, void* user), void* user)
 {
     if (!g_loaded || !fq_section || !cb) return;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     IniSectionVector* sv = nullptr;
     GetIniSection(&sv, fq_section);
     if (!sv) return;
@@ -1077,7 +1077,7 @@ void ForEachSectionKey(
 void ForEachSectionLine(const wchar_t* fq_section, void (*cb)(const wchar_t* line, void* user), void* user)
 {
     if (!g_loaded || !fq_section || !cb) return;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     IniSectionVector* sv = nullptr;
     GetIniSection(&sv, fq_section);
     if (!sv) return;
@@ -1166,14 +1166,14 @@ template <class F> void EachInNs(const wchar_t* ns, F f)
 void ForEachSectionInNs(const wchar_t* ns, void (*cb)(const wchar_t* fq_section, void* user), void* user)
 {
     if (!g_loaded || !ns || !*ns || !cb) return;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     EachInNs(ns, [&](const SectionNames::InNs& s) { cb(s.name->c_str(), user); });
 }
 
 void ForEachTextureHashInNs(const wchar_t* ns, void (*cb)(uint32_t hash, void* user), void* user)
 {
     if (!g_loaded || !ns || !*ns || !cb) return;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     EachInNs(ns, [&](const SectionNames::InNs& s) {
         if (s.section && !s.section->has_draw_context_match && !MiraPort::Refused(*s.section)) cb(s.hash, user);
     });
@@ -1185,7 +1185,7 @@ bool ResolveSection(const wchar_t* ns, const wchar_t* ns_hint2, const wchar_t* s
     out[0] = 0;
     if (!g_loaded || !section || !*section) return false;
 
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     const std::wstring sec = section;
 
     auto ends_with = [](std::wstring_view hay, std::wstring_view needle) {
@@ -1246,7 +1246,7 @@ bool NamespaceForIni(const wchar_t* abs_ini_path, wchar_t* out, size_t out_chars
     if (!out || !out_chars) return false;
     out[0] = 0;
     if (!g_loaded || !abs_ini_path || !*abs_ini_path) return false;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     std::wstring ns;
     if (!PortIniNamespace(abs_ini_path, &ns)) return false;
     wcsncpy_s(out, out_chars, ns.c_str(), _TRUNCATE);
@@ -1284,7 +1284,7 @@ static std::vector<std::wstring> IncludeRecursiveRoots(const std::wstring& d3dx_
 void ForEachModIni(void (*cb)(const wchar_t*, const wchar_t*, const wchar_t*, void*), void* user)
 {
     if (!g_loaded || !cb) return;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     const std::wstring base = MigotoPort::MigotoDir();
     const std::vector<std::wstring> roots = IncludeRecursiveRoots(base + L"d3dx.ini");
     PortForEachIniFile([&](const std::wstring& rel, const std::wstring& ns) {
@@ -1304,7 +1304,7 @@ void ForEachModIni(void (*cb)(const wchar_t*, const wchar_t*, const wchar_t*, vo
 void ForEachTextureOverride(
     void (*cb)(uint32_t, const wchar_t*, bool, const wchar_t*, bool, void*), void* user, bool tell_assigns)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded || !cb) return;
     std::unordered_map<uint32_t, std::wstring> folders; // by script
     for (auto& kv : G->mTextureOverrideMap) {
@@ -1322,7 +1322,7 @@ void ForEachTextureOverride(
 
 void ForEachTextureRuleVar(void (*cb)(uint32_t hash, const wchar_t* fq, const float* var, void* user), void* user)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded || !cb) return;
     for (auto& kv : G->mTextureOverrideMap) {
         for (TextureOverride& to : kv.second) {
@@ -1368,7 +1368,7 @@ static bool SkipSectionBodyIsSafe(const CommandList* cl, int* skips)
 namespace PortApi {
 static void ForEachSafeTextureOverride(void (*cb)(uint32_t, const wchar_t*, void*), void* user, bool need_skip)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded || !cb) return;
     for (auto& kv : G->mTextureOverrideMap) {
         for (TextureOverride& to : kv.second) {

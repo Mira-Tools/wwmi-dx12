@@ -169,7 +169,7 @@ Copy& CopyOf(Skel& s, unsigned copy)
 SkelCopyScope::SkelCopyScope(const wchar_t* ns, unsigned copy, unsigned reads)
 {
     if (!ns || !*ns) return;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded) return;
     ForgetOnReload();
     Skel& s = SkelOf(ns);
@@ -194,7 +194,7 @@ SkelCopyScope::~SkelCopyScope()
 {
     Swapped* w = static_cast<Swapped*>(swapped_);
     if (!w) return;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     auto it = g_skels.find(w->ns);
     if (it != g_skels.end() && g_skels_gen == g_generation) {
         Skel& s = it->second;

@@ -81,10 +81,10 @@ FrameAnalysisContext* FrameAnalysisCtx()
     return &g_ctx;
 }
 
-std::recursive_mutex& EngineLock()
+EngineMutex& EngineLock()
 {
-    static auto* m = new std::recursive_mutex();
-    return *m;
+    static constinit EngineMutex lock;
+    return lock;
 }
 
 static void (*g_parse_observer)(void* user) = nullptr;
@@ -141,7 +141,7 @@ bool Load(const wchar_t* ini_root)
         registered_command_lists.size(), customShaders.size(), customResources.size(), G->mTextureOverrideMap.size(),
         G->mShaderOverrideMap.size(), G->iniParamsReserved);
     {
-        std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+        std::lock_guard<EngineMutex> engine_lk(EngineLock());
         NotifyParse(parse_start);
     }
     return true;
@@ -161,7 +161,7 @@ void SetReloadGate(bool (*may_reload)(void* user), void* user)
 
 void RequestReload()
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     G->gReloadConfigPending = true;
 }
 
@@ -181,7 +181,7 @@ void SaveSettingsOnExit()
                       "was never parsed and every variable is still at its declared default");
         return;
     }
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!G->constants_run) {
         logger::write("PORT-EXIT: no settings save -- [Constants] never applied, so d3dx_user.ini was "
                       "never read back into the variables it would be written from");
@@ -226,7 +226,7 @@ void SetGameWindow(void* hwnd)
 {
     static std::atomic<void*> s_set{ nullptr };
     if (!hwnd || s_set.load(std::memory_order_relaxed) == hwnd) return;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     G->hWnd = (HWND)hwnd;
     s_set.store(hwnd, std::memory_order_relaxed);
     logger::write("PORT: game window %p -- cursor_x/y and window_width/height are taken from its client area", hwnd);
@@ -284,7 +284,7 @@ void DrawListScope::Inherit(bool (*descriptor)(void*, char, char, unsigned, unsi
     void (*publish_srv)(void*, char, unsigned), ID3D12PipelineState* (*pipeline)(void*, const MigotoPort::ModPipeline&),
     bool (*vertex_registers)(void*, std::vector<MigotoPort::GameRegister>&), void* user)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     MigotoPort::GameBindings g;
     g.descriptor = descriptor;
     g.publish_srv = publish_srv;
@@ -402,13 +402,13 @@ static void FrameDriverConfig()
 void PresentPre()
 {
     {
-        std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+        std::lock_guard<EngineMutex> engine_lk(EngineLock());
         if (g_loaded) FrameDriverClock();
     }
     // Even reloads can dispatch GPU work through [Constants]. Keep a pending reload until a valid list.
     if (!HaveCommandList("[Present] pre")) return;
     MigotoPort::UploadFrameTick(); // releases retired resources the GPU has passed (src/gpu_progress.h)
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded) return;
     // Before the first [Present]: their load order is [Constants] then everything else.
     if (!G->constants_run) g_ctx.InitIniParams();
@@ -442,7 +442,7 @@ void PresentPre()
 void PresentPost()
 {
     if (!HaveCommandList("[Present] post")) return;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded || !G->constants_run) return;
     if (g_present_generation == g_generation) MigotoPort::g_present_snapshots.Resume();
     RunCommandList(&g_dev, &g_ctx, &G->post_present_command_list, nullptr, true);
@@ -453,7 +453,7 @@ void PresentPost()
 void PresentRedraw()
 {
     if (!HaveCommandList("[Present] redraw")) return;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded || g_present_generation != g_generation) return;
     EngineValues before;
     before.Take();

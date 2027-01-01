@@ -25,7 +25,8 @@
     "Let a tool apply changed settings files without a reload and have the new hashes of meshes forgotten, also while the game records on other threads",
     "Write the addresses of the buffers the game binds down without ReShade looking them up, which halves the cost of a draw without a Mod",
     "Keep smaller records per descriptor and per command, point at the engine's names instead of copying them, and release evicted textures and buffers that a copy command or the register of loaded files still held",
-    "Load mod textures whose files are the same once, compared byte for byte in the background, and lower, raise and release them as one"
+    "Load mod textures whose files are the same once, compared byte for byte in the background, and lower, raise and release them as one",
+    "Let a thread of the game that finds the engine busy with another one's draw look again before it sleeps, as the draw is over sooner than a thread is woken"
   ],
   "validation": "Release build with offline shader, draw and WARP regression tests in qaqr/tests. Game loading and rendering are unverified."
 }

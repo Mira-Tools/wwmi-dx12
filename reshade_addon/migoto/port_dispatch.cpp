@@ -187,7 +187,7 @@ LateStagePost::~LateStagePost()
 void RunQueuedPosts()
 {
     t_posts_queued = false;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     std::vector<PendingPost> run;
     run.swap(t_pending_post);
     run.insert(run.end(), t_late_post.begin(), t_late_post.end());
@@ -197,7 +197,7 @@ void RunQueuedPosts()
 
 void RunResolvedCommandList(const void* explicit_section, DrawInfo* draw)
 {
-    std::unique_lock<std::recursive_mutex> engine_lk(EngineLock(), std::defer_lock);
+    std::unique_lock<EngineMutex> engine_lk(EngineLock(), std::defer_lock);
     {
         PROF(PL_SK_Lock);
         engine_lk.lock();
@@ -213,7 +213,7 @@ void RunResolvedCommandList(const void* explicit_section, DrawInfo* draw)
 bool DispatchShaderOverride(uint64_t shader_hash, DrawInfo* draw)
 {
     if (!OverrideHashKnown(shader_hash)) return false;
-    std::unique_lock<std::recursive_mutex> engine_lk(EngineLock(), std::defer_lock);
+    std::unique_lock<EngineMutex> engine_lk(EngineLock(), std::defer_lock);
     {
         PROF(PL_Disp_Lock);
         engine_lk.lock();
@@ -323,7 +323,7 @@ ID3D11DeviceChild* ShaderToken(uint64_t hash)
 
 void RegisterShaderHash(uint64_t ini_hash)
 {
-    std::lock_guard<std::recursive_mutex> lk(EngineLock());
+    std::lock_guard<EngineMutex> lk(EngineLock());
     if (g_loaded) ShaderToken(ini_hash);
 }
 
@@ -402,7 +402,7 @@ float BoundShaderFilter(char stage, uint64_t* out_hash, int* out_have_handle, in
     if (!handle) return -0.0f;
     if (out_have_handle) *out_have_handle = 1;
 
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (out_in_mshaders) *out_in_mshaders = 1;
     const ShaderOverride* const ov = g_ctx.FindShaderRecord(handle)->shader_override;
     if (!ov) return 0.0f;
@@ -413,7 +413,7 @@ float BoundShaderFilter(char stage, uint64_t* out_hash, int* out_have_handle, in
 void SetPixelShaderTextures(uint64_t ini_hash, uint64_t lo, uint64_t hi, bool known)
 {
     if (!ini_hash) return;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded) return;
     HackerContext::ShaderRecord& record = ShaderRecordOf(ini_hash);
     if (!known) {
@@ -445,7 +445,7 @@ void ShaderOverrideSection(uint64_t shader_hash, wchar_t* out, size_t out_chars)
     if (!out || !out_chars) return;
     out[0] = 0;
     if (!g_loaded) return;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     ShaderOverrideMap::iterator it = lookup_shaderoverride(shader_hash);
     if (it == G->mShaderOverrideMap.end()) return;
     wcsncpy_s(out, out_chars, it->second.first_ini_section.c_str(), _TRUNCATE);
@@ -499,7 +499,7 @@ SectionHit FindSection(const wchar_t* fq)
 
 bool RunSectionByName(const wchar_t* fq_section, DrawInfo* draw)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (draw)
         draw->srv_gen_at_entry = MigotoPort::SrvWriteGen(); // under the lock: nothing of another section's can follow
     if (!g_loaded || !fq_section) return false;
@@ -529,7 +529,7 @@ bool RunSectionByName(const wchar_t* fq_section, DrawInfo* draw)
 
 bool RunSectionThenPost(const wchar_t* fq_section, DrawInfo* draw)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     const bool ran = RunSectionByName(fq_section, draw);
     RunPendingPost();
     return ran;
@@ -619,7 +619,7 @@ void SetDrawCallback(void (*fn)(const ModDraw&, void* user), void* user)
 int DispatchTextureOverride(uint32_t texture_hash, DrawInfo* draw)
 {
     if (!TextureOverrideHashKnown(texture_hash)) return 0; // no section for this hash: nothing to run, no lock
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded) return 0;
     if (!G->fix_enabled) return 0; // the Mods are hidden
 
@@ -1026,7 +1026,7 @@ void ListRunsReport(FILE* f, int frames)
 
 void SetTexturesOff(bool (*off)(const std::wstring& ns))
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     g_textures_off = off;
     g_textures_off_new = true;
     MigotoPort::g_selection_watch.BumpInputs();
@@ -1038,7 +1038,7 @@ ID3D12Resource* SelectTextureOverride(uint32_t texture_hash, bool* cacheable)
     t_sel_loading = {};
     if (!TextureOverrideHashKnown(texture_hash)) return nullptr; // no section: cannot select, no lock
     PROF(PL_TexSel_Engine);
-    std::unique_lock<std::recursive_mutex> engine_lk(EngineLock(), std::defer_lock);
+    std::unique_lock<EngineMutex> engine_lk(EngineLock(), std::defer_lock);
     {
         PROF(PL_TexSel_Lock);
         engine_lk.lock();
@@ -1078,7 +1078,7 @@ ID3D12Resource* SelectTextureOverrideNs(uint32_t texture_hash, const wchar_t* ns
     if (!ns || !*ns) return SelectTextureOverride(texture_hash, cacheable);
     if (!TextureOverrideHashKnown(texture_hash)) return nullptr;
     PROF(PL_TexSel_Engine);
-    std::unique_lock<std::recursive_mutex> engine_lk(EngineLock(), std::defer_lock);
+    std::unique_lock<EngineMutex> engine_lk(EngineLock(), std::defer_lock);
     {
         PROF(PL_TexSel_Lock);
         engine_lk.lock();
@@ -1135,7 +1135,7 @@ const void* SelectionLoading(unsigned* gen)
 uint32_t SwitchOfResource(const wchar_t* res_fq)
 {
     if (!res_fq || !*res_fq) return 0;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded) return 0;
     static std::unordered_map<const CustomResource*, uint32_t> s_switch;
     static unsigned s_gen = ~0u;
@@ -1171,7 +1171,7 @@ void TextureOverrideSection(uint32_t texture_hash, wchar_t* out, size_t out_char
     if (!out || !out_chars) return;
     out[0] = 0;
     if (!g_loaded || !TextureOverrideHashKnown(texture_hash)) return;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     TextureOverrideMatches matches;
     FindTextureOverridesByHash(texture_hash, &matches, nullptr); // exact hash only
     if (matches.empty()) return;

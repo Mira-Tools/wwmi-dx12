@@ -96,7 +96,7 @@ bool TakeSharedTexture(CustomResource* r)
 SharedTextureTotals SharedTexturesNow()
 {
     SharedTextureTotals t;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded) return t;
     for (const auto& [recipe, shared] : Now().all) {
         const auto holders = (unsigned)std::ranges::count_if(shared.sections,

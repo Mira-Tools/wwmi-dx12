@@ -37,7 +37,7 @@ static unsigned DdsFlags(CustomColorSpace space)
 
 void ForEachVariable(void (*cb)(const wchar_t* fq_name, float value, bool persist, void* user), void* user)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded || !cb) return;
     for (auto& kv : command_list_globals) {
         const CommandListVariable& v = kv.second;
@@ -48,7 +48,7 @@ void ForEachVariable(void (*cb)(const wchar_t* fq_name, float value, bool persis
 
 void ForEachVariableSlot(void (*cb)(const wchar_t* fq_name, const float* slot, void* user), void* user)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded || !cb) return;
     for (auto& kv : command_list_globals) cb(kv.second.name.c_str(), &kv.second.fval, user);
 }
@@ -119,7 +119,7 @@ bool SetVarNs(const wchar_t* ns, const wchar_t* name, float value)
 float GetVar(const wchar_t* fq_name, float def)
 {
     if (!g_loaded || !fq_name) return def;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     auto it = command_list_globals.find(VarKey(fq_name));
     return (it == command_list_globals.end()) ? def : it->second.fval;
 }
@@ -127,7 +127,7 @@ float GetVar(const wchar_t* fq_name, float def)
 bool SetVar(const wchar_t* fq_name, float value)
 {
     if (!g_loaded || !fq_name) return false;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     auto it = command_list_globals.find(VarKey(fq_name));
     if (it == command_list_globals.end()) return false;
     if (memcmp(&it->second.fval, &value, sizeof value) != 0 &&
@@ -140,14 +140,14 @@ bool SetVar(const wchar_t* fq_name, float value)
 float* VarSlotNs(const wchar_t* ns, const wchar_t* name)
 {
     if (!g_loaded) return nullptr;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     auto it = command_list_globals.find(VarKey(JoinNs(ns, name).c_str()));
     return it == command_list_globals.end() ? nullptr : &it->second.fval;
 }
 
 bool HideUiUidEnabled()
 {
-    std::lock_guard<std::recursive_mutex> lk(EngineLock());
+    std::lock_guard<EngineMutex> lk(EngineLock());
     if (!g_loaded) return false;
     if (!G->fix_enabled) return false; // the Mods are hidden
     static unsigned generation = ~0u;
@@ -169,7 +169,7 @@ bool HideUiUidEnabled()
 
 void NoteCharacterMenu()
 {
-    std::lock_guard<std::recursive_mutex> lk(EngineLock());
+    std::lock_guard<EngineMutex> lk(EngineLock());
     if (!g_loaded) return;
     static unsigned generation = ~0u;
     static std::vector<float*> flags;
@@ -186,7 +186,7 @@ void NoteCharacterMenu()
 void SetVarSlot(float* slot, unsigned gen, float value)
 {
     if (!g_loaded || !slot) return;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (gen != g_generation) return;
     if (memcmp(slot, &value, sizeof value) != 0 && MigotoPort::g_selection_watch.VarWatched(slot))
         MigotoPort::g_selection_watch.BumpInputs();
@@ -204,14 +204,14 @@ bool VarSlotHolds(const float* slot, unsigned gen, float value)
 float VarSlotOr(const float* slot, unsigned gen, const wchar_t* ns, const wchar_t* name, float def)
 {
     if (!g_loaded) return def;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (gen == g_generation) return slot ? *slot : def;
     return GetVarNs(ns, name, def);
 }
 
 ID3D12Resource* FindCustomResource(const wchar_t* fq_name)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded || !fq_name) return nullptr;
     auto it = customResources.find(fq_name);
     if (it == customResources.end()) return nullptr;
@@ -224,7 +224,7 @@ ID3D12Resource* FindCustomResource(const wchar_t* fq_name)
 
 ID3D12Resource* CustomResourceDx12(const void* custom)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded || !custom) return nullptr;
     CustomResource* r = const_cast<CustomResource*>(static_cast<const CustomResource*>(custom));
     r->Substantiate(g_dev.GetPassThroughOrigDevice1(), (D3D11_BIND_FLAG)0, (D3D11_RESOURCE_MISC_FLAG)0);
@@ -237,7 +237,7 @@ bool GetBufferResource(const wchar_t* fq_name, BufferResourceInfo* out)
     if (!out) return false;
     *out = BufferResourceInfo{};
 
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded || !fq_name) return false;
     auto it = customResources.find(fq_name);
     if (it == customResources.end()) return false;
@@ -274,7 +274,7 @@ bool GetBufferResource(const wchar_t* fq_name, BufferResourceInfo* out)
 
 size_t BufferInitialData(const wchar_t* fq_name, void* out, size_t cap)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded || !fq_name || !out) return 0;
     auto it = customResources.find(fq_name);
     if (it == customResources.end() || !it->second.initial_data) return 0;
@@ -285,7 +285,7 @@ size_t BufferInitialData(const wchar_t* fq_name, void* out, size_t cap)
 
 bool SetBufferText(const wchar_t* fq_name, const char* text)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded || !fq_name || !text || !*text) return false;
     const auto it = customResources.find(fq_name);
     if (it == customResources.end()) return false;
@@ -320,13 +320,13 @@ int KeyOf(const wchar_t* name)
 
 float EngineTime()
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     return G->gTime;
 }
 
 void* AcquireBufferObject(const wchar_t* fq_name)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     BufferResourceInfo bi;
     if (!GetBufferResource(fq_name, &bi)) return nullptr; // substantiates only a buffer, as above
     auto it = customResources.find(fq_name);
@@ -347,7 +347,7 @@ void DeferTexture(CustomResource* r)
     if (!sink || !r || r->substantiated || r->resource || r->view) return;
     const std::wstring& fn = r->filename;
     if (fn.size() < 4 || _wcsicmp(fn.c_str() + fn.size() - 4, L".dds") != 0) return;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded || r->substantiated || r->resource || r->view) return;
     const auto& names = CustomResourceNameIndex();
     const auto n = names.find(r);
@@ -372,7 +372,7 @@ void DeferTexture(CustomResource* r)
 
 bool DeferredPending(CustomResource* r)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     return r && g_deferred_pending.count(r) != 0;
 }
 
@@ -380,7 +380,7 @@ ID3D12Resource* LoadedSelection(const void* custom, unsigned gen, bool* gone)
 {
     if (gone) *gone = true;
     if (!custom) return nullptr;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded || gen != g_generation) return nullptr;
     CustomResource* r = const_cast<CustomResource*>(static_cast<const CustomResource*>(custom));
     if (!r->resource) {
@@ -396,7 +396,7 @@ ID3D12Resource* LoadedSelection(const void* custom, unsigned gen, bool* gone)
 void LoadDeferredNow(CustomResource* r)
 {
     if (!r || r->resource || r->view) return;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     auto it = g_deferred_pending.find(r);
     if (it == g_deferred_pending.end()) return;
     const bool this_load = it->second == g_generation;
@@ -462,7 +462,7 @@ static CustomResource* WaitingForTexture(const DeferredTexture& t, unsigned gen)
 
 static bool ShareTexture(const DeferredTexture& t, unsigned gen, unsigned content)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     CustomResource* const r = WaitingForTexture(t, gen);
     if (!r || !MayShareTexture(*r, t.bind_flags, t.misc_flags)) return false;
     JoinSharedTexture(r, t, content);
@@ -473,7 +473,7 @@ static bool ShareTexture(const DeferredTexture& t, unsigned gen, unsigned conten
 
 static bool PublishTexture(const DeferredTexture& t, unsigned gen, unsigned content, ID3D11Resource* res)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     CustomResource* const r = WaitingForTexture(t, gen);
     if (!r) return false;
     if (content && MayShareTexture(*r, t.bind_flags, t.misc_flags)) {
@@ -490,7 +490,7 @@ static bool PublishTexture(const DeferredTexture& t, unsigned gen, unsigned cont
 
 static void TextureFailed(const DeferredTexture& t, unsigned gen)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     CustomResource* const r = WaitingForTexture(t, gen);
     if (!r) return;
     auto pending = g_deferred_pending.find(r);
@@ -552,7 +552,7 @@ static const std::vector<std::pair<const std::wstring*, CustomResource*>>& DdsRe
 
 static void LoadedTexturesWithPrefix(const std::wstring& prefix, std::vector<LoadedTexture>& out)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded) return;
     std::unordered_set<const SharedTexture*> told;
     const auto& names = CustomResourceNameIndex();
@@ -646,13 +646,13 @@ static bool ReplaceTexture(const wchar_t* fq_name, ID3D11Resource* was, ID3D11Re
 
 bool SwapTextureResource(const wchar_t* fq_name, ID3D11Resource* was, ID3D11Resource* fresh)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     return g_loaded && fq_name && was && fresh && ReplaceTexture(fq_name, was, fresh);
 }
 
 void ReleaseOldTextures(const std::unordered_map<ID3D11Resource*, ID3D11Resource*>& old_to_new)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded || old_to_new.empty()) return;
     for (auto& kv : customResources) {
         CustomResource& r = kv.second;
@@ -686,7 +686,7 @@ void ReleaseOldTextures(const std::unordered_map<ID3D11Resource*, ID3D11Resource
 std::unordered_set<ID3D11Resource*> HeldByRef(const std::vector<std::pair<std::wstring, ID3D11Resource*>>& textures)
 {
     std::unordered_set<ID3D11Resource*> held;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded || textures.empty()) return held;
     std::unordered_map<ID3D11Resource*, const CustomResource*> own_of;
     for (const auto& [fq, res] : textures) {
@@ -704,13 +704,13 @@ std::unordered_set<ID3D11Resource*> HeldByRef(const std::vector<std::pair<std::w
 
 bool EvictTexture(const wchar_t* fq_name, ID3D11Resource* was)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     return g_loaded && fq_name && was && ReplaceTexture(fq_name, was, nullptr);
 }
 
 size_t EvictBuffers(const std::vector<std::wstring>& fq_names)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded) return 0;
     std::unordered_map<ID3D11Resource*, ID3D11Resource*> old_to_none;
     for (const std::wstring& fq : fq_names) {
@@ -741,7 +741,7 @@ void ForEachCustomResource(void (*cb)(const wchar_t*, const wchar_t*, int, bool,
     bool (*want)(ID3D12Resource*, void*), unsigned part, unsigned parts)
 {
     if (!g_loaded || !cb) return;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     const auto tell = [&](auto& kv) {
         MigotoPort::WrapResource* wr = MigotoPort::AsWrapResource(kv.second.resource);
         ID3D12Resource* dx12 = wr ? wr->dx12 : nullptr;

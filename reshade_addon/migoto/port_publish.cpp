@@ -200,7 +200,7 @@ bool SetViaTarget(ResourceCopyTarget& tgt, ID3D11Resource* res, ID3D11View* view
 void PushGameVertexBuffer(unsigned slot, ID3D12Resource* res, unsigned long long gpu_va, unsigned dx11_byte_width,
     unsigned stride, unsigned offset)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded) return;
     if (slot >= (unsigned)MigotoPort::kMaxVB) return;
 
@@ -245,7 +245,7 @@ void PushGameVertexBuffer(unsigned slot, ID3D12Resource* res, unsigned long long
 void PushGameIndexBuffer(ID3D12Resource* res, unsigned long long gpu_va_base, unsigned dx11_byte_width,
     unsigned index_bytes, unsigned offset)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded) return;
     MigotoPort::PipeState& st = MigotoPort::State();
     static MigotoPort::WrapBuffer* w = nullptr;
@@ -276,14 +276,14 @@ void PushGameIndexBuffer(ID3D12Resource* res, unsigned long long gpu_va_base, un
 
 bool PipeStateVbBound(unsigned slot)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded || slot >= (unsigned)MigotoPort::kMaxVB) return false;
     return MigotoPort::State().vb[slot] != nullptr;
 }
 
 bool PipeStateCbBound(char stage, unsigned slot)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded || slot >= (unsigned)MigotoPort::kMaxCB) return false;
     const int si = MigotoPort::StageIndex(stage);
     if (si < 0) return false;
@@ -293,7 +293,7 @@ bool PipeStateCbBound(char stage, unsigned slot)
 void PushGameConstantBufferRecord(
     char stage, unsigned slot, ID3D12Resource* res, unsigned long long gpu_va, unsigned dx11_byte_width)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded || slot >= (unsigned)MigotoPort::kMaxCB) return;
     const int si = MigotoPort::StageIndex(stage);
     if (si < 0) return;
@@ -322,7 +322,7 @@ void PushGameConstantBufferRecord(
 void PushGameConstantBuffer(char stage, unsigned slot, ID3D12Resource* res, unsigned long long gpu_va,
     unsigned dx11_byte_width, unsigned copy, bool exact_width, bool one_object)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded) return;
 
     const int si = MigotoPort::StageIndex(stage);
@@ -507,7 +507,7 @@ SlotWrappers<MigotoPort::WrapUAV> g_gameuav_view;
 
 int PushGameComputeUav(unsigned slot, ID3D12Resource* res, unsigned byte_width, unsigned long long gpu_va)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded) return kPushUavNotLoaded;
     if (slot >= (unsigned)MigotoPort::kMaxUAV) return kPushUavBadSlot;
     if (res && !(res->GetDesc().Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)) return kPushUavNotUavResource;
@@ -597,7 +597,7 @@ ID3D11ShaderResourceView* PublishedTextureView(int si, unsigned slot)
 
 int PushGameTexture(char stage, unsigned slot, ID3D12Resource* res, unsigned content_hash, unsigned view_format)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded) return kPushTexNotLoaded;
 
     const int si = MigotoPort::StageIndex(stage);
@@ -672,7 +672,7 @@ ID3D11ShaderResourceView* BoundShaderResource(char stage, unsigned slot)
 
 int PushGameBufferSrv(char stage, unsigned slot, ID3D12Resource* res, unsigned long long gpu_va, unsigned byte_width)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded) return kPushTexNotLoaded;
     const int si = MigotoPort::StageIndex(stage);
     if (si < 0 || slot >= (unsigned)MigotoPort::kMaxSRV) return kPushTexBadSlot;
@@ -725,7 +725,7 @@ struct ComputeBindsAside::Binds {
 ComputeBindsAside::ComputeBindsAside()
     : binds_(std::make_unique<Binds>())
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded) return;
     if (!MigotoPort::PublishingForRead()) EndSlotCacheScope(&g_ctx);
     MigotoPort::PipeState& st = MigotoPort::State();
@@ -751,7 +751,7 @@ ComputeBindsAside::ComputeBindsAside()
 
 ComputeBindsAside::~ComputeBindsAside()
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (binds_->srv.empty()) return;
     if (!MigotoPort::PublishingForRead()) EndSlotCacheScope(&g_ctx);
     MigotoPort::PipeState& st = MigotoPort::State();
@@ -793,7 +793,7 @@ unsigned CallNumber()
 
 void SetTextureDHash(TextureDHashFn fn, TextureDHashMipsFn mips)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     g_texture_dhash = fn;
     g_texture_dhash_mips = mips;
 }
@@ -821,7 +821,7 @@ bool TextureDHash(ID3D12Resource* res, unsigned mip, unsigned view_format, uint6
 
 void UnpushGameTexture(char stage, unsigned slot)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded) return;
     const int si = MigotoPort::StageIndex(stage);
     if (si < 0 || slot >= (unsigned)MigotoPort::kMaxSRV) return;
@@ -843,7 +843,7 @@ void UnpushGameTexture(char stage, unsigned slot)
 
 void PushGameDepthTarget(ID3D12Resource* res)
 {
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded) return;
 
     static MigotoPort::WrapTexture2D* w = nullptr;
@@ -873,7 +873,7 @@ void PushGameDepthTarget(ID3D12Resource* res)
 void PushGameRenderTarget(unsigned slot, ID3D12Resource* res)
 {
     if (slot >= 8) return;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    std::lock_guard<EngineMutex> engine_lk(EngineLock());
     if (!g_loaded) return;
 
     static MigotoPort::WrapTexture2D* w[8] = {};

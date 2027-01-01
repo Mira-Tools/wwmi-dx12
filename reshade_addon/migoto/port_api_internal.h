@@ -1,5 +1,6 @@
 #pragma once
 #include "port_api.h"
+#include "../core/engine_mutex.h"
 #include <DirectXMath.h>
 #include <mutex>
 #include <string>
@@ -21,7 +22,7 @@ extern bool g_loaded;
 extern unsigned g_generation; // bumped on every (re)load
 
 // Their engine assumes the immediate context's single thread; every call in holds this.
-std::recursive_mutex& EngineLock();
+EngineMutex& EngineLock();
 
 // InitIniParams is called on our [Present] command list, including from inside their ReloadConfig.
 void RunConstants();
