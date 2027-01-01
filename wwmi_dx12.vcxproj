@@ -168,6 +168,7 @@ exit /b 0</Command>
     <ClCompile Include="reshade_addon\textures\tex_defer.cpp" />
     <ClCompile Include="reshade_addon\textures\tex_replace.cpp" />
     <ClCompile Include="reshade_addon\textures\tex_encode.cpp" />
+    <ClCompile Include="reshade_addon\textures\tex_mips.cpp" />
     <ClCompile Include="reshade_addon\textures\tex_budget.cpp" />
     <ClCompile Include="reshade_addon\textures\tex_gc.cpp" />
     <ClCompile Include="reshade_addon\instrumentation\vram_meter.cpp" />
@@ -289,10 +290,12 @@ exit /b 0</Command>
     <WwmiShader Include="$(WwmiRoot)reshade_addon\shaders\BufCopy.hlsl" />
     <WwmiShader Include="$(WwmiRoot)reshade_addon\shaders\Bc7Half.hlsl" />
     <WwmiShader Include="$(WwmiRoot)reshade_addon\shaders\VideoMips.hlsl" />
+    <WwmiShader Include="$(WwmiRoot)reshade_addon\shaders\TexMips.hlsl" />
+    <WwmiShader Include="$(WwmiRoot)reshade_addon\shaders\TexMipsBc.hlsl" />
     <WwmiShader Include="$(WwmiRoot)shaders_src\IbVbHash.hlsl" />
   </ItemGroup>
   <Target Name="WwmiShaders" BeforeTargets="ClCompile"
-          Inputs="@(WwmiShader);$(MSBuildProjectFullPath)"
+          Inputs="@(WwmiShader);$(MSBuildProjectFullPath);$(WwmiRoot)reshade_addon\shaders\TexMips.hlsl"
           Outputs="@(WwmiShader->'$(WwmiRoot)shaders_cso\%(Filename).cso')">
     <MakeDir Directories="$(WwmiRoot)shaders_cso" />
     <Exec Command="&quot;$(WindowsSdkDir)bin\$(TargetPlatformVersion)\x64\dxc.exe&quot; -nologo -T cs_6_0 -E main -O3 -Zpc -Fo &quot;$(WwmiRoot)shaders_cso\%(WwmiShader.Filename).cso&quot; &quot;%(WwmiShader.FullPath)&quot;" />

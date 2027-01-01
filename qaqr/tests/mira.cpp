@@ -67,6 +67,8 @@ void Gpu::Submit()
     queue->ExecuteCommandLists(1, lists);
     REQUIRE(SUCCEEDED(queue->Signal(fence.Get(), ++value)));
     REQUIRE(SUCCEEDED(fence->SetEventOnCompletion(value, event)) && WaitForSingleObject(event, 20000) == WAIT_OBJECT_0);
+    if (const HRESULT why = device->GetDeviceRemovedReason(); FAILED(why)) // 887A0005 and the like, or out of memory
+        printf("  the device is gone: %08lx\n", (unsigned long)why);
     REQUIRE(SUCCEEDED(device->GetDeviceRemovedReason()));
     for (UINT64 i = 0; complaints && i < complaints->GetNumStoredMessages(); ++i) {
         SIZE_T bytes = 0;
@@ -239,6 +241,7 @@ void TestControl();
 void TestMatch();
 void TestScripts();
 void TestTextures();
+void TestMips(bool hardware);
 void TestCamera(bool hardware);
 void TestStage();
 void TestDance(bool hardware);
@@ -256,6 +259,8 @@ int main(int argc, char** argv)
         TestScripts();
     else if (part == "textures")
         TestTextures();
+    else if (part == "mips")
+        TestMips(argc > 2);
     else if (part == "camera")
         TestCamera(argc > 2);
     else if (part == "stage")
@@ -265,7 +270,7 @@ int main(int argc, char** argv)
     else if (part == "media")
         TestMedia(argc > 2);
     else
-        return puts("mira.exe control | scripts | textures | match | camera [hardware] | stage | dance [hardware] | media [hardware]"), 2;
+        return puts("mira.exe control | scripts | textures | mips [hardware] | match | camera [hardware] | stage | dance [hardware] | media [hardware]"), 2;
     printf("%.*s: %s\n", (int)part.size(), part.data(), failures ? "FAILED" : "passed");
     fflush(stdout);
     // Worker threads and engine statics of a program that was never meant to end here.

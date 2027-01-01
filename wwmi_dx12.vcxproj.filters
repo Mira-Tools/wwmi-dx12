@@ -325,6 +325,9 @@
     <ClCompile Include="reshade_addon\textures\tex_encode.cpp">
       <Filter>textures</Filter>
     </ClCompile>
+    <ClCompile Include="reshade_addon\textures\tex_mips.cpp">
+      <Filter>textures</Filter>
+    </ClCompile>
     <ClCompile Include="reshade_addon\textures\tex_budget.cpp">
       <Filter>textures</Filter>
     </ClCompile>

@@ -15,6 +15,8 @@
     <WwmiPackageFile Include="$(WwmiRoot)shaders_cso\BufCopy.cso" To="wwmi_dx12\BufCopy.cso" />
     <WwmiPackageFile Include="$(WwmiRoot)shaders_cso\Bc7Half.cso" To="wwmi_dx12\Bc7Half.cso" />
     <WwmiPackageFile Include="$(WwmiRoot)shaders_cso\VideoMips.cso" To="wwmi_dx12\VideoMips.cso" />
+    <WwmiPackageFile Include="$(WwmiRoot)shaders_cso\TexMips.cso" To="wwmi_dx12\TexMips.cso" />
+    <WwmiPackageFile Include="$(WwmiRoot)shaders_cso\TexMipsBc.cso" To="wwmi_dx12\TexMipsBc.cso" />
     <WwmiPackageFile Include="$(WwmiRoot)package\wwmi_dx12_seed.lodcache" To="wwmi_dx12\texture_matches\lods.lodcache" />
     <WwmiPackageFile Include="$(WwmiRoot)package\wwmi_dx12_seed.texlook" To="wwmi_dx12\texture_matches\looks.texlook" />
     <WwmiPackageFile Include="$(WwmiRoot)LICENSE" To="wwmi_dx12\LICENSE" />
