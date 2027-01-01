@@ -1,10 +1,12 @@
 #pragma once
 #include <reshade.hpp> // the pipeline_layout_param the walkers below take
 #include <d3d12.h>
+#include <atomic>
 #include <mutex>
 #include <unordered_map>
 #include <vector>
 #include <cstdint>
+#include "../core/handle_table.h"
 #include "target_class.h" // RegisterFileWidth / TargetClass -- LayoutRegMap's array widths
 #include "../instrumentation/diag_gate.h" // g_frame_id -- TableStartOf's memo
 
@@ -132,42 +134,54 @@ public:
     bool CsCbvRootsOf(uint64_t layout, CsCbvRoots* out);
     // How many descriptors of each table parameter a texture scan may read: the declared count, within bounds.
     void TexScanLens(uint64_t layout, uint32_t (&out)[64]);
-    // f(const std::vector<LayoutTableParam>&) under the lock; false when the layout has no table record.
+    // f(const std::vector<LayoutTableParam>&); false when the layout has no table record.
     template <class F> bool WithTables(uint64_t layout, F f)
     {
-        std::lock_guard l(tables_mutex_);
-        auto it = tables_.find(layout);
-        if (it == tables_.end()) return false;
-        f(it->second);
+        const Layout* const l = Find(layout);
+        if (!l || l->tables.empty()) return false;
+        f(l->tables);
         return true;
     }
-    // f(const LayoutRegMap&) under the lock; false when the layout has no register map.
+    // f(const LayoutRegMap&); false when the layout has no register map.
     template <class F> bool WithRegMap(uint64_t layout, F f)
     {
-        std::lock_guard l(regmap_mutex_);
-        auto it = regmap_.find(layout);
-        if (it == regmap_.end() || !it->second.built) return false;
-        f(it->second);
+        const Layout* const l = Find(layout);
+        if (!l) return false;
+        f(l->map);
         return true;
     }
 
 private:
-    static int RootOf(const std::unordered_map<uint64_t, int>& m, uint64_t layout); // under mutex_
+    // One root signature, read by every recording thread without a lock: built whole, then published, and never
+    // changed or freed after (a reader may still be in it; a game makes a few hundred in a session).
+    struct Layout {
+        int b4 = -1; // root CBV b4 -- the CURRENT skeleton
+        int b3 = -1; // ...and the previous one
+        int b2 = -1; // root CBV b2 -- the drawn object's own: one address per copy
+        int b0cs = -1; // ...the compute-visible b0
+        int u0cs = -1; // compute UAV u0 as a ROOT param
+        bool has_cs_cbvs = false;
+        CsCbvRoots cs_cbvs{}; // b0..b15, compute
+        bool has_u0_table = false;
+        U0CsTable u0_table{};
+        std::vector<LayoutTableParam> tables;
+        uint32_t scan[64];
+        LayoutRegMap map;
+    };
+    struct Slot {
+        std::atomic<const Layout*> now{ nullptr };
+        int dead_b4 = kNoDead; // under mutex_: a destroyed layout's b4 root, for the recycle report
+        static constexpr int kNoDead = -2;
+    };
+    const Layout* Find(uint64_t layout) const
+    {
+        const Slot* const s = slots_.Find(layout);
+        return s ? s->now.load(std::memory_order_acquire) : nullptr;
+    }
 
-    std::mutex mutex_; // guards the root maps below
-    std::unordered_map<uint64_t, int> b4_root_; // CBV b4 -- the CURRENT skeleton
-    std::unordered_map<uint64_t, int> b3_root_; // ...and the previous one
-    std::unordered_map<uint64_t, int> b2_root_; // CBV b2 -- the drawn object's own: one address per copy
-    std::unordered_map<uint64_t, int> b0cs_root_; // ...the compute-visible one
-    std::unordered_map<uint64_t, CsCbvRoots> cs_cbv_roots_; // b0..b15, compute
-    std::unordered_map<uint64_t, int> u0cs_root_; // compute UAV u0 as a ROOT param
-    std::unordered_map<uint64_t, U0CsTable> u0cs_table_;
-    std::unordered_map<uint64_t, int> dead_; // a destroyed layout's b4 root, for the recycle report
+    HandleTable<Slot> slots_;
+    std::mutex mutex_; // guards the writers' own records
     uint32_t recycled_ = 0;
-    std::mutex tables_mutex_;
-    std::unordered_map<uint64_t, std::vector<LayoutTableParam>> tables_;
-    std::mutex regmap_mutex_;
-    std::unordered_map<uint64_t, LayoutRegMap> regmap_;
 };
 extern LayoutRegistry g_layouts;
 

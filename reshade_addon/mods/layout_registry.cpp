@@ -142,125 +142,88 @@ static bool FindCsUavTable(uint32_t count, const pipeline_layout_param* params, 
     return false;
 }
 
-int LayoutRegistry::RootOf(const std::unordered_map<uint64_t, int>& m, uint64_t layout)
-{
-    auto it = m.find(layout);
-    return it == m.end() ? -1 : it->second;
-}
-
 void LayoutRegistry::BoneRoots(uint64_t layout, int* b4, int* b3)
 {
-    std::lock_guard l(mutex_);
-    auto a = b4_root_.find(layout);
-    if (a != b4_root_.end()) *b4 = a->second;
-    auto b = b3_root_.find(layout);
-    if (b != b3_root_.end()) *b3 = b->second;
+    const Layout* const l = Find(layout);
+    if (!l || l->b4 < 0) return;
+    *b4 = l->b4;
+    *b3 = l->b3;
 }
 
 int LayoutRegistry::ObjectCbRoot(uint64_t layout)
 {
-    std::lock_guard l(mutex_);
-    return RootOf(b2_root_, layout);
+    const Layout* const l = Find(layout);
+    return l && l->b4 >= 0 ? l->b2 : -1;
 }
 
 int LayoutRegistry::CsCb0Root(uint64_t layout)
 {
-    std::lock_guard l(mutex_);
-    return RootOf(b0cs_root_, layout);
+    const Layout* const l = Find(layout);
+    return l ? l->b0cs : -1;
 }
 
 int LayoutRegistry::CsU0Root(uint64_t layout)
 {
-    std::lock_guard l(mutex_);
-    return RootOf(u0cs_root_, layout);
+    const Layout* const l = Find(layout);
+    return l ? l->u0cs : -1;
 }
 
 bool LayoutRegistry::U0Table(uint64_t layout, U0CsTable* out)
 {
-    std::lock_guard l(mutex_);
-    auto it = u0cs_table_.find(layout);
-    if (it == u0cs_table_.end()) return false;
-    *out = it->second;
+    const Layout* const l = Find(layout);
+    if (!l || !l->has_u0_table) return false;
+    *out = l->u0_table;
     return true;
 }
 
 bool LayoutRegistry::CsCbvRootsOf(uint64_t layout, CsCbvRoots* out)
 {
-    std::lock_guard l(mutex_);
-    auto it = cs_cbv_roots_.find(layout);
-    if (it == cs_cbv_roots_.end()) return false;
-    *out = it->second;
+    const Layout* const l = Find(layout);
+    if (!l || !l->has_cs_cbvs) return false;
+    *out = l->cs_cbvs;
     return true;
 }
 
 void LayoutRegistry::TexScanLens(uint64_t layout, uint32_t (&out)[64])
 {
-    for (uint32_t& n : out) n = kTexScanMin;
-    if (!layout) return;
-    std::lock_guard l(tables_mutex_);
-    auto it = tables_.find(layout);
-    if (it == tables_.end()) return;
-    for (const auto& t : it->second) {
-        if (t.param >= 64 || !t.is_srv) continue;
-        if (t.count == 0)
-            out[t.param] = kTexScanMax;
-        else if (t.count > kTexScanMin)
-            out[t.param] = t.count < kTexScanMax ? t.count : kTexScanMax;
-    }
+    if (const Layout* const l = Find(layout))
+        std::copy(std::begin(l->scan), std::end(l->scan), out);
+    else
+        std::fill(std::begin(out), std::end(out), kTexScanMin);
 }
 
 void LayoutRegistry::Register(uint32_t count, const pipeline_layout_param* params, uint64_t layout)
 {
-    int b4 = FindVsCbvRoot(count, params, 4); // current skeleton  (vs-cb4)
-    int b3 = FindVsCbvRoot(count, params, 3); // previous skeleton (vs-cb3)
-    int b2 = FindVsCbvRoot(count, params, 2); // the drawn object  (vs-cb2)
+    if (!layout) return;
+    auto* const made = new Layout;
+    Layout& lay = *made;
+    lay.b4 = FindVsCbvRoot(count, params, 4); // current skeleton  (vs-cb4)
+    lay.b3 = FindVsCbvRoot(count, params, 3); // previous skeleton (vs-cb3)
+    lay.b2 = FindVsCbvRoot(count, params, 2); // the drawn object  (vs-cb2)
+    const int b4 = lay.b4;
     if (b4 >= 0) {
         std::lock_guard l(mutex_);
-        auto prev = b4_root_.find(layout);
-        if (prev != b4_root_.end() && prev->second != b4)
+        const Layout* const prev = Find(layout);
+        if (prev && prev->b4 >= 0 && prev->b4 != b4)
             logger::write("LAYOUT RECYCLE(live) handle=%llx b4root %d -> %d (destroy was missed)",
-                (unsigned long long)layout, prev->second, b4);
-        auto dead = dead_.find(layout);
-        if (dead != dead_.end()) {
+                (unsigned long long)layout, prev->b4, b4);
+        Slot* const slot = slots_.Get(layout);
+        if (slot->dead_b4 != Slot::kNoDead) {
             ++recycled_;
-            if (dead->second != b4)
+            if (slot->dead_b4 != b4)
                 logger::write("LAYOUT RECYCLE handle=%llx b4root %d -> %d  (recycles so far=%u)",
-                    (unsigned long long)layout, dead->second, b4, recycled_);
-            dead_.erase(dead);
-        }
-        b4_root_[layout] = b4;
-        b3_root_[layout] = b3;
-        b2_root_[layout] = b2;
-    }
-    int b0cs = FindCsCbvRoot(count, params, 0); // shapekey Loader/Multiplier read cb0 @ b0 (compute-visible)
-    if (b0cs >= 0) {
-        std::lock_guard l(mutex_);
-        b0cs_root_[layout] = b0cs;
-    }
-    {
-        CsCbvRoots r;
-        bool any = false;
-        for (int reg = 0; reg < 16; ++reg) {
-            r.reg[reg] = FindCsCbvRoot(count, params, reg);
-            if (r.reg[reg] >= 0) any = true;
-        }
-        if (any) {
-            std::lock_guard l(mutex_);
-            cs_cbv_roots_[layout] = r;
+                    (unsigned long long)layout, slot->dead_b4, b4, recycled_);
+            slot->dead_b4 = Slot::kNoDead;
         }
     }
-    int u0cs = FindCsUavRoot(count, params, 0); // shapekey offsets buffer @ u0 -- the checktextureoverride target
-    if (u0cs >= 0) {
-        std::lock_guard l(mutex_);
-        u0cs_root_[layout] = u0cs;
+    lay.b0cs = FindCsCbvRoot(count, params, 0); // shapekey Loader/Multiplier read cb0 @ b0 (compute-visible)
+    for (int reg = 0; reg < 16; ++reg) {
+        lay.cs_cbvs.reg[reg] = FindCsCbvRoot(count, params, reg);
+        if (lay.cs_cbvs.reg[reg] >= 0) lay.has_cs_cbvs = true;
     }
-    {
-        U0CsTable u0t{}; // ...and the table form, which is how it is actually bound
-        if (FindCsUavTable(count, params, 0, &u0t)) {
-            std::lock_guard l(mutex_);
-            u0cs_table_[layout] = u0t;
-        }
-    }
+    lay.u0cs = FindCsUavRoot(count, params, 0); // shapekey offsets buffer @ u0 -- the checktextureoverride target
+    // ...and the table form, which is how it is actually bound
+    lay.has_u0_table = FindCsUavTable(count, params, 0, &lay.u0_table);
     {
         struct CsUavTables {
             U0CsTable t[8];
@@ -286,7 +249,7 @@ void LayoutRegistry::Register(uint32_t count, const pipeline_layout_param* param
     }
 
     {
-        std::vector<LayoutTableParam> tbls;
+        std::vector<LayoutTableParam>& tbls = lay.tables;
         for (uint32_t i = 0; i < count && i < 64; ++i) {
             const auto& p = params[i];
             if (LayoutParamIsRootDescriptor(p)) continue;
@@ -313,14 +276,18 @@ void LayoutRegistry::Register(uint32_t count, const pipeline_layout_param* param
             }
             tbls.push_back({ (uint8_t)i, kind, is_srv, unbounded ? 0u : tcount, (uint32_t)r0.dx_register_index });
         }
-        if (!tbls.empty()) {
-            std::lock_guard l(tables_mutex_);
-            tables_[layout] = std::move(tbls);
+        for (uint32_t& n : lay.scan) n = kTexScanMin;
+        for (const auto& t : tbls) {
+            if (t.param >= 64 || !t.is_srv) continue;
+            if (t.count == 0)
+                lay.scan[t.param] = kTexScanMax;
+            else if (t.count > kTexScanMin)
+                lay.scan[t.param] = t.count < kTexScanMax ? t.count : kTexScanMax;
         }
     }
 
     {
-        LayoutRegMap m;
+        LayoutRegMap& m = lay.map;
         for (uint32_t i = 0; i < count && i < 64; ++i) {
             const auto& p = params[i];
 
@@ -388,39 +355,21 @@ void LayoutRegistry::Register(uint32_t count, const pipeline_layout_param* param
                 }
             }
         }
-        m.built = true;
-        {
-            std::lock_guard l(regmap_mutex_);
-            regmap_[layout] = m;
-        }
     }
 
     {
-        RegBind rb4{};
-        RegBind rb3{};
-        RegBind rb2{};
-        {
-            std::lock_guard l(regmap_mutex_);
-            auto it = regmap_.find(layout);
-            if (it != regmap_.end()) {
-                rb4 = it->second.b_gfx[4];
-                rb3 = it->second.b_gfx[3];
-                rb2 = it->second.b_gfx[2];
-            }
-        }
+        const RegBind rb4 = lay.map.b_gfx[4];
+        const RegBind rb3 = lay.map.b_gfx[3];
+        const RegBind rb2 = lay.map.b_gfx[2];
         const bool have4 = (rb4.param != 0xFF);
         const bool tbl4 = have4 && rb4.is_table;
         if (b4 < 0 && have4) {
             static std::atomic<int> s_n{ 0 };
             const int n = s_n.fetch_add(1);
             if (!tbl4) {
-                std::lock_guard l(mutex_);
-                b4_root_[layout] = (int)rb4.param;
-                if (rb3.param != 0xFF && !rb3.is_table)
-                    b3_root_[layout] = (int)rb3.param;
-                else
-                    b3_root_[layout] = -1;
-                b2_root_[layout] = (rb2.param != 0xFF && !rb2.is_table) ? (int)rb2.param : -1;
+                lay.b4 = (int)rb4.param;
+                lay.b3 = rb3.param != 0xFF && !rb3.is_table ? (int)rb3.param : -1;
+                lay.b2 = rb2.param != 0xFF && !rb2.is_table ? (int)rb2.param : -1;
                 if (n < 12)
                     logger::write("B4MAP #%d layout=%llx FindVsCbvRoot=-1 but regmap b_gfx[4]=param %u "
                                   "(root descriptor) -- adopting it; b3=%d%s",
@@ -442,6 +391,11 @@ void LayoutRegistry::Register(uint32_t count, const pipeline_layout_param* param
                               "skinned-character one, or the skinning CB is no longer at b4.",
                     m2, (unsigned long long)layout, count);
         }
+    }
+
+    {
+        std::lock_guard l(mutex_);
+        slots_.Get(layout)->now.store(made, std::memory_order_release);
     }
 
     {
@@ -505,26 +459,11 @@ void LayoutRegistry::Register(uint32_t count, const pipeline_layout_param* param
 
 void LayoutRegistry::Forget(uint64_t layout)
 {
-    {
-        std::lock_guard l(mutex_);
-        auto it = b4_root_.find(layout);
-        if (it != b4_root_.end()) dead_[layout] = it->second;
-        b4_root_.erase(layout);
-        b3_root_.erase(layout);
-        b2_root_.erase(layout);
-        b0cs_root_.erase(layout);
-        cs_cbv_roots_.erase(layout);
-        u0cs_root_.erase(layout);
-        u0cs_table_.erase(layout);
-    }
-    {
-        std::lock_guard l(tables_mutex_);
-        tables_.erase(layout);
-    }
-    {
-        std::lock_guard l(regmap_mutex_);
-        regmap_.erase(layout);
-    }
+    std::lock_guard l(mutex_);
+    Slot* const slot = slots_.Find(layout);
+    if (!slot) return;
+    if (const Layout* const was = slot->now.exchange(nullptr, std::memory_order_acq_rel); was && was->b4 >= 0)
+        slot->dead_b4 = was->b4;
 }
 
 void on_init_pipeline_layout(device*, uint32_t count, const pipeline_layout_param* params, pipeline_layout layout)
