@@ -553,13 +553,14 @@ extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon_module, HMODULE)
     ::logger::write(
         "Config: decensor=%d hide_uid=%d hide_char_outlines=%d outline_width=%d hud_key=%d rt_textures=%d "
         "tex_max_size=%d lod_resemblance=%d lod_cache=%d seed_retractions=%d "
-        "buffers_in_vram=%d tex_share=%d tex_mod_budget=%s tex_distance=%d shapekey_game_batches=%d texture_filters=%d "
+        "buffers_in_vram=%d tex_share=%d tex_mod_budget=%s tex_distance=%d tex_mips=%d shapekey_game_batches=%d texture_filters=%d "
         "workers_low_priority=%d shader_regex=%d char_lights=%d",
         (int)g_settings.decensor, (int)g_settings.hide_uid, (int)g_settings.hide_char_outlines,
         g_settings.char_outline_width, g_settings.hud_key, (int)g_settings.rt_textures, g_settings.tex_max_size,
         (int)g_settings.texlod_resemblance, (int)g_settings.texlod_cache, (int)g_settings.seed_retractions,
         (int)MigotoPort::g_buffers_in_vram, (int)MigotoPort::g_share_textures,
-        TexBudgetName(g_settings.tex_mod_budget), (int)g_settings.tex_distance, (int)g_sk_toggles.game_batches,
+        TexBudgetName(g_settings.tex_mod_budget), (int)g_settings.tex_distance, (int)g_settings.tex_mips,
+        (int)g_sk_toggles.game_batches,
         (int)g_tex_toggles.dhash_filters, (int)g_settings.workers_low_priority, (int)g_settings.shader_regex,
         (int)g_settings.char_lights);
     g_tex_defer.Start();

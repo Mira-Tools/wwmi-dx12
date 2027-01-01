@@ -2,6 +2,7 @@
 #include "../migoto/port_api.h" // LoadedTexture
 #include "../hooks/stamp_ledger.h" // StampTally
 #include "tex_encode.h" // TexEncoder::Stream
+#include "tex_mips.h" // TexMips::Work
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -24,12 +25,20 @@ public:
         Full, // ... the half-size ones at full size again
         Sized // the textures a client ordered, each at the size it asked for
     };
+    enum class Mips : uint8_t {
+        No,
+        OfThis, // the levels its file does not have are made from the texture on the card, `shift` of them left out
+        OfFile, // ... from the file, which is loaded for it
+        Kept // made before: its own from `shift` on, `levels` of them, are copied
+    };
     struct Order {
         PortApi::LoadedTexture was; // its reference moves in; was.load.maxsize is what the loader gets
         unsigned shift; // > 0: re-encoded from it on the graphics card, this many levels down, instead
         uint64_t bytes; // the new one's
         bool evict = false; // none instead: the [Resource] lets go of it (Swapped hears nullptr)
         bool from_file = false; // shift counts from the file, read and re-encoded a band at a time
+        Mips mips = Mips::No;
+        unsigned levels = 0;
     };
     class Client {
     public:
@@ -37,6 +46,8 @@ public:
         virtual void Swapped(const std::wstring& fq_name, ID3D12Resource* now) = 0;
         virtual void Kept(const std::wstring& fq_name) = 0; // its re-encode refused: the texture was not at rest
         virtual void Held(const std::wstring& fq_name) = 0; // not let go: another [Resource] holds it by `= ref`
+        // It keeps its one level: the others came out poor, or could not be made.
+        virtual void NoMips(const PortApi::LoadedTexture& t, bool poor) = 0;
         virtual void Ended() = 0;
 
     protected:
@@ -44,6 +55,7 @@ public:
     };
     void SetClient(Client* c) { client_ = c; }
     bool Start(std::vector<Order>& orders); // a Sized pass; false, orders untouched, while another runs
+    void DropMips() { drop_mips_ = true; } // present thread: what this pass still has to make levels for stays as it is
     void Request(Pass p) { request_.store(p, std::memory_order_release); }
     void SetStress(bool on) { stress_.store(on, std::memory_order_release); }
     bool Stress() const { return stress_.load(std::memory_order_acquire); }
@@ -66,6 +78,8 @@ private:
         uint64_t bytes;
         unsigned shift = 0; // as the Order's
         bool from_file = false; // as the Order's
+        Mips mips = Mips::No; // ... and these
+        unsigned levels = 0;
     };
     struct Loaded {
         Job job;
@@ -74,6 +88,9 @@ private:
         uint64_t enc = 0; // re-encoded: the encoder's fence value it waits for
         std::shared_ptr<TexEncoder::Stream> stream; // from_file: read and re-encoded band by band
         const char* why = nullptr; // from_file: why it was not read or not finished
+        ID3D11Resource* base = nullptr; // Mips::OfFile: what was loaded, a reference held; `fresh` gets its levels
+        std::shared_ptr<TexMips::Work> work; // Mips::OfThis, OfFile
+        unsigned busy = 0; // frames in which its source was in use
     };
     struct PassTally {
         Pass pass = Pass::None;
@@ -87,6 +104,9 @@ private:
         unsigned banded = 0; // ... of them from their files
         unsigned in_use = 0; // not re-encoded: the game had it in another state
         unsigned evicted = 0;
+        unsigned mipped = 0; // its levels made
+        unsigned kept = 0; // lowered to levels it had
+        unsigned poor = 0;
         uint64_t bytes = 0;
         StampTally slots;
         std::chrono::steady_clock::time_point t0;
@@ -109,6 +129,10 @@ private:
     void StartPass(Pass p);
     void Queue(std::vector<Job>& jobs);
     void SubmitEncodes(ID3D12CommandQueue* queue);
+    void SubmitCopies(ID3D12CommandQueue* queue);
+    void StartMips(Loaded& x, std::vector<Loaded>& ready);
+    void EndMips(unsigned gen, std::vector<Loaded>& ready);
+    ID3D12Resource* EmptyLike(const Job& j, const D3D12_RESOURCE_DESC& rd, unsigned levels, ID3D11Resource** out);
     void StartStream(Loaded& x, std::vector<Loaded>& ready);
     void EndStreams(unsigned gen);
     void Evict();
@@ -132,6 +156,9 @@ private:
     std::vector<Loaded> streaming_; // from_file, its bands being read and re-encoded
     std::vector<Loaded> encoding_; // submitted to the encoder
     std::vector<Job> evicts_; // to let go of
+    std::vector<Job> copies_; // Mips::Kept, not yet submitted
+    std::vector<Loaded> mipping_; // its levels being made
+    bool drop_mips_ = false;
     std::unordered_map<ID3D12Resource*, uint32_t> replaced_; // swapped out, not yet dead: -> the frame of the swap
     RetireWatch watch_;
     std::vector<QuarantinedSrv> quarantine_;

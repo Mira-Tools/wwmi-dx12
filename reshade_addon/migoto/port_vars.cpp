@@ -575,6 +575,8 @@ static void LoadedTexturesWithPrefix(const std::wstring& prefix, std::vector<Loa
                 if (std::ranges::find(t.namespaces, ns) == t.namespaces.end()) t.namespaces.push_back(std::move(ns));
             }
         }
+        t.whole = HoldsItsFile(r, t.load.bind_flags, t.load.misc_flags);
+        if (with) t.content = with->content;
         r.resource->AddRef();
         out.push_back(std::move(t));
     }
@@ -591,12 +593,13 @@ void LoadedTexturesAll(std::vector<LoadedTexture>& out)
     LoadedTexturesWithPrefix(L"resource\\", out);
 }
 
-ID3D11Resource* CreateEmptyTexture(const DeferredTexture& like, unsigned width, unsigned height, DXGI_FORMAT format)
+ID3D11Resource* CreateEmptyTexture(
+    const DeferredTexture& like, unsigned width, unsigned height, DXGI_FORMAT format, unsigned levels)
 {
     D3D11_TEXTURE2D_DESC d{};
     d.Width = width;
     d.Height = height;
-    d.MipLevels = 1;
+    d.MipLevels = levels;
     d.ArraySize = 1;
     d.Format = format;
     d.SampleDesc.Count = 1;
@@ -606,7 +609,7 @@ ID3D11Resource* CreateEmptyTexture(const DeferredTexture& like, unsigned width, 
     ID3D11Texture2D* tex = nullptr;
     const HRESULT hr = g_dev.GetPassThroughOrigDevice1()->CreateTexture2D(&d, nullptr, &tex);
     if (FAILED(hr)) {
-        logger::write("PORT: no %ux%u texture for a smaller copy of %ls: 0x%08x", width, height, like.filename.c_str(),
+        logger::write("PORT: no %ux%u texture for a copy of %ls: 0x%08x", width, height, like.filename.c_str(),
             (unsigned)hr);
         return nullptr;
     }

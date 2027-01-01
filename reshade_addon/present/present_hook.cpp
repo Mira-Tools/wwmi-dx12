@@ -250,6 +250,7 @@ void FrameStepper::Step(command_queue* queue, swapchain* sc, bool at_present)
     g_section_textures.SweepCarry();
     g_tex_encode_test.Tick((ID3D12CommandQueue*)queue->get_native());
     g_tex_encoder.Tick();
+    g_tex_mips.Tick();
     if (g_draw_toggles.wwmi_geom) {
         uint32_t gc = g_draw_stats.wwmi_geom_count.load();
         if (geom_lines_ < 5) {

@@ -16,6 +16,7 @@
 #include "../textures/tex_crawl.h" // the gallery crawl (A15)
 #include "../textures/tex_ref_take.h" // the reference take (A21)
 #include "../textures/tex_gc.h" // the video memory reading under A19
+#include "../textures/tex_budget.h" // ... and what A56 made
 #include "../hooks/stamp_ledger.h" // SetAddonDisabled (A1)
 #include "../migoto/port_toggles.h" // g_buffers_in_vram, g_share_textures
 #include "../shapekeys/sk_toggles.h" // g_sk_toggles.game_batches (A22)
@@ -542,6 +543,16 @@ bool OverlayPanel::DrawMaster()
         g_settings.Save(L"tex_share", MigotoPort::g_share_textures);
     NHint("Textures with the same file, byte for byte, take video memory once. They go down, up and out together, by "
           "the one that needs the most. Needs A12. Takes effect after F10.");
+    if (NCheckbox("A56", "Smaller sizes for mod textures without them", &g_settings.tex_mips))
+        g_settings.Save(L"tex_mips", g_settings.tex_mips);
+    NHint("Most mod textures come in one size, which flickers and glitters at a distance. On: the smaller sizes are made "
+          "on the graphics card while you play, for textures on screen; up close nothing changes. They take a third more "
+          "video memory, are made only while there is room, and go first when it runs short.");
+    if (const TexBudget::Mips t = g_tex_budget.MipsNow(); t.made) {
+        ImGui::Text("  Made for %u texture(s); %u have them now (%.0f MB)", t.made, t.now, (double)t.extra / kMiB);
+        if (t.lowered)
+            ImGui::Text("  %u of these without their largest size (%.0f MB saved)", t.lowered, (double)t.saved / kMiB);
+    }
     if (NCheckbox("A16", "Mod buffers in video memory", &MigotoPort::g_buffers_in_vram))
         g_settings.Save(L"buffers_in_vram", MigotoPort::g_buffers_in_vram);
     NHint("Off: system memory, for cards short on video memory; slower with large mods. Takes effect at the next "

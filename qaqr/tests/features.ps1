@@ -21,6 +21,16 @@ public static class Picture {
         }
         return n;
     }
+    // How far apart they are: the mean over the channels of the pixels that either has something in.
+    public static double Apart(string a, string b) {
+        byte[] p = System.IO.File.ReadAllBytes(a), q = System.IO.File.ReadAllBytes(b);
+        long sum = 0, n = 0;
+        for (int i = System.BitConverter.ToInt32(p, 10); i + 3 < p.Length; i += 4) {
+            if (p[i] + p[i + 1] + p[i + 2] + q[i] + q[i + 1] + q[i + 2] == 0) continue;
+            for (int c = 0; c < 3; ++c) { sum += System.Math.Abs(p[i + c] - q[i + c]); ++n; }
+        }
+        return n == 0 ? 0 : (double)sum / n;
+    }
 }
 '@
 $failed = @()
@@ -107,6 +117,25 @@ if (Wanted 'textures') {
     $shared = { param($log) ([regex]::Matches($log, 'shared (\d+) loaded before') | Measure-Object { [int]$_.Groups[1].Value } -Sum).Sum }
     Check "textures with the same file are loaded once ($(& $shared $once.log) shared)" ((& $shared $once.log) -ge 24 -and (& $shared $each.log) -eq 0)
     Check 'and look as if each had its own' ($once.hash -eq $each.hash -and $once.hash -ne $full.hash)
+}
+if (Wanted 'mips') {
+    # Far from the camera a texel of these textures is a thirtieth of a pixel: with one level in the file the picture
+    # shows one of a thousand, and with the levels made here what a file with averaged ones shows.
+    $less = '--characters 1 --modded 1 --warm 300 --draws 40 --dispatches 8'
+    $one = "$less --mod-texture 1024"
+    $on = 'tex_mips=1;tex_mips_us=100000'
+    $off = Run 'mips-off' $Addon '' "$one --mod-levels one"
+    $made = Run 'mips-on' $Addon $on "$one --mod-levels one"
+    $file = Run 'mips-file' $Addon '' "$one --mod-levels averaged"
+    $before = [Picture]::Apart($off.image, $file.image)
+    $after = [Picture]::Apart($made.image, $file.image)
+    Check 'with tex_mips, textures of one level get the others' ($made.log -match 'TEXREPL .*: [1-9]\d* got their smaller levels')
+    Check 'without it, nothing is made ready for that' ($off.log -notmatch 'TEXMIPS')
+    Check ('far away they show their averages: {0:n2} from those, {1:n2} without' -f $after, $before) ($before -gt 4 -and $after -lt $before / 4)
+    $near = "$less --mod-texture 256 --mod-levels one --zoom 24"
+    $sharp = Run 'mips-near-off' $Addon '' $near
+    $same = Run 'mips-near-on' $Addon $on $near
+    Check 'up close not a pixel changes' ($same.log -match 'got their smaller levels' -and $same.hash -eq $sharp.hash)
 }
 if ($failed) { throw "$($failed.Count) check(s) failed" }
 Write-Output 'The options passed.'

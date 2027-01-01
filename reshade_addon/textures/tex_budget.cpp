@@ -2,6 +2,9 @@
 #include "tex_defer.h"
 #include "tex_encode.h"
 #include "tex_gc.h"
+#include "tex_identity.h"
+#include "tex_mips.h"
+#include "../hooks/descriptor_shadow.h"
 #include "../addon_common.h"
 #include "../instrumentation/diag_gate.h"
 #include "../addon/settings.h"
@@ -26,6 +29,10 @@ namespace {
 constexpr unsigned kMaxDown = 4;
 constexpr auto kSettle = std::chrono::seconds(1);
 constexpr auto kRecheck = std::chrono::seconds(30);
+constexpr auto kMipsSettle = std::chrono::milliseconds(300); // after the last texture came in
+constexpr auto kMipsRecheck = std::chrono::seconds(5); // while some wait for room or for being drawn
+constexpr uint64_t kMipsDrawnMs = 2000; // drawn this recently: on screen
+constexpr uint64_t kMipsPass = 128 * kMiBytes; // what the textures of one pass may take, before those they replace go
 
 uint64_t TextureBytes(UINT64 w, UINT h, unsigned mips, DXGI_FORMAT f)
 {
@@ -38,6 +45,33 @@ uint64_t TextureBytes(UINT64 w, UINT h, unsigned mips, DXGI_FORMAT f)
         h = (std::max)(h / 2, 1u);
     }
     return (sum + 0xFFFF) & ~0xFFFFull;
+}
+
+// The same with every smaller level.
+uint64_t MippedBytes(UINT64 w, UINT h, DXGI_FORMAT f)
+{
+    return TextureBytes(w, h, TexMips::Levels(w, h), f);
+}
+
+// The mod textures that stand for textures of the game of one level, everywhere they do: a ramp or a mask that is read
+// by number, which an average would change. Where the game's own has more, its sampler reads them too.
+std::unordered_set<ID3D12Resource*> WhereTheGameHasOneLevel()
+{
+    std::unordered_map<ID3D12Resource*, bool> one;
+    g_descriptors.ForEachStamped([&](uint64_t heap, uint64_t, bool, uint32_t offset, FlatHeapMap::Slot* slot) {
+        ID3D12Resource* const mod = slot->swapped.load(std::memory_order_acquire);
+        ResInfo game{};
+        TexInfo info{};
+        if (!mod || !g_descriptors.Find({ heap, offset }, game) ||
+            !g_tex_identity.DimsOf(reinterpret_cast<uint64_t>(game.res), &info))
+            return;
+        const auto at = one.emplace(mod, true).first;
+        at->second = at->second && info.mips == 1;
+    });
+    std::unordered_set<ID3D12Resource*> out;
+    for (const auto& [mod, only] : one)
+        if (only) out.insert(mod);
+    return out;
 }
 
 std::wstring Lower(std::wstring s)
@@ -153,8 +187,10 @@ void TexBudget::Swapped(const std::wstring& fq_name, ID3D12Resource* now)
     const auto it = planned_.find(fq_name);
     if (it == planned_.end()) return;
     const Lowered& p = it->second;
-    if (now && p.level)
-        lowered_[fq_name] = Lowered{ p.stored, p.level, now };
+    const bool mipped = now && p.stored.mips == 1 && now->GetDesc().MipLevels > 1;
+    if (mipped && p.mipped) mips_made_.fetch_add(1, std::memory_order_relaxed);
+    if (now && (p.level || mipped))
+        lowered_[fq_name] = Lowered{ p.stored, p.level, now, mipped, now->GetDesc().Format };
     else
         lowered_.erase(fq_name);
     if (!now && p.level && p.stored.mips > p.level) {
@@ -174,9 +210,44 @@ void TexBudget::Held(const std::wstring& fq_name)
     g_tex_gc.Held(fq_name);
 }
 
+void TexBudget::NoMips(const PortApi::LoadedTexture& t, bool poor)
+{
+    if (poor && t.content)
+        poor_.insert(t.content);
+    else
+        no_mips_.insert(t.load.fq_name);
+}
+
 void TexBudget::Ended()
 {
     planned_.clear();
+    CountMips();
+}
+
+void TexBudget::CountMips()
+{
+    Mips n{};
+    for (const auto& [name, l] : lowered_) {
+        if (!l.mipped) continue;
+        const DXGI_FORMAT f = l.format;
+        const uint64_t with = MippedBytes(l.stored.width >> l.level, l.stored.height >> l.level, f);
+        ++n.now;
+        n.extra += with - TextureBytes(l.stored.width >> l.level, l.stored.height >> l.level, 1, f);
+        if (!l.level) continue;
+        ++n.lowered;
+        n.saved += MippedBytes(l.stored.width, l.stored.height, f) - with;
+    }
+    mips_now_.store(n.now, std::memory_order_relaxed);
+    mips_lowered_.store(n.lowered, std::memory_order_relaxed);
+    mips_extra_.store(n.extra, std::memory_order_relaxed);
+    mips_saved_.store(n.saved, std::memory_order_relaxed);
+}
+
+TexBudget::Mips TexBudget::MipsNow() const
+{
+    return { mips_made_.load(std::memory_order_relaxed), mips_now_.load(std::memory_order_relaxed),
+        mips_extra_.load(std::memory_order_relaxed), mips_lowered_.load(std::memory_order_relaxed),
+        mips_saved_.load(std::memory_order_relaxed) };
 }
 
 bool TexBudget::Due(std::chrono::steady_clock::time_point now)
@@ -190,6 +261,11 @@ bool TexBudget::Due(std::chrono::steady_clock::time_point now)
     const bool limited = TexBudgetMb(step) != 0;
     const bool collects = TexCollects(step);
     const unsigned loads = g_tex_defer.Loaded();
+    if (g_settings.tex_mips != mips_) { // off: what was made goes again
+        mips_ = mips_wanted_ = g_settings.tex_mips;
+        mips_at_ = now;
+        wanted_ = wanted_ || !mips_;
+    }
     if (loads != loads_seen_) {
         loads_seen_ = loads;
         loads_moved_ = now;
@@ -198,7 +274,20 @@ bool TexBudget::Due(std::chrono::steady_clock::time_point now)
     if (limited && now - last_fit_ >= kRecheck) wanted_ = true;
     if (now - step_moved_ < kSettle) return false;
     const bool collect = collects && g_tex_gc.Due();
-    if (!collect && (!wanted_ || now - loads_moved_ < kSettle)) return false;
+    bool mips = false;
+    if (mips_) {
+        if (!g_tex_mips.Ready()) g_tex_mips.Prepare(g_addon.d3d12_device);
+        if (const size_t described = g_mod_textures.Resources().size(); described != described_) {
+            described_ = described;
+            mips_wanted_ = true;
+            mips_at_ = now + kMipsSettle;
+        }
+        mips = mips_wanted_ && now >= mips_at_ && g_tex_mips.Ready() && !g_tex_defer.Loading();
+        // Nothing else gives way at Original, but what was made here is not the mods'.
+        if (!collects && g_tex_gc.Tight() && mips_now_.load(std::memory_order_relaxed)) wanted_ = true;
+    }
+    only_mips_ = !collect && (!wanted_ || now - loads_moved_ < kSettle);
+    if (only_mips_) return mips;
     if (collects && !g_tex_encoder.Ready() && !g_tex_encoder.Failed()) {
         g_tex_encoder.Prepare(g_addon.d3d12_device);
         return false;
@@ -207,24 +296,95 @@ bool TexBudget::Due(std::chrono::steady_clock::time_point now)
     return true;
 }
 
-void TexBudget::Fit()
+struct TexBudget::Tex {
+    PortApi::LoadedTexture t;
+    D3D12_RESOURCE_DESC rd;
+    Stored stored;
+    unsigned now = 0;
+    unsigned want = 0;
+    unsigned here = 0; // ... by the budget of the mod being looked at
+    unsigned most = 0; // the furthest down it may go
+    bool fixed = false;
+    bool several = false; // mods share it: the one whose budget leaves it the largest decides
+    bool evict = false;
+    bool mipped = false; // it has smaller levels that its file has not
+    bool strip = false; // ... and gives them up
+
+    uint64_t Plain(unsigned k) const // its bytes `k` levels down, as its file would have it there
+    {
+        if (fixed) return TextureBytes(rd.Width, rd.Height, rd.MipLevels, rd.Format) * rd.DepthOrArraySize;
+        return TextureBytes(stored.width >> k, stored.height >> k, stored.mips > k ? stored.mips - k : 1u, rd.Format);
+    }
+    uint64_t Mipped(unsigned k) const { return MippedBytes(stored.width >> k, stored.height >> k, rd.Format); }
+    uint64_t At(unsigned k) const { return mipped && !strip && !fixed ? Mipped(k) : Plain(k); }
+};
+
+// What is left over goes to the smaller levels of textures on screen whose files have none, largest first.
+void TexBudget::MakeMips(std::vector<Tex>& texs, const std::vector<std::vector<size_t>>& mods_of,
+    std::vector<uint64_t>& spare, std::vector<TexReplace::Order>& orders)
+{
+    const auto now = std::chrono::steady_clock::now();
+    const uint64_t tick = GetTickCount64();
+    bool waiting = false;
+    std::vector<size_t> may;
+    for (size_t i = 0; i < texs.size(); ++i) {
+        const Tex& x = texs[i];
+        if (x.mipped || x.fixed || !x.t.whole || x.stored.mips != 1 || !TexMips::Makes(x.rd) ||
+            no_mips_.count(x.t.load.fq_name) || poor_.count(x.t.content))
+            continue;
+        if (g_mod_textures.LastUse(g_mod_textures.IndexOf(x.t.dx12)) + kMipsDrawnMs < tick)
+            waiting = true;
+        else
+            may.push_back(i);
+    }
+    if (!may.empty()) {
+        const std::unordered_set<ID3D12Resource*> one = WhereTheGameHasOneLevel();
+        std::erase_if(may, [&](size_t i) { return one.count(texs[i].t.dx12) != 0; });
+    }
+    std::sort(may.begin(), may.end(), [&](size_t a, size_t b) {
+        const uint64_t of_a = texs[a].Mipped(texs[a].now);
+        const uint64_t of_b = texs[b].Mipped(texs[b].now);
+        return of_a != of_b ? of_a > of_b : texs[a].t.load.fq_name < texs[b].t.load.fq_name;
+    });
+    const uint64_t room = g_tex_gc.RoomForMips();
+    uint64_t taken = 0;
+    bool more = false;
+    for (const size_t i : may) {
+        Tex& x = texs[i];
+        const uint64_t with = x.Mipped(x.now);
+        const uint64_t extra = with - x.Plain(x.now);
+        if (!orders.empty() && taken + with > kMipsPass) {
+            more = true;
+            continue;
+        }
+        if (taken + with > room ||
+            std::ranges::any_of(mods_of[i], [&](size_t m) { return !spare.empty() && spare[m] < extra; })) {
+            waiting = true;
+            continue;
+        }
+        taken += with;
+        if (!spare.empty())
+            for (const size_t m : mods_of[i]) spare[m] -= extra;
+        planned_[x.t.load.fq_name] = Lowered{ x.stored, x.now, nullptr, true };
+        // One that went down a level was encoded for it once, and is not a second time.
+        const TexReplace::Mips from = x.now ? TexReplace::Mips::OfFile : TexReplace::Mips::OfThis;
+        orders.push_back({ std::move(x.t), x.now, with, false, false, from });
+        x.t.res = nullptr;
+    }
+    mips_wanted_ = more || waiting || !orders.empty();
+    mips_at_ = more || !orders.empty() ? now : now + kMipsRecheck;
+    if (!orders.empty())
+        logger::write("TEXMIPS: %zu texture(s) of one level on screen get the smaller ones, %.0f MB with them, of %.0f MB "
+                      "free for it",
+            orders.size(), (double)taken / kMiB, (double)room / kMiB);
+}
+
+void TexBudget::Fit(bool only_mips)
 {
     const int step = g_settings.tex_mod_budget;
     const uint64_t budget = (uint64_t)TexBudgetMb(step) << 20;
-    last_fit_ = std::chrono::steady_clock::now();
+    if (!only_mips) last_fit_ = std::chrono::steady_clock::now();
 
-    struct Tex {
-        PortApi::LoadedTexture t;
-        D3D12_RESOURCE_DESC rd;
-        Stored stored;
-        unsigned now = 0;
-        unsigned want = 0;
-        unsigned here = 0; // ... by the budget of the mod being looked at
-        unsigned most = 0; // the furthest down it may go
-        bool fixed = false;
-        bool several = false; // mods share it: the one whose budget leaves it the largest decides
-        bool evict = false;
-    };
     std::vector<PortApi::LoadedTexture> all;
     PortApi::LoadedTexturesAll(all);
     std::vector<Tex> texs;
@@ -234,13 +394,16 @@ void TexBudget::Fit()
         Tex x{ std::move(t), {}, {} };
         x.rd = x.t.dx12->GetDesc();
         auto lo = lowered_.find(x.t.load.fq_name);
-        if (lo != lowered_.end() && lo->second.now != x.t.dx12) {
+        if (lo != lowered_.end() &&
+            (lo->second.now != x.t.dx12 || lo->second.mipped != (lo->second.stored.mips == 1 && x.rd.MipLevels > 1))) {
             lowered_.erase(lo);
             lo = lowered_.end();
         }
         if (lo != lowered_.end()) {
             x.stored = lo->second.stored;
             x.now = lo->second.level;
+            x.mipped = lo->second.mipped;
+            x.strip = x.mipped && (!g_settings.tex_mips || (!TexCollects(step) && g_tex_gc.Tight()));
         } else {
             x.stored = { x.rd.Width, x.rd.Height, x.rd.MipLevels };
             const auto back = returning_.find(x.t.load.fq_name);
@@ -262,7 +425,7 @@ void TexBudget::Fit()
             const UINT64 w = x.stored.width >> k;
             const UINT h = x.stored.height >> k;
             if ((std::max)(w, (UINT64)h) < kTexMinSide || (bc && (w % 4 || h % 4))) break;
-            if (x.stored.mips <= k && !encodable) break;
+            if (x.stored.mips <= k && !encodable && !x.mipped) break;
             x.most = k;
         }
         x.want = x.now;
@@ -274,6 +437,7 @@ void TexBudget::Fit()
     std::unordered_map<std::wstring, size_t> mod_index;
     std::vector<std::vector<size_t>> members;
     std::vector<size_t> mod_of(texs.size()); // the first, of one that several mods share
+    std::vector<std::vector<size_t>> mods_of(g_settings.tex_mips ? texs.size() : 0); // ... all of them
     for (size_t i = 0; i < texs.size(); ++i) {
         for (const std::wstring& ns : texs[i].t.namespaces) {
             const auto it = mods_of_ns_.find(Lower(ns));
@@ -286,6 +450,7 @@ void TexBudget::Fit()
             std::vector<size_t>& of = members[at_mod.first->second];
             if (!of.empty() && of.back() == i) continue; // from another ini of the same mod
             of.push_back(i);
+            if (!mods_of.empty()) mods_of[i].push_back(at_mod.first->second);
             if (&ns == texs[i].t.namespaces.data())
                 mod_of[i] = at_mod.first->second;
             else
@@ -293,23 +458,19 @@ void TexBudget::Fit()
         }
     }
 
-    auto at = [](const Tex& x, unsigned k) {
-        if (x.fixed) return TextureBytes(x.rd.Width, x.rd.Height, x.rd.MipLevels, x.rd.Format) * x.rd.DepthOrArraySize;
-        return TextureBytes(
-            x.stored.width >> k, x.stored.height >> k, x.stored.mips > k ? x.stored.mips - k : 1u, x.rd.Format);
-    };
     std::vector<uint64_t> before(mods.size());
     std::vector<char> over(mods.size());
     unsigned mods_over = 0;
     for (Tex& x : texs)
-        if (!x.fixed) x.want = kMaxDown;
+        if (!x.fixed && !only_mips) x.want = kMaxDown;
     for (size_t m = 0; m < mods.size(); ++m) {
         uint64_t after = 0;
+        for (size_t i : members[m]) before[m] += texs[i].mipped ? texs[i].Mipped(texs[i].now) : texs[i].Plain(texs[i].now);
+        if (only_mips) continue;
         for (size_t i : members[m]) {
             Tex& x = texs[i];
-            before[m] += at(x, x.now);
             x.here = x.fixed ? x.now : 0;
-            after += at(x, x.here);
+            after += x.Plain(x.here); // no texture is made smaller for levels it got here
         }
         while (budget && after > budget) {
             Tex* pick = nullptr;
@@ -318,12 +479,12 @@ void TexBudget::Fit()
                 if (x.fixed || x.here >= x.most) continue;
                 if (pick && pick->several != x.several) {
                     if (pick->several) pick = &x; // what it saves is this mod's to decide
-                } else if (!pick || at(x, x.here) > at(*pick, pick->here) ||
-                    (at(x, x.here) == at(*pick, pick->here) && x.t.load.fq_name < pick->t.load.fq_name))
+                } else if (!pick || x.Plain(x.here) > pick->Plain(pick->here) ||
+                    (x.Plain(x.here) == pick->Plain(pick->here) && x.t.load.fq_name < pick->t.load.fq_name))
                     pick = &x;
             }
             if (!pick) break;
-            after -= at(*pick, pick->here) - at(*pick, pick->here + 1);
+            after -= pick->Plain(pick->here) - pick->Plain(pick->here + 1);
             ++pick->here;
         }
         for (size_t i : members[m]) texs[i].want = (std::min)(texs[i].want, texs[i].here);
@@ -333,19 +494,40 @@ void TexBudget::Fit()
         }
     }
 
-    if (TexCollects(step)) {
+    std::vector<uint64_t> spare; // of each mod's budget, for levels its files do not have; empty = no such budget
+    if (budget && !mods_of.empty())
+        for (const std::vector<size_t>& of : members) {
+            uint64_t used = 0;
+            for (const size_t i : of) used += texs[i].Plain(texs[i].want);
+            uint64_t& left = spare.emplace_back(budget > used ? budget - used : 0);
+            for (const size_t i : of) {
+                Tex& x = texs[i];
+                if (!x.mipped || x.fixed || x.strip) continue;
+                const uint64_t extra = x.Mipped(x.want) - x.Plain(x.want);
+                x.strip = extra > left;
+                if (!x.strip) left -= extra;
+            }
+        }
+
+    if (TexCollects(step) && !only_mips) {
         std::vector<TexGc::Item> items;
         items.reserve(texs.size());
         for (size_t i = 0; i < texs.size(); ++i) {
             const Tex& x = texs[i];
             TexGc::Item it{ &x.t.load.fq_name, &mods[mod_of[i]], x.t.dx12, x.now, x.want, x.most, x.fixed, {} };
-            for (unsigned k = 0; k < TexGc::kLevels; ++k) it.bytes[k] = at(x, k);
+            it.mipped = x.mipped && !x.fixed;
+            it.strip = x.strip;
+            for (unsigned k = 0; k < TexGc::kLevels; ++k) {
+                it.bytes[k] = it.mipped ? x.Mipped(k) : x.Plain(k);
+                it.plain[k] = x.Plain(k);
+            }
             items.push_back(it);
         }
         g_tex_gc.Decide(items);
         for (size_t i = 0; i < texs.size(); ++i) {
             texs[i].want = items[i].want;
             texs[i].evict = items[i].evict;
+            texs[i].strip = items[i].strip;
         }
     }
 
@@ -357,10 +539,11 @@ void TexBudget::Fit()
         unsigned encoded = 0;
         unsigned raised = 0;
         unsigned evicted = 0;
+        unsigned cut = 0;
         for (size_t i : members[m]) {
             Tex& x = texs[i];
             if (mod_of[i] != m) { // ordered with the mod it is listed under
-                if (!x.evict) after += at(x, x.want);
+                if (!x.evict) after += x.At(x.want);
                 continue;
             }
             if (x.evict) {
@@ -370,8 +553,19 @@ void TexBudget::Fit()
                 x.t.res = nullptr;
                 continue;
             }
-            after += at(x, x.want);
-            if (x.fixed || x.want == x.now) continue;
+            after += x.At(x.want);
+            const bool strips = x.mipped && x.strip;
+            if (x.fixed || (x.want == x.now && !strips)) continue;
+            if (x.mipped && (x.want >= x.now || !strips)) {
+                const bool up = x.want < x.now; // the larger levels are in the file alone: all are made again from it
+                up ? ++raised : ++cut;
+                planned_[x.t.load.fq_name] = Lowered{ x.stored, x.want, nullptr, up };
+                orders.push_back({ std::move(x.t), up ? x.want : x.want - x.now, x.At(x.want), false, false,
+                    up ? TexReplace::Mips::OfFile : TexReplace::Mips::Kept,
+                    strips ? 1u : TexMips::Levels(x.stored.width >> x.want, x.stored.height >> x.want) });
+                x.t.res = nullptr;
+                continue;
+            }
             const bool mipped = x.stored.mips > 1;
             const bool from_file = !mipped && x.want < x.now && x.want > 0;
             const UINT shift = !mipped && x.want > x.now ? x.want - x.now : from_file ? x.want : 0;
@@ -386,22 +580,26 @@ void TexBudget::Fit()
                     TexSideWithin(x.want ? (unsigned)((std::max)(x.stored.width, (UINT64)x.stored.height) >> x.want) : 0,
                         (unsigned)g_settings.tex_max_size);
             planned_[x.t.load.fq_name] = Lowered{ x.stored, x.want, nullptr };
-            orders.push_back({ std::move(x.t), shift, at(x, x.want), false, from_file });
+            orders.push_back({ std::move(x.t), shift, x.At(x.want), false, from_file });
             x.t.res = nullptr;
         }
-        if (!from_mips && !encoded && !raised && !evicted) continue;
+        if (!from_mips && !encoded && !raised && !evicted && !cut) continue;
         ++mods_changed;
         logger::write("TEXFIT %ls: %.0f -> %.0f MB of textures (budget %s): %u lowered from their mips, %u re-encoded, "
-                      "%u raised, %u let go%s",
+                      "%u cut to levels made before, %u raised, %u let go%s",
             mods[m].c_str(), (double)before[m] / kMiB, (double)after / kMiB, TexBudgetName(step), from_mips,
-            encoded, raised, evicted, over[m] ? " -- still over: nothing left to lower" : "");
+            encoded, cut, raised, evicted, over[m] ? " -- still over: nothing left to lower" : "");
     }
+    const bool fits = orders.empty();
+    if (fits && g_settings.tex_mips && g_tex_mips.Ready()) MakeMips(texs, mods_of, spare, orders);
     for (Tex& x : texs)
         if (x.t.res) x.t.res->Release();
+    CountMips();
     if (orders.empty()) return;
-    logger::write(
-        "TEXFIT (budget %s): %zu texture(s) of %u mod(s) to swap, of %zu loaded in %zu mod(s); %u mod(s) stay over",
-        TexBudgetName(step), orders.size(), mods_changed, texs.size(), mods.size(), mods_over);
+    if (!fits)
+        logger::write(
+            "TEXFIT (budget %s): %zu texture(s) of %u mod(s) to swap, of %zu loaded in %zu mod(s); %u mod(s) stay over",
+            TexBudgetName(step), orders.size(), mods_changed, texs.size(), mods.size(), mods_over);
     if (g_tex_replace.Start(orders)) return;
     for (TexReplace::Order& o : orders)
         if (o.was.res) o.was.res->Release();
@@ -420,6 +618,9 @@ void TexBudget::Tick()
         returning_.clear();
         mods_of_ns_.clear();
         kept_.clear();
+        no_mips_.clear();
+        CountMips();
     }
-    if (!g_tex_replace.Busy() && Due(std::chrono::steady_clock::now())) Fit();
+    if (g_tex_replace.Busy() && (g_tex_gc.Tight() || !g_settings.tex_mips)) g_tex_replace.DropMips();
+    if (!g_tex_replace.Busy() && Due(std::chrono::steady_clock::now())) Fit(only_mips_);
 }

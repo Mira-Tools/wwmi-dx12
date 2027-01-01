@@ -24,8 +24,12 @@ public:
         unsigned most; // the furthest down it may go
         bool fixed; // never lowered
         uint64_t bytes[kLevels];
+        bool mipped = false; // it has smaller levels that its file has not (tex_mips): it goes down by losing the largest
+        uint64_t plain[kLevels] = {}; // ... its bytes without them
+        bool strip = false; // in, out: it gives them up
         unsigned want = 0; // out: the level to end at
         bool evict = false; // out
+        uint64_t At(unsigned level) const { return strip ? plain[level] : bytes[level]; }
     };
     struct Reading {
         bool valid = false;
@@ -52,6 +56,9 @@ public:
     void Swapped(const std::wstring& fq_name, ID3D12Resource* now); // nullptr: evicted
     void Held(const std::wstring& fq_name); // never let go: freeing it frees nothing
     bool Tight() const { return tight_; }
+    // What levels that files do not have may still fill (tex_mips): none while short or soon after, and always less
+    // than what raises may, so that they are the first to go and the last to come.
+    uint64_t RoomForMips() const;
     const Reading& Now() const { return reading_; }
 
 private:
@@ -94,6 +101,7 @@ private:
     uint64_t quiet_ms_ = 0; // last collection that could not act on tight or a raise
     uint64_t raise_quiet_ms_ = 0; // last collection that lowered or let go while tight
     uint64_t tight_ms_ = 0; // when tight began
+    uint64_t last_tight_ms_ = 0; // the last sample that was
     bool tight_ = false;
     bool raise_ready_ = false;
     bool far_due_ = false; // A20: something to go down, or textures it has not tracked yet

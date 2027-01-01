@@ -29,6 +29,7 @@ constexpr uint64_t kIdleMs[3] = { 5000, 10000, 60000 }; // unseen this long: 0 a
 constexpr uint64_t kOnScreenMs = 3000; // tight this long before what is on screen is lowered
 constexpr auto kAfterPass = std::chrono::seconds(1); // a pass's old copies die after it, still in the usage meanwhile
 constexpr uint64_t kFarMs = 5000; // A20: drawn smaller through this long before it goes down to match
+constexpr uint64_t kMipsAfter = 15; // times C12 (30 s): no levels are made this long after memory was short
 constexpr unsigned kMaxLower = 64;
 constexpr unsigned kMaxEvict = 32;
 constexpr uint64_t kMaxEvictBytes = 509 * kMiBytes;
@@ -76,10 +77,10 @@ unsigned TexGc::Floor(const Tracked& t, int index, uint64_t now)
 void TexGc::Tick()
 {
     const bool collects = TexCollects(g_settings.tex_mod_budget);
-    if (collects != observing_) {
-        MigotoPort::SetTextureUseObserver(collects ? &TexGc::OnUse : nullptr);
-        g_mod_textures.SetTouch(collects);
-        observing_ = collects;
+    if (const bool observes = collects || g_settings.tex_mips; observes != observing_) {
+        MigotoPort::SetTextureUseObserver(observes ? &TexGc::OnUse : nullptr);
+        g_mod_textures.SetTouch(observes);
+        observing_ = observes;
     }
     const bool mips = collects && g_settings.tex_distance;
     if (mips != mips_) {
@@ -169,6 +170,7 @@ void TexGc::Sample(uint64_t now, bool loading)
     const bool was = tight_;
     tight_ = reading_.valid && (mods > reading_.available || (tight_ && mods > reading_.room));
     if (tight_ && !was) tight_ms_ = now;
+    if (tight_) last_tight_ms_ = now;
     if (reading_.valid && (first || tight_ != was)) {
         std::string budget_line;
         std::string parts_line;
@@ -222,6 +224,14 @@ void TexGc::Sample(uint64_t now, bool loading)
 bool TexGc::Watched(const Tracked& t, uint64_t now) const
 {
     return t.run_ms && (std::max)(t.run_ms, loading_ms_) + g_settings.tex_watch_ms <= now;
+}
+
+uint64_t TexGc::RoomForMips() const
+{
+    if (!reading_.valid || tight_) return 0;
+    if (last_tight_ms_ && GetTickCount64() < last_tight_ms_ + kMipsAfter * g_settings.tex_watch_ms) return 0;
+    const uint64_t kept = reading_.mods + reading_.budget / 40;
+    return reading_.raise_room > kept ? reading_.raise_room - kept : 0;
 }
 
 bool TexGc::Due() const
@@ -301,7 +311,7 @@ void TexGc::Decide(std::vector<Item>& items)
         }
         raise_to[i] = Floor(t, index, now);
         it.want = it.fixed ? it.now : (std::max)(it.ceiling, (std::min)(t.level, it.most));
-        projected += (int64_t)it.bytes[it.want] - (int64_t)it.bytes[it.now];
+        projected += (int64_t)it.At(it.want) - (int64_t)it.bytes[it.now];
     }
     const int64_t room = reading_.valid ? (int64_t)(tight_ ? reading_.room : reading_.raise_room) : INT64_MAX;
 
@@ -311,7 +321,7 @@ void TexGc::Decide(std::vector<Item>& items)
             if (!items[i].fixed && items[i].want > raise_to[i] && tr[i]->last_ms + kRunGapMs >= now &&
                 Watched(*tr[i], now))
                 up.push_back(i);
-    auto cost = [&](size_t i, unsigned to) { return items[i].bytes[to] - items[i].bytes[items[i].want]; };
+    auto cost = [&](size_t i, unsigned to) { return items[i].At(to) - items[i].At(items[i].want); };
     std::sort(up.begin(), up.end(), [&](size_t a, size_t b) { return cost(a, raise_to[a]) > cost(b, raise_to[b]); });
     uint64_t asked = 0;
     for (size_t i : up) asked += cost(i, raise_to[i]);
@@ -321,6 +331,7 @@ void TexGc::Decide(std::vector<Item>& items)
     unsigned lowered = 0;
     unsigned evicted = 0;
     unsigned lowered_drawn = 0;
+    unsigned stripped = 0;
     if ((tight_ || !up.empty()) && projected > target) {
         std::vector<size_t> tiers[2]; // idle; the rest off screen
         for (size_t i = 0; i < items.size(); ++i) {
@@ -335,6 +346,7 @@ void TexGc::Decide(std::vector<Item>& items)
             if (projected <= target) break;
             std::sort(unseen.begin(), unseen.end(), [&](size_t a, size_t b) {
                 if (tr[a]->gen != tr[b]->gen) return tr[a]->gen < tr[b]->gen;
+                if (items[a].mipped != items[b].mipped) return items[a].mipped; // larger, and nothing is encoded for it
                 if (tr[a]->last_ms != tr[b]->last_ms) return tr[a]->last_ms < tr[b]->last_ms;
                 return *items[a].fq_name < *items[b].fq_name;
             });
@@ -344,7 +356,7 @@ void TexGc::Decide(std::vector<Item>& items)
                     if (projected <= target || lowered >= kMaxLower) break;
                     Item& it = items[i];
                     if (it.want >= it.most) continue;
-                    projected -= (int64_t)(it.bytes[it.want] - it.bytes[it.want + 1]);
+                    projected -= (int64_t)(it.At(it.want) - it.At(it.want + 1));
                     tr[i]->level = ++it.want;
                     ++lowered;
                     any = true;
@@ -370,7 +382,7 @@ void TexGc::Decide(std::vector<Item>& items)
                 }
                 it.evict = true;
                 ++moves[*it.mod].out[t.gen];
-                projected -= (int64_t)it.bytes[it.want];
+                projected -= (int64_t)it.At(it.want);
                 freed += it.bytes[it.now];
                 ++evicted;
             }
@@ -379,16 +391,34 @@ void TexGc::Decide(std::vector<Item>& items)
                 break;
             }
         }
-        while (tight_ && through && now >= tight_ms_ + kOnScreenMs && projected > target &&
-            lowered_drawn < kMaxLowerDrawn) {
+        const bool on_screen = tight_ && through && now >= tight_ms_ + kOnScreenMs;
+        if (on_screen || !tight_) { // levels that files do not have go before sharpness does, if that is enough
+            std::vector<size_t> with;
+            int64_t made = 0;
+            for (size_t i = 0; i < items.size(); ++i) {
+                const Item& it = items[i];
+                if (!it.mipped || it.strip || it.evict || it.want < it.now) continue;
+                with.push_back(i);
+                made += (int64_t)(it.bytes[it.want] - it.plain[it.want]);
+            }
+            const auto extra = [&](size_t i) { return items[i].bytes[items[i].want] - items[i].plain[items[i].want]; };
+            std::sort(with.begin(), with.end(), [&](size_t a, size_t b) { return extra(a) > extra(b); });
+            for (size_t k = 0; projected - made <= target && projected > target; ++k) {
+                made -= (int64_t)extra(with[k]);
+                projected -= (int64_t)extra(with[k]);
+                items[with[k]].strip = true;
+                ++stripped;
+            }
+        }
+        while (on_screen && projected > target && lowered_drawn < kMaxLowerDrawn) {
             Item* pick = nullptr;
             for (size_t i = 0; i < items.size(); ++i) {
                 Item& it = items[i];
                 if (it.fixed || it.evict || it.want >= it.most) continue;
-                if (!pick || it.bytes[it.want] > pick->bytes[pick->want]) pick = &it;
+                if (!pick || it.At(it.want) > pick->At(pick->want)) pick = &it;
             }
             if (!pick) break;
-            projected -= (int64_t)(pick->bytes[pick->want] - pick->bytes[pick->want + 1]);
+            projected -= (int64_t)(pick->At(pick->want) - pick->At(pick->want + 1));
             ++pick->want;
             tr[pick - items.data()]->level = pick->want;
             ++lowered_drawn;
@@ -432,19 +462,19 @@ void TexGc::Decide(std::vector<Item>& items)
             promoted.empty() ? L"none" : promoted.c_str(), demoted.empty() ? L"none" : demoted.c_str(),
             released.empty() ? L"none" : released.c_str());
 
-    const bool acted = lowered || evicted || lowered_drawn;
+    const bool acted = lowered || evicted || lowered_drawn || stripped;
     if (tight_ && acted) raise_quiet_ms_ = now;
     const bool waits = tight_ && now < tight_ms_ + kOnScreenMs;
     if ((tight_ && !acted && !waits) || (!tight_ && raise_ready_ && !raised && !lowered && !evicted)) quiet_ms_ = now;
     if (!acted && !raised && !far_lowered) return;
     logger::write(
         "TEXGC (%s): of %zu mod texture(s), %u lowered as the game draws them smaller, %u lowered and %u let go "
-        "of those not on screen (unseen longest for their generation first), %u lowered on screen, %u raised "
-        "(%.0f MB) -- mod textures %.0f MB, about %.0f MB after, of %.0f MB allowed (%.0f MB for raises)",
+        "of those not on screen (unseen longest for their generation first), %u lowered on screen, %u without the "
+        "levels made for them, %u raised (%.0f MB) -- mod textures %.0f MB, about %.0f MB after, of %.0f MB allowed (%.0f MB for raises)",
         tight_           ? "video memory short"
             : up.empty() ? "the game draws them smaller"
                          : "room for what is on screen",
-        items.size(), far_lowered, lowered, evicted, lowered_drawn, raised, Mb(raised_bytes), Mb(mods),
+        items.size(), far_lowered, lowered, evicted, lowered_drawn, stripped, raised, Mb(raised_bytes), Mb(mods),
         Mb(projected > 0 ? (uint64_t)projected : 0), Mb(reading_.room), Mb(reading_.raise_room));
 }
 

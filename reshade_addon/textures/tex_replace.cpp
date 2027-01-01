@@ -26,6 +26,8 @@ constexpr uint32_t kSrvQuarantineFrames = 8;
 constexpr uint32_t kRetireReportFrames = 600;
 constexpr auto kStressEvery = std::chrono::seconds(2);
 constexpr double kEncodeReadPerFrame = 256e6; // source texels a frame's re-encodes may read
+constexpr uint64_t kCopyPerFrame = 128ull << 20; // bytes of smaller textures a frame's copies may fill
+constexpr unsigned kMipsBusyFrames = 300; // the game has its source in use this long: its levels are not made
 
 const char* PassName(TexReplace::Pass p)
 {
@@ -213,12 +215,19 @@ bool TexReplace::Start(std::vector<Order>& orders)
     pass_.pass = Pass::Sized;
     pass_.gen = PortApi::LoadGeneration();
     pass_.t0 = std::chrono::steady_clock::now();
+    drop_mips_ = false;
     std::vector<Job> loads;
     size_t from_file = 0;
+    size_t mips = 0;
     for (Order& o : orders) {
-        Job j{ Take(o.was), pass_.gen, o.bytes, o.shift, o.from_file };
+        Job j{ Take(o.was), pass_.gen, o.bytes, o.shift, o.from_file, o.mips, o.levels };
         if (o.evict) {
             evicts_.push_back(std::move(j));
+        } else if (j.mips == Mips::Kept) {
+            copies_.push_back(std::move(j));
+        } else if (j.mips != Mips::No) {
+            ++mips;
+            loads.push_back(std::move(j));
         } else if (j.shift && !j.from_file) {
             encodes_.push_back(std::move(j));
         } else {
@@ -227,11 +236,11 @@ bool TexReplace::Start(std::vector<Order>& orders)
         }
     }
     orders.clear();
-    pass_.queued = (unsigned)(loads.size() + encodes_.size() + evicts_.size());
+    pass_.queued = (unsigned)(loads.size() + encodes_.size() + evicts_.size() + copies_.size());
     logger::write(
         "TEXREPL %s: %u texture(s) to swap, %zu of them re-encoded on the graphics card, %zu from their files a "
-        "band at a time, %zu let go of",
-        PassName(pass_.pass), pass_.queued, encodes_.size(), from_file, evicts_.size());
+        "band at a time, %zu let go of; %zu get their smaller levels, %zu go down to those they have",
+        PassName(pass_.pass), pass_.queued, encodes_.size(), from_file, evicts_.size(), mips, copies_.size());
     if (!pass_.queued) {
         last_end_ = pass_.t0;
         return true;
@@ -328,6 +337,133 @@ void TexReplace::SubmitEncodes(ID3D12CommandQueue* queue)
     }
 }
 
+// An empty texture for `levels` of one like `rd`, the first being as far down as the job says.
+ID3D12Resource* TexReplace::EmptyLike(
+    const Job& j, const D3D12_RESOURCE_DESC& rd, unsigned levels, ID3D11Resource** out)
+{
+    const UINT w = (UINT)(rd.Width >> j.shift);
+    const UINT h = rd.Height >> j.shift;
+    *out = w && h && !(w % 4) && !(h % 4) && levels
+        ? PortApi::CreateEmptyTexture(j.was.load, w, h, rd.Format, levels)
+        : nullptr;
+    const MigotoPort::WrapResource* const made = *out ? MigotoPort::AsWrapResource(*out) : nullptr;
+    if (made && made->dx12) return made->dx12;
+    if (*out) (*out)->Release();
+    *out = nullptr;
+    return nullptr;
+}
+
+void TexReplace::SubmitCopies(ID3D12CommandQueue* queue)
+{
+    if (copies_.empty() || !queue) return;
+    std::vector<TexMips::Copy> work;
+    std::vector<Loaded> sent;
+    uint64_t bytes = 0;
+    size_t i = 0;
+    for (; i < copies_.size() && (work.empty() || bytes < kCopyPerFrame); ++i) {
+        Job& j = copies_[i];
+        const MigotoPort::WrapResource* const wr = MigotoPort::AsWrapResource(j.was.res);
+        if (!wr || wr->state != D3D12_RESOURCE_STATE_COMMON) {
+            ++pass_.in_use;
+            if (client_) client_->Kept(j.was.load.fq_name);
+            Drop(j.was);
+            continue;
+        }
+        ID3D11Resource* fresh = nullptr;
+        ID3D12Resource* const to = EmptyLike(j, j.was.dx12->GetDesc(), j.levels, &fresh);
+        if (!to) {
+            ++pass_.failed;
+            Drop(j.was);
+            continue;
+        }
+        work.push_back({ j.was.dx12, j.shift, to });
+        bytes += j.bytes;
+        sent.push_back({ std::move(j), fresh, 0 });
+    }
+    copies_.erase(copies_.begin(), copies_.begin() + (ptrdiff_t)i);
+    if (work.empty()) return;
+    const uint64_t value = g_tex_mips.CopyLevels(g_addon.d3d12_device, queue, work);
+    for (Loaded& x : sent) {
+        if (!value) {
+            x.fresh->Release();
+            x.fresh = nullptr;
+        }
+        x.enc = value;
+        encoding_.push_back(std::move(x));
+    }
+}
+
+void TexReplace::StartMips(Loaded& x, std::vector<Loaded>& ready)
+{
+    const MigotoPort::WrapResource* const from = MigotoPort::AsWrapResource(x.base ? x.base : x.job.was.res);
+    const MigotoPort::WrapResource* const to = x.fresh ? MigotoPort::AsWrapResource(x.fresh) : nullptr;
+    if (!from || !to) { // not loaded, or no room for it
+        if (x.base) x.base->Release();
+        x.base = nullptr;
+        if (client_) client_->NoMips(x.job.was, false);
+        ready.push_back(std::move(x));
+        return;
+    }
+    x.work = std::make_shared<TexMips::Work>();
+    x.work->src = from->dx12;
+    x.work->dst = to->dx12;
+    x.work->first = x.job.shift;
+    g_tex_mips.Add(x.work);
+    mipping_.push_back(std::move(x));
+}
+
+// Those whose levels are made are ready; what is not wanted any more, or did not come out well, goes once the card is
+// done with it.
+void TexReplace::EndMips(unsigned gen, std::vector<Loaded>& ready)
+{
+    for (size_t i = 0; i < mipping_.size();) {
+        Loaded& x = mipping_[i];
+        TexMips::Work& w = *x.work;
+        const bool stale = x.job.gen != gen;
+        if (w.state == TexMips::State::Waiting) {
+            const MigotoPort::WrapResource* const from = MigotoPort::AsWrapResource(x.base ? x.base : x.job.was.res);
+            w.paused = !from || from->state != D3D12_RESOURCE_STATE_COMMON;
+            x.busy += w.paused;
+            if (stale || drop_mips_ || x.busy > kMipsBusyFrames) w.dropped = true;
+        }
+        if ((w.state == TexMips::State::Waiting && !w.dropped) || !g_tex_mips.Passed(w.value)) {
+            ++i;
+            continue;
+        }
+        const bool made = w.state == TexMips::State::Made && !stale;
+        if (!made) {
+            x.fresh->Release();
+            x.fresh = nullptr;
+        }
+        if (w.state == TexMips::State::Poor) {
+            ++pass_.poor;
+            logger::write(
+                "TEXREPL: %ls keeps its one level -- the smaller ones came out at %.1f dB in colour and %.1f dB in "
+                "alpha, and %.0f dB are asked for",
+                x.job.was.load.fq_name.c_str(), w.colour, w.alpha, TexMips::kLeastDb);
+        } else if (x.busy > kMipsBusyFrames) {
+            ++pass_.in_use;
+        }
+        if (!stale && client_ &&
+            (w.state == TexMips::State::Poor || w.state == TexMips::State::Failed || x.busy > kMipsBusyFrames))
+            client_->NoMips(x.job.was, w.state == TexMips::State::Poor);
+        if (x.base) {
+            if (!made && !stale && !x.job.shift) // as large as it was to be, at least
+                x.fresh = x.base;
+            else
+                x.base->Release();
+            x.base = nullptr;
+        }
+        pass_.mipped += made;
+        x.work.reset();
+        if (!stale && (x.fresh || made))
+            ready.push_back(std::move(x));
+        else
+            Drop(x.job.was);
+        mipping_.erase(mipping_.begin() + (ptrdiff_t)i);
+    }
+}
+
 void TexReplace::StartStream(Loaded& x, std::vector<Loaded>& ready)
 {
     const D3D12_RESOURCE_DESC rd = x.job.was.dx12->GetDesc();
@@ -386,6 +522,7 @@ void TexReplace::Run()
         std::shared_ptr<TexEncoder::Stream> stream;
         const char* why = nullptr;
         ID3D11Resource* fresh = nullptr;
+        ID3D11Resource* base = nullptr;
         if (!current) {
             why = "the inis were reloaded";
         } else if (!PortApi::TextureFileUnchanged(job.was.load)) {
@@ -393,6 +530,21 @@ void TexReplace::Run()
         } else if (job.from_file) {
             stream = std::make_shared<TexEncoder::Stream>();
             if (!TexEncoder::Open(job.was.load.filename, job.shift, stream.get(), &why)) stream.reset();
+        } else if (job.mips != Mips::No) { // made here: an empty one this large can take the driver a while
+            if (job.mips == Mips::OfFile) base = PortApi::LoadDeferredTexture(job.was.load);
+            const MigotoPort::WrapResource* const of = MigotoPort::AsWrapResource(base ? base : job.was.res);
+            const D3D12_RESOURCE_DESC rd = of && of->dx12 ? of->dx12->GetDesc() : D3D12_RESOURCE_DESC{};
+            if (TexMips::Makes(rd)) EmptyLike(job, rd, TexMips::Levels(rd.Width, rd.Height) - job.shift, &fresh);
+            if (fresh) g_tex_mips.Reserve(g_addon.d3d12_device, rd);
+            if (base && !fresh) { // no room for its levels, or another file by now
+                if (job.shift) {
+                    base->Release();
+                } else {
+                    fresh = base;
+                    job.mips = Mips::No;
+                }
+                base = nullptr;
+            }
         } else {
             fresh = PortApi::LoadDeferredTexture(job.was.load);
         }
@@ -400,7 +552,7 @@ void TexReplace::Run()
             std::lock_guard l(mtx_);
             --working_;
             if (fresh || stream) pending_bytes_ += job.bytes;
-            loaded_.push_back({ std::move(job), fresh, 0, 0, stream, why });
+            loaded_.push_back({ std::move(job), fresh, 0, 0, stream, why, base });
         }
         if (!stream) continue;
         for (UINT b = 0; b < stream->bands && g_tex_encoder.ReadBand(stream, b); ++b) {
@@ -460,8 +612,9 @@ void TexReplace::SwapReady(std::vector<Loaded>& ready)
         else if (pass_.pass == Pass::Full)
             halved_.erase(was.load.fq_name);
         if (pass_.pass == Pass::Sized && client_) client_->Swapped(was.load.fq_name, to);
-        if (x.enc) ++pass_.encoded;
+        if (x.enc && x.job.mips == Mips::No) ++pass_.encoded;
         if (x.job.from_file) ++pass_.banded;
+        if (x.job.mips == Mips::Kept) ++pass_.kept;
         ++pass_.swapped;
         pass_.bytes += x.job.bytes;
         old_to_new[was.res] = x.fresh;
@@ -487,6 +640,11 @@ void TexReplace::EndPass(const char* why)
         PassName(pass_.pass), pass_.swapped, pass_.queued, (double)pass_.bytes / kMiB, ms, why ? " -- " : "",
         why ? why : "", pass_.failed, pass_.stale, pass_.slots.moved_cpu_only, pass_.slots.moved_visible,
         pass_.slots.raced, pass_.slots.backups);
+    if (pass_.mipped || pass_.kept || pass_.poor)
+        logger::write("TEXREPL %s: %u got their smaller levels (%u came out poor and were not taken), %u went down to "
+                      "levels they had; making levels took the card %.0f ms so far, for %.1f million blocks",
+            PassName(pass_.pass), pass_.mipped, pass_.poor, pass_.kept, g_tex_mips.CardMs(),
+            (double)g_tex_mips.Blocks() / 1e6);
     if (pass_.pass == Pass::Sized)
         logger::write(
             "TEXREPL %s: %u of them re-encoded on the graphics card, %u of those from their files a band at a "
@@ -535,19 +693,28 @@ void TexReplace::Tick(ID3D12CommandQueue* queue)
             for (Job& j : jobs_) Drop(j.was);
             jobs_.clear();
         }
+        if (drop_mips_)
+            std::erase_if(jobs_, [](Job& j) {
+                if (j.mips != Mips::OfThis) return false;
+                Drop(j.was);
+                return true;
+            });
     }
     if (gen != pass_.gen) {
         for (Job& j : encodes_) Drop(j.was);
         encodes_.clear();
         for (Job& j : evicts_) Drop(j.was);
         evicts_.clear();
+        for (Job& j : copies_) Drop(j.was);
+        copies_.clear();
     }
     std::vector<Loaded> ready;
     std::vector<Loaded> wait;
     uint64_t freed = 0;
     for (size_t i = 0; i < encoding_.size();) {
         Loaded& x = encoding_[i];
-        if (x.fresh && !g_tex_encoder.Passed(x.enc)) {
+        if (x.fresh &&
+            !(x.job.mips == Mips::Kept ? g_tex_mips.Passed(x.enc) : g_tex_encoder.Passed(x.enc))) {
             ++i;
             continue;
         }
@@ -579,10 +746,12 @@ void TexReplace::Tick(ID3D12CommandQueue* queue)
             }
             continue;
         }
-        bool take = !x.fresh || x.job.gen != gen;
-        if (x.fresh && !take) {
+        const bool mips = x.job.mips != Mips::No;
+        ID3D11Resource* const filled = mips ? x.base : x.fresh; // from its file
+        bool take = !filled || x.job.gen != gen;
+        if (filled && !take) {
             if (!x.stamp) {
-                if (!MigotoPort::UploadPendingFor(x.fresh)) x.stamp = GpuStamp();
+                if (!MigotoPort::UploadPendingFor(filled)) x.stamp = GpuStamp();
             } else {
                 take = GpuPassed(x.stamp);
             }
@@ -593,14 +762,20 @@ void TexReplace::Tick(ID3D12CommandQueue* queue)
         }
         if (x.fresh) freed += x.job.bytes;
         if (x.job.gen == gen) {
-            ready.push_back(std::move(x));
+            if (mips)
+                StartMips(x, ready);
+            else
+                ready.push_back(std::move(x));
             continue;
         }
         if (x.fresh) x.fresh->Release();
+        if (x.base) x.base->Release();
         Drop(x.job.was);
     }
     g_tex_encoder.SubmitBands(g_addon.d3d12_device, queue);
     EndStreams(gen);
+    if (!mipping_.empty()) EndMips(gen, ready);
+    g_tex_mips.Submit(g_addon.d3d12_device, queue);
     {
         std::lock_guard l(mtx_);
         for (Loaded& x : wait) loaded_.push_back(std::move(x));
@@ -620,7 +795,9 @@ void TexReplace::Tick(ID3D12CommandQueue* queue)
         if (!ready.empty()) SwapReady(ready);
         Evict();
         SubmitEncodes(queue);
-        if (idle && encodes_.empty() && streaming_.empty() && encoding_.empty()) EndPass(nullptr);
+        SubmitCopies(queue);
+        if (idle && encodes_.empty() && copies_.empty() && streaming_.empty() && encoding_.empty() && mipping_.empty())
+            EndPass(nullptr);
         return;
     }
     Pass p = request_.exchange(Pass::None, std::memory_order_acq_rel);

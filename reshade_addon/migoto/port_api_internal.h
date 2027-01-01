@@ -58,6 +58,7 @@ struct SharedTexture {
     ID3D11Resource* texture = nullptr; // what those of them that have one hold, no reference; null while none has
     std::vector<CustomResource*> sections; // the first one's name is the texture's
 };
+bool HoldsItsFile(const CustomResource& r, unsigned bind, unsigned misc); // ... alone, for shaders to read
 bool MayShareTexture(const CustomResource& r, unsigned bind, unsigned misc);
 SharedTexture* SharedTextureOf(const CustomResource* r); // null: it is on its own
 // From now on r is one of the sections with this content that load it as `t` says.

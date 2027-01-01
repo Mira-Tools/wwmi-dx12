@@ -81,6 +81,8 @@ struct Options {
     bool skin_mod = false; // the last character gets a mod of textures alone
     int mod_texture = 512; // the side of the mods' textures
     bool twins = false; // every second texture of a mod is a copy of the one before
+    std::wstring mod_levels; // the files of the mods' textures, in sRGB: "one" level, or "averaged" ones in RGBA
+    float zoom = 1.6f; // of the characters; at 24 the one in the middle fills the picture with two parts of its front
     std::vector<std::pair<int, std::vector<int>>> keys; // frame -> virtual keys held for four frames from it
     int rt_at = -1; // an acceleration structure is built in this frame, as with ray tracing on
     std::string back_image; // the back buffer of the last frame as it was presented
@@ -438,25 +440,75 @@ static Texture MakeTexture(uint32_t size, uint32_t seed, uint8_t r, uint8_t g, u
     return t;
 }
 
+// Its first level as the decoder has it, and every smaller one averaged from that: of the light, as sRGB is filtered.
+static std::vector<std::vector<uint8_t>> AveragedLevels(const Texture& t)
+{
+    static constexpr int kWeight[16] = { 0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64 };
+    std::vector<double> at((size_t)t.size * t.size * 4);
+    for (uint32_t b = 0; b < t.mip[0].size() / 16; ++b) {
+        uint64_t w[2];
+        memcpy(w, &t.mip[0][b * 16], 16);
+        unsigned bit = 7; // Bc7Block's mode
+        const auto get = [&](unsigned n) {
+            int v = 0;
+            for (unsigned i = 0; i < n; ++i, ++bit) v |= (int)(w[bit >> 6] >> (bit & 63) & 1) << i;
+            return v;
+        };
+        int e[2][4];
+        for (int c = 0; c < 4; ++c)
+            for (int k = 0; k < 2; ++k) e[k][c] = get(7) * 2;
+        for (int k = 0; k < 2; ++k)
+            for (int c = 0, one = get(1); c < 4; ++c) e[k][c] += one;
+        for (uint32_t i = 0; i < 16; ++i) {
+            const int k = kWeight[get(i ? 4 : 3)];
+            const size_t x = b % (t.size / 4) * 4 + i % 4;
+            const size_t y = b / (t.size / 4) * 4 + i / 4;
+            for (int c = 0; c < 4; ++c) {
+                const double v = (((64 - k) * e[0][c] + k * e[1][c] + 32) >> 6) / 255.0;
+                at[(y * t.size + x) * 4 + c] = c == 3 ? v : v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+            }
+        }
+    }
+    std::vector<std::vector<uint8_t>> out;
+    for (size_t side = t.size;; side /= 2) {
+        std::vector<uint8_t>& level = out.emplace_back(side * side * 4);
+        for (size_t i = 0; i < level.size(); ++i) {
+            const double v = at[i];
+            level[i] = (uint8_t)std::lround(
+                255 * (i % 4 == 3 ? v : v <= 0.0031308 ? v * 12.92 : 1.055 * std::pow(v, 1 / 2.4) - 0.055));
+        }
+        if (side == 1) return out;
+        for (size_t y = 0; y < side / 2; ++y)
+            for (size_t x = 0; x < side / 2; ++x)
+                for (size_t c = 0; c < 4; ++c) {
+                    const double* const from = &at[(y * 2 * side + x * 2) * 4 + c];
+                    at[(y * (side / 2) + x) * 4 + c] = (from[0] + from[4] + from[side * 4] + from[side * 4 + 4]) / 4;
+                }
+    }
+}
+
 static void WriteDds(const fs::path& p, const Texture& t)
 {
+    const bool averaged = g_opt.mod_levels == L"averaged";
+    const std::vector<std::vector<uint8_t>> levels = averaged ? AveragedLevels(t) : t.mip;
+    const size_t n = g_opt.mod_levels == L"one" ? 1 : levels.size();
     std::vector<uint32_t> h(37);
     h[0] = 0x20534444;
     h[1] = 124;
     h[2] = 0x1 | 0x2 | 0x4 | 0x1000 | 0x80000 | 0x20000;
     h[3] = h[4] = t.size;
-    h[5] = (uint32_t)t.mip[0].size();
-    h[7] = t.mips;
+    h[5] = (uint32_t)levels[0].size();
+    h[7] = (uint32_t)n;
     h[19] = 32;
     h[20] = 4;
     h[21] = 0x30315844;
     h[27] = 0x401008;
-    h[32] = 98;
+    h[32] = averaged ? 29 : g_opt.mod_levels.empty() ? 98 : 99;
     h[33] = 3;
     h[35] = 1;
     std::ofstream f(p, std::ios::binary);
     f.write(reinterpret_cast<const char*>(h.data()), 148);
-    for (const auto& m : t.mip) f.write(reinterpret_cast<const char*>(m.data()), (std::streamsize)m.size());
+    for (size_t i = 0; i < n; ++i) f.write(reinterpret_cast<const char*>(levels[i].data()), (std::streamsize)levels[i].size());
     REQUIRE(f.good());
 }
 
@@ -1269,7 +1321,7 @@ void Renderer::BeginChars(Recorder& r, bool clear)
 Renderer::CharFrame Renderer::PrepareChars(Recorder& r, int frame) const
 {
     CharFrame f;
-    const ViewCb view = ViewMatrix(1.6f);
+    const ViewCb view = ViewMatrix(g_opt.zoom);
     f.view_cb = r.ring.Push(&view, sizeof view);
     const float light[64] = { 0.3f, 0.2f, 0.9f, 0 };
     f.light_cb = r.ring.Push(light, sizeof light);
@@ -2502,6 +2554,8 @@ int wmain(int argc, wchar_t** argv)
         else if (a == L"--skin-mod") g_opt.skin_mod = true;
         else if (a == L"--mod-texture") g_opt.mod_texture = num();
         else if (a == L"--twins") g_opt.twins = true;
+        else if (a == L"--mod-levels") g_opt.mod_levels = next();
+        else if (a == L"--zoom") g_opt.zoom = (float)_wtof(next().c_str());
         else if (a == L"--rt-at") g_opt.rt_at = num();
         else if (a == L"--back-image") g_opt.back_image = fs::path(next()).string();
         else if (a == L"--keys") { // <frame>:<vk>+<vk>,<frame>:<vk>

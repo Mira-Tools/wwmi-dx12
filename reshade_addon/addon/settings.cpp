@@ -48,6 +48,7 @@ void AddonSettings::Load(const std::wstring& path)
     tex_mod_budget = budget_step >= 0 && budget_step < kTexBudgetSteps ? budget_step : 1;
     tex_game_share = (std::clamp)(Int(L"tex_game_share", 50), kTexGameShareMin, kTexGameShareMax);
     tex_distance = Int(L"tex_distance", 0) != 0;
+    tex_mips = Int(L"tex_mips", 0) != 0;
     tex_mips_us = (unsigned)(std::clamp)(Int(L"tex_mips_us", 700), 50, 100000);
     workers_low_priority = Int(L"workers_low_priority", 1) != 0;
 #ifdef WWMI_DEBUG

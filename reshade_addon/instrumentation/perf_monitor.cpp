@@ -11,6 +11,7 @@
 #include "../migoto/port_toggles.h"
 #include "../shapekeys/sk_toggles.h"
 #include "../textures/tex_gc.h"
+#include "../textures/tex_budget.h"
 #include "../textures/mod_texture_store.h"
 #include "../hud/hud_hide.h"
 #include "../mods/mod_buffers.h"
@@ -493,6 +494,7 @@ void PerfMonitor::WriteReport(FILE* f, double seconds) const
     std::fprintf(f, "  A14 Texture match cache: %s\n", OnOff(g_settings.texlod_cache));
     std::fprintf(f, "  A26 Wrong texture matches taken back: %s\n", OnOff(g_settings.seed_retractions));
     std::fprintf(f, "  A55 Equal mod textures loaded once: %s\n", OnOff(MigotoPort::g_share_textures));
+    std::fprintf(f, "  A56 Smaller sizes made for mod textures without them: %s\n", OnOff(g_settings.tex_mips));
     std::fprintf(f, "  A16 Mod buffers in video memory: %s\n", OnOff(MigotoPort::g_buffers_in_vram));
     std::fprintf(f, "  A19 Mod texture budget: %s\n", TexBudgetName(g_settings.tex_mod_budget));
     if (g_settings.tex_mod_budget == kTexBudgetBalanced)
@@ -509,6 +511,10 @@ void PerfMonitor::WriteReport(FILE* f, double seconds) const
     const PortApi::SharedTextureTotals same = PortApi::SharedTexturesNow();
     std::fprintf(f, "      Equal mod textures: %u loaded as %u (%.0f MB saved)\n", same.sections, same.textures,
         (double)same.saved / kMiB);
+    if (const TexBudget::Mips mips = g_tex_budget.MipsNow(); mips.made)
+        std::fprintf(f, "      Smaller sizes: made for %u texture(s), %u have them now (%.0f MB); %u of these without their "
+                        "largest size (%.0f MB saved); the graphics card took %.0f ms for all of it\n",
+            mips.made, mips.now, (double)mips.extra / kMiB, mips.lowered, (double)mips.saved / kMiB, g_tex_mips.CardMs());
     {
         const TexGc::Reading& vr = g_tex_gc.Now();
         if (vr.valid) {

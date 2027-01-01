@@ -9,7 +9,7 @@
 #include <thread>
 #include <vector>
 
-// The smaller levels of a mod texture whose file has one alone, made on the graphics card: the largest
+// The smaller levels of a mod texture whose file has one alone (A56, tex_mips), made on the graphics card: the largest
 // is copied as it is, each of the others is an average of it, of the light where the format is sRGB, encoded once
 // (TexMips.hlsl). A little of it in each frame, as long as that takes the card. And the levels of such a texture from
 // one on copied into a smaller one, which encodes nothing. TexReplace puts the results on screen.

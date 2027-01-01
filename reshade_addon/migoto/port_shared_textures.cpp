@@ -39,11 +39,16 @@ SharedTextures& Now()
 }
 } // namespace
 
-bool MayShareTexture(const CustomResource& r, unsigned bind, unsigned misc)
+bool HoldsItsFile(const CustomResource& r, unsigned bind, unsigned misc)
 {
     // One that a list, a pool or a shader writes into holds more than its file.
-    return MigotoPort::g_share_textures && G->share_duplicate_resources && !r.written_by_command_list && !r.pool &&
-        r.pool_index == -2 && bind == D3D11_BIND_SHADER_RESOURCE && !(misc & ~D3D11_RESOURCE_MISC_TEXTURECUBE);
+    return !r.written_by_command_list && !r.pool && r.pool_index == -2 && bind == D3D11_BIND_SHADER_RESOURCE &&
+        !(misc & ~D3D11_RESOURCE_MISC_TEXTURECUBE);
+}
+
+bool MayShareTexture(const CustomResource& r, unsigned bind, unsigned misc)
+{
+    return MigotoPort::g_share_textures && G->share_duplicate_resources && HoldsItsFile(r, bind, misc);
 }
 
 SharedTexture* SharedTextureOf(const CustomResource* r)

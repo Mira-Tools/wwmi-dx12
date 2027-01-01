@@ -485,6 +485,8 @@ struct LoadedTexture {
     ID3D11Resource* res;
     ID3D12Resource* dx12;
     std::vector<std::wstring> namespaces; // of those that hold it
+    bool whole = false; // it holds its file and nothing else, for shaders to read
+    unsigned content = 0; // ... its content (SameFiles); 0 = not known
 };
 inline std::wstring NamespaceOfResource(const std::wstring& fq_name) // Resource\<namespace>\<name>
 {
@@ -494,8 +496,9 @@ inline std::wstring NamespaceOfResource(const std::wstring& fq_name) // Resource
 }
 void LoadedTexturesOf(const wchar_t* ns, std::vector<LoadedTexture>& out);
 void LoadedTexturesAll(std::vector<LoadedTexture>& out); // ... of every namespace
-// An empty texture made as LoadDeferredTexture would make `like`'s, with one level of this size and format.
-ID3D11Resource* CreateEmptyTexture(const DeferredTexture& like, unsigned width, unsigned height, DXGI_FORMAT format);
+// An empty texture made as LoadDeferredTexture would make `like`'s, with `levels` from this size down, in this format.
+ID3D11Resource* CreateEmptyTexture(
+    const DeferredTexture& like, unsigned width, unsigned height, DXGI_FORMAT format, unsigned levels = 1);
 // The [Resource], and who shares with it, hold `fresh` instead of `was`, if they still hold `was`; the caller's
 // reference on `fresh` moves in.
 bool SwapTextureResource(const wchar_t* fq_name, ID3D11Resource* was, ID3D11Resource* fresh);

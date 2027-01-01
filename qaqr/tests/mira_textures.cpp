@@ -208,7 +208,9 @@ filename = c.dds
     Watch(shared, &gone);
     Watch(Of(L"one", L"otherbyte"), &others_gone);
     g_settings.tex_vram_cap_mb = 1;
-    CHECK(Run(gpu, 6, only_b, [&] { return others_gone == 1; }));
+    // All three, which take a pass or two: what was bound last in a slow frame counts as drawn a little longer.
+    CHECK(Run(gpu, 8, only_b,
+        [&] { return others_gone == 1 && !Of(L"one", L"otherspace") && !Of(L"one", L"written"); }));
     CHECK(!gone && Of(L"one", L"a") == shared && Of(L"one", L"b") == shared);
     CHECK(!Of(L"one", L"otherspace") && !Of(L"one", L"written"));
     // ... then it is made smaller, for all of them, ...

@@ -33,7 +33,8 @@ struct AddonSettings {
     int tex_mod_budget = 1; // A19: a TexBudgetName step (textures/tex_toggles.h)
     int tex_game_share = 50; // A25, with A19 Balanced: percent of the budget the game keeps first
     bool tex_distance = false; // A20: mod textures go down as far as the game draws its own (experimental)
-    unsigned tex_mips_us = 700; // the card's time in a frame for the levels of textures (textures/tex_mips.h)
+    bool tex_mips = false; // A56: mod textures whose files have one level get the others (textures/tex_mips.h)
+    unsigned tex_mips_us = 700; // ... the card's time for it in a frame
     bool workers_low_priority = true; // A24: the background workers below normal
     unsigned tex_watch_ms = 2000; // C12: drawn this long, nothing loading, before a lowered texture comes back
     unsigned tex_vram_cap_mb = 0; // C13: the video memory budget taken as at most this; 0 = Windows'
