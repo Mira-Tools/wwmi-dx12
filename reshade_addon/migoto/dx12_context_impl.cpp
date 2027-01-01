@@ -71,7 +71,8 @@ void SetSrvs(char stage, UINT start, UINT num, ID3D11ShaderResourceView* const* 
         const UINT slot = start + i;
         if (si >= 0 && slot < kMaxSRV) {
             BindSlot(st.srv[si][slot], v);
-            st.srv_gen[si][slot] = ++g_srv_write_gen;
+            st.srv_gen[si][slot] = st.srv_stage_gen[si] = ++g_srv_write_gen;
+            st.srv_written[g_srv_write_gen % std::size(st.srv_written)] = (uint16_t)(si * kMaxSRV + slot);
         }
     }
 }
@@ -86,9 +87,11 @@ void InheritSrvsForRead(char stage, UINT start, UINT num)
     if (!br || !br->game.publish_srv || t_publishing || (stage != 'v' && stage != 'p')) return;
     PipeState& st = State();
     const int si = StageIndex(stage);
+    const uint64_t* const reads = stage == 'p' ? br->game.reads_ps : br->game.reads_vs;
     t_publishing = true;
     for (UINT slot = start; slot < kMaxSRV && slot - start < num; ++slot)
-        if (!SetSince(st.srv_gen[si][slot], br->game.srv_gen)) br->game.publish_srv(br->game.user, stage, slot);
+        if ((reads[slot / 64] >> (slot % 64) & 1) && !SetSince(st.srv_gen[si][slot], br->game.srv_gen))
+            br->game.publish_srv(br->game.user, stage, slot);
     t_publishing = false;
 }
 
@@ -260,8 +263,7 @@ bool ShimBufferForCompute(
         va += skip;
         sz = (UINT)bytes;
     }
-    const D3D12_GPU_VIRTUAL_ADDRESS base = wr->dx12->GetGPUVirtualAddress();
-    const UINT64 width = wr->dx12->GetDesc().Width;
+    const auto [width, base] = wr->Buffer();
     if (va < base || va >= base + width) {
         *why = "relocated (replacement not tracked)";
         return false;
@@ -301,7 +303,7 @@ bool ShimObjectForeign(void* object)
 static void ReadyForGameDraw(ID3D12GraphicsCommandList* cl, ID3D11Resource* res, D3D12_RESOURCE_STATES to)
 {
     WrapResource* w = AsWrapResource(res);
-    if (w && w->dx12 && OwnedBuffer(w->dx12)) OwnedTransition(cl, w->dx12, to);
+    if (w && w->dx12) TransitionIfOwned(cl, w->dx12, to);
 }
 
 void STDMETHODCALLTYPE Dx12Context::VSSetShaderResources(UINT s, UINT n, ID3D11ShaderResourceView* const* v)
@@ -366,7 +368,7 @@ static void PublishVsCbRoots(UINT s, UINT n)
             sz = (UINT)bytes;
             WrapResource* w = AsWrapResource(st.cb[0][slot]);
             const D3D12_GPU_VIRTUAL_ADDRESS snap = (w && w->dx12 && OwnedBuffer(w->dx12))
-                ? StaticCbSnapshot(br.cl, w->dx12, va - w->dx12->GetGPUVirtualAddress(), sz)
+                ? StaticCbSnapshot(br.cl, w->dx12, va - w->Buffer().va, sz)
                 : 0;
             if (!snap) ReadyForGameDraw(br.cl, st.cb[0][slot], D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
             br.cl->SetGraphicsRootConstantBufferView((UINT)root, snap ? snap : va);

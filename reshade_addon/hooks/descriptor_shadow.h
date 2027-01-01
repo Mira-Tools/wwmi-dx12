@@ -164,6 +164,13 @@ struct PagedViewMap {
         return r && still_live(r, key, at_seq) ? res : nullptr;
     }
     bool find(uint64_t key, ResInfo& out) { return find_seq(key, 0, out); }
+    // Which of the views made at this handle one after the other is there now; 0 = none.
+    uint32_t made_at(uint64_t key)
+    {
+        ID3D12Resource* res = nullptr;
+        const Rec* const r = live_rec(key, 0, &res);
+        return r ? r->seq.load(std::memory_order_acquire) : 0;
+    }
     uint32_t current_seq() const { return seq.load(std::memory_order_acquire); }
     uint32_t next_seq()
     {
@@ -592,6 +599,8 @@ public:
     bool StampIn(const HeapKey& key, ID3D12Resource** swapped, uint32_t* wrote_frame, uint8_t* wrote_src);
     // The resource a view handle was created on.
     bool FindView(uint64_t view, ResInfo& out);
+    // The format a view was made with, as the device says.
+    uint32_t ViewFormat(reshade::api::device* device, uint64_t view);
     FlatHeapMap::Entry* EntryOf(uint64_t heap);
     bool FindCbv(const HeapKey& key, HeapCbv& out);
     // The tracked heap slot a CPU descriptor handle points into. False = no heap we track holds it.

@@ -48,6 +48,10 @@ struct GameBindings {
         void* user, char stage, char kind, unsigned reg, unsigned cb_bytes, D3D12_CPU_DESCRIPTOR_HANDLE dst) = nullptr;
     // Publishes the game's texture at <stage>-t<slot> into the slot, or clears what an earlier publish left there.
     void (*publish_srv)(void* user, char stage, unsigned slot) = nullptr;
+    // The texture registers the draw's vertex and its pixel shader read, a bit each: publish_srv does nothing for the
+    // others.
+    uint64_t reads_vs[2] = { ~0ull, ~0ull };
+    uint64_t reads_ps[2] = { ~0ull, ~0ull };
     // The game's pipeline at that draw with the list's shaders and root signature in its place and the rest of its
     // state kept, as DX11 keeps the context's state around a [CustomShader]'s shaders; null when it cannot be made.
     ID3D12PipelineState* (*pipeline)(void* user, const ModPipeline& mp) = nullptr;

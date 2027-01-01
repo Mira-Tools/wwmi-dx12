@@ -126,6 +126,19 @@ struct WrapResource {
     uint64_t queued_seq = 0;
     UploadRecord flushed;
     UploadFootprint upload_fp;
+    // `dx12`, a buffer, as Direct3D describes it. Asked once: one of ours stays in its wrapper for good, and whoever
+    // points the wrapper of a game buffer at another calls Repointed.
+    struct Allocation {
+        UINT64 bytes = 0;
+        D3D12_GPU_VIRTUAL_ADDRESS va = 0;
+    };
+    const Allocation& Buffer() const
+    {
+        if (!allocation_.bytes) allocation_ = { dx12->GetDesc().Width, dx12->GetGPUVirtualAddress() };
+        return allocation_;
+    }
+    void Repointed() { allocation_ = {}; }
+    void* handle_info = nullptr; // the engine's record of it (G->mResources), for a wrapper that is there for good
     // Where this buffer starts in `dx12`: a game buffer is a window (gpu_va) into a bigger allocation.
     UINT64 WindowOffset() const
     {
@@ -134,6 +147,9 @@ struct WrapResource {
         return gpu_va > base ? gpu_va - base : 0;
     }
     virtual ~WrapResource();
+
+private:
+    mutable Allocation allocation_;
 };
 
 void WrapStats(long* created, long* destroyed, long* live);
@@ -301,6 +317,10 @@ struct ShaderCode {
     uint64_t content_hash = 0; // of `code`, taken at the first PSO lookup; the PSO cache key
     std::wstring source; // a pixel shader drawn on the game's vertex shader: its [CustomShader]'s HLSL file
     bool source_looked_up = false;
+    // A compute shader's root signature and pipeline, which stay for good once they are made (dx12_pipeline.cpp).
+    const void* dispatch_root = nullptr;
+    ID3D12PipelineState* dispatch_pipeline = nullptr;
+    unsigned dispatched = 0;
     virtual ~ShaderCode() = default;
 };
 ShaderCode* AsShaderCode(void* p);

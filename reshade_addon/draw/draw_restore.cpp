@@ -257,9 +257,7 @@ void InheritGameTexture(void* user, char stage, unsigned slot)
     const uint32_t lod =
         !resident || PortApi::TextureHashHasSections(resident) ? resident : g_tex_select.LodTargetOf(resident);
     const uint32_t hash = lod && PortApi::TextureHashHasSections(lod) ? lod : resident;
-    const unsigned fmt = ri.view_handle
-        ? (unsigned)cmd_list->get_device()->get_resource_view_desc(reshade::api::resource_view{ ri.view_handle }).format
-        : 0u;
+    const unsigned fmt = ri.view_handle ? g_descriptors.ViewFormat(cmd_list->get_device(), ri.view_handle) : 0u;
     [[maybe_unused]] const int pushed = PortApi::PushGameTexture(stage, slot, ri.res, hash, fmt);
 #ifdef WWMI_DEBUG
     if (pushed == PortApi::kPushTexOverMod && g_tex_trace.On(hash))
@@ -290,7 +288,12 @@ bool GameVertexRegisters(void* user, std::vector<MigotoPort::GameRegister>& out)
 
 void InheritGameBindings(PortApi::DrawListScope& scope, reshade::api::command_list* cmd_list)
 {
-    scope.Inherit(InheritGameDescriptor, InheritGameTexture, GamePipelineWith, GameVertexRegisters, cmd_list);
+    const uint64_t pso = g_command_lists.Gfx(cmd_list).gfx_pso;
+    uint64_t vs[2];
+    uint64_t ps[2];
+    g_pipelines.SrvRegs(pso, 'v').ReadsOf(vs);
+    g_pipelines.SrvRegs(pso, 'p').ReadsOf(ps);
+    scope.Inherit(InheritGameDescriptor, InheritGameTexture, vs, ps, GamePipelineWith, GameVertexRegisters, cmd_list);
 }
 
 uint32_t DeclaredCbBytes(reshade::api::command_list* cmd_list, char stage, uint64_t va)
@@ -355,10 +358,8 @@ uint16_t PushGameConstantBuffers(reshade::api::command_list* cmd_list, char stag
     if (!declared_by_reg) return pushed;
     uint64_t ps_hash = 0;
     if (unveil && stage == 'p') ps_hash = g_command_lists.Shaders(cmd_list).ps;
-    for (unsigned reg = 0; reg < MigotoPort::kMaxCB; ++reg) {
-        if ((skip >> reg) & 1u) continue;
-        const uint32_t declared = (*declared_by_reg)[reg];
-        if (!declared) continue;
+    for (const auto& [reg, declared] : declared_by_reg->all) {
+        if (reg >= MigotoPort::kMaxCB || !declared || ((skip >> reg) & 1u)) continue;
         const RegBind rb = GameRegister(g, stage, 'b', reg);
         const RootCbvBind* cb = rb.param < 64 && !rb.is_table && g.kind[rb.param] == CmdRootArgs::kCbv
             ? &g_command_lists.Cbv(cmd_list).binds[rb.param]
@@ -645,14 +646,7 @@ void RestoreGameState(DrawContext& ctx)
             if (ctx.save_ib_set) d3d12_cl->IASetIndexBuffer(&ctx.save_ib);
         }
         if (g_draw_toggles.restore_vbib) {
-            for (int s = 0; s < 5; ++s) {
-                if (ctx.save_vb_set[s])
-                    d3d12_cl->IASetVertexBuffers(s, 1, &ctx.save_vb[s]);
-                else {
-                    D3D12_VERTEX_BUFFER_VIEW nullv = { 0, 0, 0 };
-                    d3d12_cl->IASetVertexBuffers(s, 1, &nullv);
-                }
-            }
+            d3d12_cl->IASetVertexBuffers(0, 5, ctx.save_vb); // one that was not set is null, which is what it is to be
             for (int s = 5; s < 8; ++s)
                 if (ctx.reloc_vb_mask & (1u << s)) d3d12_cl->IASetVertexBuffers(s, 1, &ctx.save_vb[s]);
             if (ctx.save_ib_set) d3d12_cl->IASetIndexBuffer(&ctx.save_ib);

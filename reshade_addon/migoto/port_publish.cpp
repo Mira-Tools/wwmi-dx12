@@ -90,6 +90,14 @@ template <class Wrap> struct SlotWrappers {
     }
 };
 
+// The wrapper holds the game's buffer, so for as long as it is the same one it is as big and where it was.
+void Repoint(MigotoPort::WrapBuffer* w, ID3D12Resource* res)
+{
+    if (w->dx12 == res) return;
+    MigotoPort::BindSlot(w->dx12, res);
+    w->Repointed();
+}
+
 void ForgetOverrideCandidates(ResourceHandleInfo& info)
 {
     info.texture_override_candidates_valid = false;
@@ -97,17 +105,20 @@ void ForgetOverrideCandidates(ResourceHandleInfo& info)
     info.texture_override_candidates.fuzzy_matches.clear();
 }
 
-// Once it is there it stays, as the wrappers do.
-ResourceHandleInfo& HandleInfoOf(ID3D11Resource* w)
+// Once it is there it stays, as the wrappers do that the game's resources are published through.
+template <class Wrap> ResourceHandleInfo& HandleInfoOf(Wrap* w)
 {
-    const auto [i, added] = G->mResources.try_emplace(w);
-    if (added) ResourceGeneration(w).fetch_add(1, std::memory_order_relaxed);
-    return i->second;
+    if (!w->handle_info) {
+        const auto [i, added] = G->mResources.try_emplace(w);
+        if (added) ResourceGeneration(w).fetch_add(1, std::memory_order_relaxed);
+        w->handle_info = &i->second;
+    }
+    return *static_cast<ResourceHandleInfo*>(w->handle_info);
 }
 
 void RegisterGameBuffer(MigotoPort::WrapBuffer* w, unsigned hash)
 {
-    ResourceHandleInfo& info = HandleInfoOf((ID3D11Resource*)w);
+    ResourceHandleInfo& info = HandleInfoOf(w);
     if (info.type != D3D11_RESOURCE_DIMENSION_BUFFER || info.hash != hash) ForgetOverrideCandidates(info);
     info.type = D3D11_RESOURCE_DIMENSION_BUFFER;
     info.hash = hash;
@@ -136,7 +147,7 @@ void TrackDHashMips(ResourceHandleInfo& info, ID3D12Resource* res)
 
 void RegisterGameTexture2D(MigotoPort::WrapTexture2D* w, unsigned content_hash)
 {
-    ResourceHandleInfo& info = HandleInfoOf((ID3D11Resource*)w);
+    ResourceHandleInfo& info = HandleInfoOf(w);
     if (info.type != D3D11_RESOURCE_DIMENSION_TEXTURE2D || memcmp(&info.desc2D, &w->desc, sizeof w->desc) != 0)
         ForgetOverrideCandidates(info);
     info.type = D3D11_RESOURCE_DIMENSION_TEXTURE2D;
@@ -150,38 +161,47 @@ struct NoDrops : SlotCache::DropListener {
     void OnSlotDropped(wchar_t, unsigned) override {}
 };
 
-// The slot set on the context itself, not through the engine's slot cache: a slot read publishes while that is being
-// filled (PublishingForRead), and emptying it then loses the slots already in it. At any other time it may hold the
-// slot: it is emptied.
-bool SetViaTarget(ResourceCopyTarget& tgt, ID3D11Resource* res, ID3D11View* view)
+// The context itself, to set a slot on past the engine's slot cache: a slot read publishes while that is being filled
+// (PublishingForRead), and emptying it then loses the slots already in it. At any other time it may hold the slot: it
+// is emptied.
+ID3D11DeviceContext1* PastSlotCache()
 {
     if (!MigotoPort::PublishingForRead()) EndSlotCacheScope(&g_ctx);
-    ID3D11DeviceContext1* const ctx = g_ctx.GetPassThroughOrigContext1();
+    return g_ctx.GetPassThroughOrigContext1();
+}
+
+void SetConstantBuffer(char stage, unsigned slot, ID3D11Buffer* cb)
+{
+    ID3D11DeviceContext1* const ctx = PastSlotCache();
+    if (!ctx) return;
+    switch (stage) {
+    case 'v': ctx->VSSetConstantBuffers(slot, 1, &cb); break;
+    case 'h': ctx->HSSetConstantBuffers(slot, 1, &cb); break;
+    case 'd': ctx->DSSetConstantBuffers(slot, 1, &cb); break;
+    case 'g': ctx->GSSetConstantBuffers(slot, 1, &cb); break;
+    case 'p': ctx->PSSetConstantBuffers(slot, 1, &cb); break;
+    case 'c': ctx->CSSetConstantBuffers(slot, 1, &cb); break;
+    }
+}
+
+void SetShaderResource(char stage, unsigned slot, ID3D11ShaderResourceView* srv)
+{
+    ID3D11DeviceContext1* const ctx = PastSlotCache();
+    if (!ctx) return;
+    switch (stage) {
+    case 'v': ctx->VSSetShaderResources(slot, 1, &srv); break;
+    case 'h': ctx->HSSetShaderResources(slot, 1, &srv); break;
+    case 'd': ctx->DSSetShaderResources(slot, 1, &srv); break;
+    case 'g': ctx->GSSetShaderResources(slot, 1, &srv); break;
+    case 'p': ctx->PSSetShaderResources(slot, 1, &srv); break;
+    case 'c': ctx->CSSetShaderResources(slot, 1, &srv); break;
+    }
+}
+
+bool SetViaTarget(ResourceCopyTarget& tgt, ID3D11Resource* res, ID3D11View* view)
+{
+    ID3D11DeviceContext1* const ctx = PastSlotCache();
     if (!ctx) return false;
-    if (tgt.type == ResourceCopyTargetType::CONSTANT_BUFFER) {
-        auto* const cb = (ID3D11Buffer*)res;
-        switch (tgt.shader_type) {
-        case L'v': ctx->VSSetConstantBuffers(tgt.slot, 1, &cb); return true;
-        case L'h': ctx->HSSetConstantBuffers(tgt.slot, 1, &cb); return true;
-        case L'd': ctx->DSSetConstantBuffers(tgt.slot, 1, &cb); return true;
-        case L'g': ctx->GSSetConstantBuffers(tgt.slot, 1, &cb); return true;
-        case L'p': ctx->PSSetConstantBuffers(tgt.slot, 1, &cb); return true;
-        case L'c': ctx->CSSetConstantBuffers(tgt.slot, 1, &cb); return true;
-        }
-        return false;
-    }
-    if (tgt.type == ResourceCopyTargetType::SHADER_RESOURCE) {
-        auto* const srv = (ID3D11ShaderResourceView*)view;
-        switch (tgt.shader_type) {
-        case L'v': ctx->VSSetShaderResources(tgt.slot, 1, &srv); return true;
-        case L'h': ctx->HSSetShaderResources(tgt.slot, 1, &srv); return true;
-        case L'd': ctx->DSSetShaderResources(tgt.slot, 1, &srv); return true;
-        case L'g': ctx->GSSetShaderResources(tgt.slot, 1, &srv); return true;
-        case L'p': ctx->PSSetShaderResources(tgt.slot, 1, &srv); return true;
-        case L'c': ctx->CSSetShaderResources(tgt.slot, 1, &srv); return true;
-        }
-        return false;
-    }
     static SlotCache* const cache = new SlotCache; // under the engine lock, as every publisher
     CommandListState cls{};
     cls.mHackerDevice = &g_dev;
@@ -212,6 +232,7 @@ void PushGameVertexBuffer(unsigned slot, ID3D12Resource* res, unsigned long long
     if (w->dx12 != res) w->heap_type = (D3D12_HEAP_TYPE)0;
     w->foreign = true;
     w->dx12 = res;
+    w->Repointed();
     if (!res) {
         w->gpu_va = 0;
         MigotoPort::BindSlot(st.vb[slot], (ID3D11Buffer*)nullptr);
@@ -253,6 +274,7 @@ void PushGameIndexBuffer(ID3D12Resource* res, unsigned long long gpu_va_base, un
     if (w->dx12 != res) w->heap_type = (D3D12_HEAP_TYPE)0; // foreign, as the VB wrapper above
     w->foreign = true;
     w->dx12 = res;
+    w->Repointed();
     if (!res) {
         w->gpu_va = 0;
         MigotoPort::BindSlot(st.ib, (ID3D11Buffer*)nullptr);
@@ -311,7 +333,7 @@ void PushGameConstantBufferRecord(
     }
     if (w->dx12 != res) w->heap_type = (D3D12_HEAP_TYPE)0; // foreign, as the VB wrapper above
     w->foreign = true;
-    MigotoPort::BindSlot(w->dx12, res);
+    Repoint(w, res);
     w->gpu_va = (D3D12_GPU_VIRTUAL_ADDRESS)gpu_va; // the window into the ring, not the ring
     w->desc = GameConstantBufferDesc(dx11_byte_width);
     RegisterGameBuffer(w, GameConstantBufferHash(dx11_byte_width));
@@ -329,14 +351,9 @@ void PushGameConstantBuffer(char stage, unsigned slot, ID3D12Resource* res, unsi
     if (si < 0) return;
     if (slot >= (unsigned)MigotoPort::kMaxCB) return;
 
-    ResourceCopyTarget tgt;
-    tgt.type = ResourceCopyTargetType::CONSTANT_BUFFER;
-    tgt.shader_type = (wchar_t)stage;
-    tgt.slot = slot;
-
     if (!g_ctx.GetPassThroughOrigContext1()) return;
     if (!res) {
-        SetViaTarget(tgt, nullptr, nullptr);
+        SetConstantBuffer(stage, slot, nullptr);
         return;
     }
 
@@ -361,7 +378,7 @@ void PushGameConstantBuffer(char stage, unsigned slot, ID3D12Resource* res, unsi
     }
     if (w->dx12 != res) w->heap_type = (D3D12_HEAP_TYPE)0; // foreign, as the VB wrapper above
     w->foreign = true;
-    MigotoPort::BindSlot(w->dx12, res); // re-point it at what the game has bound NOW
+    Repoint(w, res); // at what the game has bound NOW
     w->gpu_va = (D3D12_GPU_VIRTUAL_ADDRESS)gpu_va; // the window into the ring, not the ring
     w->desc = GameConstantBufferDesc(dx11_byte_width);
     w->exact_width = exact_width && dx11_byte_width;
@@ -393,7 +410,7 @@ void PushGameConstantBuffer(char stage, unsigned slot, ID3D12Resource* res, unsi
                                 : "(recognised)");
         }
     }
-    SetViaTarget(tgt, (ID3D11Resource*)w, nullptr);
+    SetConstantBuffer(stage, slot, w);
 }
 
 static D3D11_BUFFER_DESC GameComputeUavBufferDesc(unsigned byte_width)
@@ -526,7 +543,7 @@ int PushGameComputeUav(unsigned slot, ID3D12Resource* res, unsigned byte_width, 
 
     if (!res) byte_width = 0; // clearing the slot: ignore whatever the caller passed
     MigotoPort::WrapBuffer* w = g_gameuav_res.Get(g_gameuav_res.At(0, slot));
-    MigotoPort::BindSlot(w->dx12, res);
+    Repoint(w, res);
     if (res) {
         w->desc = GameComputeUavBufferDesc(byte_width);
         w->foreign = true; // the GAME made this buffer; our `state` field has no authority over it
@@ -604,26 +621,11 @@ int PushGameTexture(char stage, unsigned slot, ID3D12Resource* res, unsigned con
     if (si < 0) return kPushTexBadSlot;
     if (slot >= (unsigned)MigotoPort::kMaxSRV) return kPushTexBadSlot;
 
-    int result = kPushTexPublished;
-    {
-        ID3D11ShaderResourceView* cur = nullptr;
-        if (ID3D11DeviceContext1* octx = g_ctx.GetPassThroughOrigContext1()) {
-            switch (stage) {
-            case 'v': octx->VSGetShaderResources(slot, 1, &cur); break;
-            case 'h': octx->HSGetShaderResources(slot, 1, &cur); break;
-            case 'd': octx->DSGetShaderResources(slot, 1, &cur); break;
-            case 'g': octx->GSGetShaderResources(slot, 1, &cur); break;
-            case 'p': octx->PSGetShaderResources(slot, 1, &cur); break;
-            case 'c': octx->CSGetShaderResources(slot, 1, &cur); break;
-            }
-        }
-        if (cur) {
-            const bool ours = MigotoPort::AsWrapView(cur) && MigotoPort::AsWrapView(cur)->kind == 't' &&
-                PublishedTextureView(si, slot) == cur;
-            cur->Release();
-            if (!ours) result = kPushTexOverMod; // a mod override (or something else) held this slot
-        }
-    }
+    // Looked at in the state itself: asking the context would publish the slot for that read first.
+    const ID3D11ShaderResourceView* const cur = MigotoPort::State().srv[si][slot];
+    const int result = cur && cur != PublishedTextureView(si, slot)
+        ? kPushTexOverMod // a mod override (or something else) held this slot
+        : kPushTexPublished;
 
     // The per-slot caches live at file scope (see above) so the guard and this step share them.
     MigotoPort::WrapTexture2D* w = g_gametex_res.Get(g_gametex_res.At(si, slot));
@@ -639,13 +641,9 @@ int PushGameTexture(char stage, unsigned slot, ID3D12Resource* res, unsigned con
     v->desc.Format = view_format ? (DXGI_FORMAT)view_format : EnsureNotTypeless(w->desc.Format);
     v->desc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
     v->desc.Texture2D.MipLevels = w->desc.MipLevels;
-    if (res && g_filters_loaded) TrackDHashMips(HandleInfoOf((ID3D11Resource*)w), res);
+    if (res && g_filters_loaded) TrackDHashMips(HandleInfoOf(w), res);
 
-    ResourceCopyTarget tgt;
-    tgt.type = ResourceCopyTargetType::SHADER_RESOURCE;
-    tgt.shader_type = (wchar_t)stage;
-    tgt.slot = slot;
-    SetViaTarget(tgt, res ? (ID3D11Resource*)w : nullptr, res ? (ID3D11View*)v : nullptr);
+    SetShaderResource(stage, slot, res ? (ID3D11ShaderResourceView*)v : nullptr);
     return result;
 }
 
@@ -680,18 +678,14 @@ int PushGameBufferSrv(char stage, unsigned slot, ID3D12Resource* res, unsigned l
     const bool held = cur != nullptr;
     const bool ours = held && (ID3D11ShaderResourceView*)g_gamebufsrv_view.At(si, slot).current == cur;
     if (cur) cur->Release();
-    ResourceCopyTarget tgt;
-    tgt.type = ResourceCopyTargetType::SHADER_RESOURCE;
-    tgt.shader_type = (wchar_t)stage;
-    tgt.slot = slot;
     if (!res) {
-        if (ours) SetViaTarget(tgt, nullptr, nullptr);
+        if (ours) SetShaderResource(stage, slot, nullptr);
         return kPushTexPublished;
     }
     MigotoPort::WrapBuffer* w = g_gamebufsrv_res.Get(g_gamebufsrv_res.At(si, slot));
     if (w->dx12 != res) w->heap_type = (D3D12_HEAP_TYPE)0;
     w->foreign = true;
-    MigotoPort::BindSlot(w->dx12, res);
+    Repoint(w, res);
     w->gpu_va = (D3D12_GPU_VIRTUAL_ADDRESS)gpu_va;
     D3D11_BUFFER_DESC bd{};
     bd.ByteWidth = byte_width;
@@ -708,7 +702,7 @@ int PushGameBufferSrv(char stage, unsigned slot, ID3D12Resource* res, unsigned l
     v->desc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
     v->desc.Buffer.FirstElement = 0;
     v->desc.Buffer.NumElements = byte_width / 4;
-    SetViaTarget(tgt, (ID3D11Resource*)w, (ID3D11View*)v);
+    SetShaderResource(stage, slot, (ID3D11ShaderResourceView*)v);
     return ours || !held ? kPushTexPublished : kPushTexOverMod;
 }
 
@@ -825,20 +819,8 @@ void UnpushGameTexture(char stage, unsigned slot)
     if (!g_loaded) return;
     const int si = MigotoPort::StageIndex(stage);
     if (si < 0 || slot >= (unsigned)MigotoPort::kMaxSRV) return;
-    ID3D11DeviceContext1* octx = g_ctx.GetPassThroughOrigContext1();
-    if (!octx) return;
-    ID3D11ShaderResourceView* cur = nullptr;
-    switch (stage) {
-    case 'v': octx->VSGetShaderResources(slot, 1, &cur); break;
-    case 'h': octx->HSGetShaderResources(slot, 1, &cur); break;
-    case 'd': octx->DSGetShaderResources(slot, 1, &cur); break;
-    case 'g': octx->GSGetShaderResources(slot, 1, &cur); break;
-    case 'p': octx->PSGetShaderResources(slot, 1, &cur); break;
-    case 'c': octx->CSGetShaderResources(slot, 1, &cur); break;
-    }
-    const bool ours = cur && PublishedTextureView(si, slot) == cur;
-    if (cur) cur->Release();
-    if (ours) PushGameTexture(stage, slot, nullptr, 0);
+    const ID3D11ShaderResourceView* const cur = MigotoPort::State().srv[si][slot];
+    if (cur && cur == PublishedTextureView(si, slot)) PushGameTexture(stage, slot, nullptr, 0);
 }
 
 void PushGameDepthTarget(ID3D12Resource* res)

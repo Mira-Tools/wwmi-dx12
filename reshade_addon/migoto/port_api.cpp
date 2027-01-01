@@ -281,13 +281,16 @@ bool DrawListScope::BackBuffer(ID3D12Resource* game_rt0)
 }
 
 void DrawListScope::Inherit(bool (*descriptor)(void*, char, char, unsigned, unsigned, D3D12_CPU_DESCRIPTOR_HANDLE),
-    void (*publish_srv)(void*, char, unsigned), ID3D12PipelineState* (*pipeline)(void*, const MigotoPort::ModPipeline&),
+    void (*publish_srv)(void*, char, unsigned), const uint64_t* reads_vs, const uint64_t* reads_ps,
+    ID3D12PipelineState* (*pipeline)(void*, const MigotoPort::ModPipeline&),
     bool (*vertex_registers)(void*, std::vector<MigotoPort::GameRegister>&), void* user)
 {
     std::lock_guard<EngineMutex> engine_lk(EngineLock());
     MigotoPort::GameBindings g;
     g.descriptor = descriptor;
     g.publish_srv = publish_srv;
+    std::copy_n(reads_vs, std::size(g.reads_vs), g.reads_vs);
+    std::copy_n(reads_ps, std::size(g.reads_ps), g.reads_ps);
     g.pipeline = pipeline;
     g.vertex_registers = vertex_registers;
     g.user = user;

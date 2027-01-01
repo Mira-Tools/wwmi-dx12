@@ -280,6 +280,22 @@ bool DescriptorShadow::FindView(uint64_t view, ResInfo& out)
     return views_.find(view, out);
 }
 
+uint32_t DescriptorShadow::ViewFormat(reshade::api::device* device, uint64_t view)
+{
+    const auto ask = [&] { return (uint32_t)device->get_resource_view_desc(reshade::api::resource_view{ view }).format; };
+    struct Asked {
+        uint64_t view = 0;
+        uint32_t made = 0;
+        uint32_t format = 0;
+    };
+    thread_local Asked t_asked[128];
+    const uint32_t made = views_.made_at(view);
+    if (!made) return ask();
+    Asked& a = t_asked[(view >> 5 ^ view >> 12) & (std::size(t_asked) - 1)];
+    if (a.view != view || a.made != made) a = { view, made, ask() };
+    return a.format;
+}
+
 FlatHeapMap::Entry* DescriptorShadow::EntryOf(uint64_t heap)
 {
     return heaps_.entry_of(heap);

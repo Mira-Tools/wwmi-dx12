@@ -23,6 +23,7 @@
 #include "../instrumentation/diag_gate.h"
 #include "../core/d3d12_buffer.h"
 #include "../core/d3d12_barrier.h"
+#include "../core/handle_table.h"
 #include "prof_core.h" // PROF(PL_*), ProfGpuWork: IssueDraw/IssueDispatch and the upload path
 #include "dx12_pipeline_internal.h"
 #include "dx12_skcap.h"
@@ -378,21 +379,54 @@ static bool Promotable(const WrapResource* r, D3D12_RESOURCE_STATES to)
     return to != D3D12_RESOURCE_STATE_COMMON && (to & tex) == to;
 }
 
-using ListBufStates = std::vector<std::pair<ID3D12Resource*, D3D12_RESOURCE_STATES>>;
-std::mutex g_list_buf_mtx;
-std::unordered_set<ID3D12Resource*> g_owned_bufs;
-std::unordered_map<ID3D12GraphicsCommandList*, ListBufStates> g_list_buf;
-std::unordered_map<ID3D12Resource*, uint64_t> g_owned_writes;
-std::unordered_map<ID3D12GraphicsCommandList*, uint64_t> g_list_recording;
-uint64_t g_list_recordings = 0;
+// A buffer of ours, by its address, which another may have after it.
+struct OurBuffer {
+    std::atomic<bool> owned{ false };
+    std::atomic<uint64_t> writes{ 0 }; // times a list began to write it, never less than before
+    std::atomic<uint32_t> place{ 0 }; // where the list that used it last has it in its ListPort::states
+};
+HandleTable<OurBuffer> g_our_buffers;
+
+uint64_t KeyOf(const void* p)
+{
+    return reinterpret_cast<uint64_t>(p);
+}
+
+// A copy of constants, kept as long as its list records.
+struct CbSnapshotUse {
+    ID3D12Resource* src;
+    UINT64 src_off;
+    UINT bytes;
+    uint64_t writes;
+    D3D12_GPU_VIRTUAL_ADDRESS va;
+};
+
+// What the port knows of a command list from its reset to its close. Direct3D leaves a list to one thread at a time,
+// and with it goes this: there is no lock.
+struct ListPort {
+    std::vector<std::pair<ID3D12Resource*, D3D12_RESOURCE_STATES>> states; // of our buffers
+    std::vector<ID3D12Resource*> owed_uav; // dispatches wrote these, and nothing has waited for it yet
+    std::vector<CbSnapshotUse> snapshots;
+    uint64_t recording = 0; // 0 = not between its reset and its close
+};
+HandleTable<ListPort> g_list_ports; // a record per list, never freed
+std::atomic<uint64_t> g_list_recordings{ 0 };
 std::atomic<uint64_t> g_upload_seq{ 0 };
+
+ListPort& PortOf(ID3D12GraphicsCommandList* cl) // not null
+{
+    struct Last {
+        ID3D12GraphicsCommandList* cl;
+        ListPort* port;
+    };
+    static constinit thread_local Last t_last{};
+    if (t_last.cl != cl) t_last = { cl, g_list_ports.Get(KeyOf(cl)) };
+    return *t_last.port;
+}
 
 uint64_t ListRecording(ID3D12GraphicsCommandList* cl)
 {
-    if (!cl) return 0;
-    std::lock_guard<std::mutex> l(g_list_buf_mtx);
-    auto it = g_list_recording.find(cl);
-    return it == g_list_recording.end() ? 0 : it->second;
+    return cl ? PortOf(cl).recording : 0;
 }
 
 void UavBarrier(ID3D12GraphicsCommandList* cl, ID3D12Resource* res)
@@ -405,68 +439,29 @@ void UavBarrier(ID3D12GraphicsCommandList* cl, ID3D12Resource* res)
     RemovalPin::Ours(cl, "port-uav-barrier");
 }
 
-class OwedUavBarriers {
-public:
-    void Note(ID3D12GraphicsCommandList* cl, ID3D12Resource* res)
-    {
-        std::lock_guard<std::mutex> l(mtx_);
-        std::vector<ID3D12Resource*>& owed = lists_[cl];
-        if (std::find(owed.begin(), owed.end(), res) == owed.end()) owed.push_back(res);
-    }
+void OweUavBarrier(ID3D12GraphicsCommandList* cl, ID3D12Resource* res)
+{
+    std::vector<ID3D12Resource*>& owed = PortOf(cl).owed_uav;
+    if (std::find(owed.begin(), owed.end(), res) == owed.end()) owed.push_back(res);
+}
 
-    bool Take(ID3D12GraphicsCommandList* cl, ID3D12Resource* res)
-    {
-        std::lock_guard<std::mutex> l(mtx_);
-        auto it = lists_.find(cl);
-        if (it == lists_.end()) return false;
-        std::vector<ID3D12Resource*>& owed = it->second;
-        auto r = std::find(owed.begin(), owed.end(), res);
-        if (r == owed.end()) return false;
-        *r = owed.back();
-        owed.pop_back();
-        if (owed.empty()) lists_.erase(it);
-        return true;
-    }
+bool TakeOwedUav(ListPort& list, ID3D12Resource* res)
+{
+    std::vector<ID3D12Resource*>& owed = list.owed_uav;
+    const auto r = std::find(owed.begin(), owed.end(), res);
+    if (r == owed.end()) return false;
+    *r = owed.back();
+    owed.pop_back();
+    return true;
+}
 
-    void Pay(ID3D12GraphicsCommandList* cl, ID3D12Resource* res, bool transitioned)
-    {
-        if (transitioned)
-            ProfGpuWork(PGW_UavCovered, 0);
-        else
-            UavBarrier(cl, res);
-    }
-
-    void Flush(ID3D12GraphicsCommandList* cl)
-    {
-        std::vector<ID3D12Resource*> owed;
-        {
-            std::lock_guard<std::mutex> l(mtx_);
-            auto it = lists_.find(cl);
-            if (it == lists_.end()) return;
-            owed.swap(it->second);
-            lists_.erase(it);
-        }
-        std::vector<D3D12_RESOURCE_BARRIER> ub(owed.size());
-        for (size_t i = 0; i < owed.size(); ++i) {
-            ub[i].Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
-            ub[i].UAV.pResource = owed[i];
-            ProfGpuWork(PGW_UavBarrier, 0);
-        }
-        cl->ResourceBarrier((UINT)ub.size(), ub.data());
-        RemovalPin::Ours(cl, "port-uav-barrier");
-    }
-
-    void Forget(ID3D12GraphicsCommandList* cl)
-    {
-        std::lock_guard<std::mutex> l(mtx_);
-        lists_.erase(cl);
-    }
-
-private:
-    std::mutex mtx_;
-    std::unordered_map<ID3D12GraphicsCommandList*, std::vector<ID3D12Resource*>> lists_;
-};
-OwedUavBarriers g_owed_uav;
+void PayUavBarrier(ID3D12GraphicsCommandList* cl, ID3D12Resource* res, bool transitioned)
+{
+    if (transitioned)
+        ProfGpuWork(PGW_UavCovered, 0);
+    else
+        UavBarrier(cl, res);
+}
 
 bool HostHeap(WrapResource* r)
 {
@@ -512,20 +507,32 @@ struct ListBufChange {
     }
 };
 
-ListBufChange SwapListBufState(ID3D12GraphicsCommandList* cl, ID3D12Resource* res, D3D12_RESOURCE_STATES to)
+// Where a list has this buffer among its states, SIZE_MAX = nowhere.
+size_t PlaceIn(const ListPort& list, ID3D12Resource* res, OurBuffer& buffer)
 {
-    std::lock_guard<std::mutex> l(g_list_buf_mtx);
-    ListBufStates& ls = g_list_buf[cl];
-    ListBufChange c;
-    for (auto& e : ls)
-        if (e.first == res) {
-            c.was = e.second;
-            c.now = ListBufChange::Next(c.was, to);
-            e.second = c.now;
-            return c;
+    const auto& states = list.states;
+    const uint32_t last = buffer.place.load(std::memory_order_relaxed); // most often the same list asks again
+    if (last < states.size() && states[last].first == res) return last;
+    for (size_t i = 0; i < states.size(); ++i)
+        if (states[i].first == res) {
+            buffer.place.store((uint32_t)i, std::memory_order_relaxed);
+            return i;
         }
+    return SIZE_MAX;
+}
+
+ListBufChange SwapListBufState(ListPort& list, ID3D12Resource* res, OurBuffer& buffer, D3D12_RESOURCE_STATES to)
+{
+    ListBufChange c;
+    if (const size_t i = PlaceIn(list, res, buffer); i != SIZE_MAX) {
+        D3D12_RESOURCE_STATES& state = list.states[i].second;
+        c.was = state;
+        c.now = state = ListBufChange::Next(c.was, to);
+        return c;
+    }
     c.now = to;
-    ls.emplace_back(res, to);
+    buffer.place.store((uint32_t)list.states.size(), std::memory_order_relaxed);
+    list.states.emplace_back(res, to);
     return c;
 }
 
@@ -563,15 +570,14 @@ void Transition(ID3D12GraphicsCommandList* cl, WrapResource* r, D3D12_RESOURCE_S
 {
     if (!cl || !r || !r->dx12) return;
 
-    if (r->dim == D3D11_RESOURCE_DIMENSION_BUFFER && OwnedBuffer(r->dx12)) {
-        OwnedTransition(cl, r->dx12, to);
+    if (r->dim == D3D11_RESOURCE_DIMENSION_BUFFER && TransitionIfOwned(cl, r->dx12, to)) {
         r->state = to;
         return;
     }
 
-    const bool owed = g_owed_uav.Take(cl, r->dx12);
+    const bool owed = TakeOwedUav(PortOf(cl), r->dx12);
     const bool transitioned = StateBarrier(cl, r, to);
-    if (owed) g_owed_uav.Pay(cl, r->dx12, transitioned);
+    if (owed) PayUavBarrier(cl, r->dx12, transitioned);
 }
 
 void WriteNullDescriptor(char kind, D3D12_CPU_DESCRIPTOR_HANDLE dst, unsigned char sit, unsigned char dim)
@@ -629,16 +635,15 @@ bool CbvWindow(ID3D11Buffer* cb, const CbWindow& bound, UINT64 shader_bytes, D3D
 {
     WrapResource* wr = AsWrapResource(cb);
     if (!wr || !wr->dx12) return false;
-    const D3D12_RESOURCE_DESC rd = wr->dx12->GetDesc();
-    const D3D12_GPU_VIRTUAL_ADDRESS base = wr->dx12->GetGPUVirtualAddress();
+    const auto [width, base] = wr->Buffer();
 
     D3D12_GPU_VIRTUAL_ADDRESS va = base;
-    UINT64 size = rd.Width;
+    UINT64 size = width;
     bool windowed = false;
-    if (wr->gpu_va && wr->gpu_va >= base && wr->gpu_va < base + rd.Width) {
+    if (wr->gpu_va && wr->gpu_va >= base && wr->gpu_va < base + width) {
         windowed = true;
         va = wr->gpu_va;
-        const UINT64 remaining = rd.Width - (wr->gpu_va - base);
+        const UINT64 remaining = width - (wr->gpu_va - base);
         D3D11_BUFFER_DESC bd{};
         ((ID3D11Buffer*)cb)->GetDesc(&bd);
         UINT64 want = bd.ByteWidth ? bd.ByteWidth : remaining;
@@ -690,6 +695,7 @@ std::vector<PendingUpload>& Uploads()
     static auto* v = new std::vector<PendingUpload>();
     return *v;
 }
+std::atomic<bool> g_uploads_wait{ false }; // Uploads() has any, as of whoever held its lock last
 struct RetiredBuf {
     ID3D12Resource* res;
     uint64_t stamp;
@@ -798,41 +804,22 @@ struct CbSnapshot {
     ID3D12Resource* res = nullptr;
     uint64_t stamp = 0;
 };
-struct CbSnapshotUse {
-    ID3D12Resource* src;
-    UINT64 src_off;
-    UINT bytes;
-    uint64_t writes;
-    D3D12_GPU_VIRTUAL_ADDRESS va;
-};
 constexpr UINT64 kCbSnapshotBytes = 64 * 1024;
 constexpr UINT64 kCbSnapshotsPerHeap = 64;
 std::mutex g_cb_snap_mtx;
 std::vector<CbSnapshot> g_cb_snaps;
 std::vector<ID3D12Heap*> g_cb_snap_heaps;
-std::unordered_map<ID3D12GraphicsCommandList*, std::vector<CbSnapshotUse>> g_cb_snap_uses;
+size_t g_cb_snap_next = 0;
 std::atomic<unsigned> g_cb_snap_logged{ 0 };
-
-uint64_t OwnedWrites(ID3D12Resource* res)
-{
-    std::lock_guard<std::mutex> l(g_list_buf_mtx);
-    auto it = g_owned_writes.find(res);
-    return it == g_owned_writes.end() ? 0 : it->second;
-}
-
-void ForgetCbSnapshotUses(ID3D12GraphicsCommandList* cl)
-{
-    std::lock_guard<std::mutex> l(g_cb_snap_mtx);
-    g_cb_snap_uses.erase(cl);
-}
 
 ID3D12Resource* TakeCbSnapshot()
 {
-    for (CbSnapshot& s : g_cb_snaps)
-        if (GpuPassed(s.stamp)) {
-            s.stamp = GpuStamp();
-            return s.res;
-        }
+    for (size_t n = g_cb_snaps.size(); n--;) { // the one after the last is the one that is free the longest
+        CbSnapshot& s = g_cb_snaps[g_cb_snap_next++ % g_cb_snaps.size()];
+        if (!GpuPassed(s.stamp)) continue;
+        s.stamp = GpuStamp();
+        return s.res;
+    }
     return nullptr;
 }
 
@@ -855,95 +842,107 @@ bool GrowCbSnapshots(ID3D12Device* dev)
             break;
         g_cb_snaps.push_back({ res, 0 });
     }
+    g_cb_snap_next = before;
     return g_cb_snaps.size() > before;
 }
 } // namespace
 
 void OwnBuffer(ID3D12Resource* res)
 {
-    if (!res) return;
-    std::lock_guard<std::mutex> l(g_list_buf_mtx);
-    g_owned_bufs.insert(res);
+    if (res) g_our_buffers.Get(KeyOf(res))->owned.store(true, std::memory_order_release);
 }
 
 void DisownBuffer(ID3D12Resource* res)
 {
-    if (!res) return;
-    std::lock_guard<std::mutex> l(g_list_buf_mtx);
-    g_owned_bufs.erase(res);
-    g_owned_writes.erase(res);
+    if (OurBuffer* const b = g_our_buffers.Find(KeyOf(res))) b->owned.store(false, std::memory_order_release);
 }
 
 bool OwnedBuffer(ID3D12Resource* res)
 {
-    if (!res) return false;
-    std::lock_guard<std::mutex> l(g_list_buf_mtx);
-    return g_owned_bufs.count(res) != 0;
+    const OurBuffer* const b = g_our_buffers.Find(KeyOf(res));
+    return b && b->owned.load(std::memory_order_acquire);
+}
+
+static D3D12_RESOURCE_STATES TransitionOurs(
+    ID3D12GraphicsCommandList* cl, ID3D12Resource* res, OurBuffer& buffer, D3D12_RESOURCE_STATES to)
+{
+    if (to & (D3D12_RESOURCE_STATE_COPY_DEST | D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
+        buffer.writes.fetch_add(1, std::memory_order_relaxed);
+    ListPort& list = PortOf(cl);
+    const bool owed = TakeOwedUav(list, res);
+    const ListBufChange c = SwapListBufState(list, res, buffer, to);
+    const bool transitioned = c.Record(cl, res, to);
+    if (owed) PayUavBarrier(cl, res, transitioned);
+    return c.was;
 }
 
 D3D12_RESOURCE_STATES OwnedTransition(ID3D12GraphicsCommandList* cl, ID3D12Resource* res, D3D12_RESOURCE_STATES to)
 {
     if (!cl || !res) return D3D12_RESOURCE_STATE_COMMON;
-    if (to & (D3D12_RESOURCE_STATE_COPY_DEST | D3D12_RESOURCE_STATE_UNORDERED_ACCESS)) {
-        std::lock_guard<std::mutex> l(g_list_buf_mtx);
-        ++g_owned_writes[res];
-    }
-    const bool owed = g_owed_uav.Take(cl, res);
-    const ListBufChange c = SwapListBufState(cl, res, to);
-    const bool transitioned = c.Record(cl, res, to);
-    if (owed) g_owed_uav.Pay(cl, res, transitioned);
-    return c.was;
+    return TransitionOurs(cl, res, *g_our_buffers.Get(KeyOf(res)), to);
+}
+
+bool TransitionIfOwned(ID3D12GraphicsCommandList* cl, ID3D12Resource* res, D3D12_RESOURCE_STATES to)
+{
+    OurBuffer* const buffer = g_our_buffers.Find(KeyOf(res));
+    if (!buffer || !buffer->owned.load(std::memory_order_acquire)) return false;
+    if (cl) TransitionOurs(cl, res, *buffer, to);
+    return true;
 }
 
 D3D12_RESOURCE_STATES ListStateOf(ID3D12GraphicsCommandList* cl, WrapResource* r)
 {
     if (!r) return D3D12_RESOURCE_STATE_COMMON;
     if (!cl || !r->dx12 || r->dim != D3D11_RESOURCE_DIMENSION_BUFFER || !OwnedBuffer(r->dx12)) return r->state;
-    std::lock_guard<std::mutex> l(g_list_buf_mtx);
-    auto it = g_list_buf.find(cl);
-    if (it == g_list_buf.end()) return D3D12_RESOURCE_STATE_COMMON;
-    for (const auto& e : it->second)
-        if (e.first == r->dx12) return e.second;
-    return D3D12_RESOURCE_STATE_COMMON;
+    const ListPort& list = PortOf(cl);
+    const size_t i = PlaceIn(list, r->dx12, *g_our_buffers.Get(KeyOf(r->dx12)));
+    return i == SIZE_MAX ? D3D12_RESOURCE_STATE_COMMON : list.states[i].second;
 }
 
 void FlushUavBarriers(ID3D12GraphicsCommandList* cl)
 {
-    if (cl) g_owed_uav.Flush(cl);
+    if (!cl) return;
+    std::vector<ID3D12Resource*>& owed = PortOf(cl).owed_uav;
+    for (size_t at = 0; at < owed.size();) {
+        D3D12_RESOURCE_BARRIER barriers[8] = {};
+        UINT n = 0;
+        for (; n < std::size(barriers) && at < owed.size(); ++n, ++at) {
+            barriers[n].Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+            barriers[n].UAV.pResource = owed[at];
+            ProfGpuWork(PGW_UavBarrier, 0);
+        }
+        cl->ResourceBarrier(n, barriers);
+        RemovalPin::Ours(cl, "port-uav-barrier");
+    }
+    owed.clear();
 }
 
 void ListBuffersForget(ID3D12GraphicsCommandList* cl)
 {
     if (!cl) return;
-    g_owed_uav.Forget(cl);
-    ForgetCbSnapshotUses(cl);
-    std::lock_guard<std::mutex> l(g_list_buf_mtx);
-    g_list_buf.erase(cl);
-    g_list_recording[cl] = ++g_list_recordings;
+    ListPort& list = PortOf(cl);
+    list.owed_uav.clear();
+    list.snapshots.clear();
+    list.states.clear();
+    list.recording = g_list_recordings.fetch_add(1, std::memory_order_relaxed) + 1;
 }
 
 void ListBuffersToCommon(ID3D12GraphicsCommandList* cl)
 {
     if (!cl) return;
-    g_owed_uav.Flush(cl);
-    ForgetCbSnapshotUses(cl);
-    ListBufStates st;
-    {
-        std::lock_guard<std::mutex> l(g_list_buf_mtx);
-        g_list_recording.erase(cl);
-        auto it = g_list_buf.find(cl);
-        if (it == g_list_buf.end()) return;
-        st.swap(it->second);
-        g_list_buf.erase(it);
-    }
+    FlushUavBarriers(cl);
+    ListPort& list = PortOf(cl);
+    list.snapshots.clear();
+    list.recording = 0;
     bool any = false;
-    for (const auto& [res, s] : st)
+    for (const auto& [res, s] : list.states)
         if (s != D3D12_RESOURCE_STATE_COMMON) {
             TransitionBarrier(cl, res, s, D3D12_RESOURCE_STATE_COMMON);
             ProfGpuWork(PGW_Barrier, 0);
             any = true;
         }
     if (any) RemovalPin::Ours(cl, "port-list-close");
+    list.states.clear();
 }
 
 D3D12_GPU_VIRTUAL_ADDRESS StaticCbSnapshot(
@@ -952,13 +951,14 @@ D3D12_GPU_VIRTUAL_ADDRESS StaticCbSnapshot(
     ID3D12Device* dev = GetDx12Bridge().device;
     if (!cl || !src || !dev || !bytes) return 0;
     if (bytes > kCbSnapshotBytes) bytes = (UINT)kCbSnapshotBytes;
-    const uint64_t writes = OwnedWrites(src);
+    const uint64_t writes = g_our_buffers.Get(KeyOf(src))->writes.load(std::memory_order_relaxed);
+    std::vector<CbSnapshotUse>& uses = PortOf(cl).snapshots;
+    for (auto u = uses.rbegin(); u != uses.rend(); ++u) // the draw before had them most often
+        if (u->src == src && u->src_off == src_off && u->bytes == bytes && u->writes == writes) return u->va;
     ID3D12Resource* snap = nullptr;
     size_t pool = 0;
     {
         std::lock_guard<std::mutex> l(g_cb_snap_mtx);
-        for (const CbSnapshotUse& u : g_cb_snap_uses[cl])
-            if (u.src == src && u.src_off == src_off && u.bytes == bytes && u.writes == writes) return u.va;
         snap = TakeCbSnapshot();
         if (!snap && GrowCbSnapshots(dev)) {
             pool = g_cb_snaps.size();
@@ -978,10 +978,7 @@ D3D12_GPU_VIRTUAL_ADDRESS StaticCbSnapshot(
     ProfGpuWork(PGW_ShimCopy, bytes);
     RemovalPin::Ours(cl, "port-cb-snapshot");
     const D3D12_GPU_VIRTUAL_ADDRESS va = snap->GetGPUVirtualAddress();
-    {
-        std::lock_guard<std::mutex> l(g_cb_snap_mtx);
-        g_cb_snap_uses[cl].push_back({ src, src_off, bytes, writes, va });
-    }
+    uses.push_back({ src, src_off, bytes, writes, va });
     return va;
 }
 
@@ -1070,7 +1067,7 @@ bool CopyBufferCs(
     cl->SetComputeRootUnorderedAccessView(2, dst->dx12->GetGPUVirtualAddress());
     cl->Dispatch((UINT)((bytes + 1023) / 1024), 1, 1);
     RemovalPin::Ours(cl, "port-bufcopy");
-    if (g_uav_barrier) g_owed_uav.Note(cl, dst->dx12);
+    if (g_uav_barrier) OweUavBarrier(cl, dst->dx12);
     OweGameState(b);
     return true;
 }
@@ -1148,6 +1145,7 @@ void QueueUpload(ID3D11Resource* dst, const void* data, size_t bytes, uint64_t s
     std::lock_guard<std::mutex> l(Mtx());
     wr->queued_seq = seq;
     Uploads().push_back(std::move(u));
+    g_uploads_wait.store(true, std::memory_order_release);
 }
 
 void QueueTextureUpload(ID3D11Resource* dst, const D3D11_SUBRESOURCE_DATA* data, UINT subresources, uint64_t seq)
@@ -1255,6 +1253,7 @@ void QueueTextureUpload(ID3D11Resource* dst, const D3D11_SUBRESOURCE_DATA* data,
     std::lock_guard<std::mutex> l(Mtx());
     wr->queued_seq = seq;
     Uploads().push_back(std::move(u));
+    g_uploads_wait.store(true, std::memory_order_release);
 }
 
 uint64_t NextUploadSeq()
@@ -1274,7 +1273,7 @@ bool ListHoldsUpload(ID3D12GraphicsCommandList* cl, const WrapResource* wr)
 
 void FlushPendingUploads(ID3D12GraphicsCommandList* cl)
 {
-    if (!cl) return;
+    if (!cl || !g_uploads_wait.load(std::memory_order_acquire)) return;
     PROF(PL_UploadFlush);
     const uint64_t recording = ListRecording(cl);
     std::vector<PendingUpload> todo;
@@ -1282,6 +1281,7 @@ void FlushPendingUploads(ID3D12GraphicsCommandList* cl)
         std::lock_guard<std::mutex> l(Mtx());
         if (Uploads().empty()) return;
         todo.swap(Uploads());
+        g_uploads_wait.store(false, std::memory_order_relaxed);
         for (const PendingUpload& u : todo)
             if (WrapResource* wr = AsWrapResource(u.dst)) wr->flushed = { u.seq, cl, recording };
         // Release only what the GPU is demonstrably done with, instead of everything queued last time.
@@ -2486,7 +2486,7 @@ bool IssueDraw(const PortApi::ModDraw& draw)
         TracePresentDraw(b, *rse, indexed, count, start, base_vertex, instances, start_instance,
             num_rt, rt_fmt[0], probe_rt0, probe_rt0_state, st.num_rtv, ds_fmt, probe_vp_mode, probe_vp, probe_sc);
 
-    g_owed_uav.Flush(b.cl);
+    FlushUavBarriers(b.cl);
     const int gt = g_gpu_timer.Begin(b.cl, b.own_list ? GT_PresentDraw : GT_IssueDraw);
     void* const hp = HotPath::GpuBracketBegin(b.cl, b.own_list ? GT_PresentDraw : GT_IssueDraw);
     draw.Issue(b.cl);
@@ -2518,30 +2518,27 @@ bool IssueDispatch(UINT x, UINT y, UINT z)
     if (!EnsureHeaps()) return DispatchBail("EnsureHeaps", cs_dbg, x, y, z);
     FlushPendingUploads(b.cl);
 
-    if (!AsShaderCode(State().shader[5])) {
+    ShaderCode* const cs = AsShaderCode(State().shader[5]);
+    if (!cs) {
         NotImplOnce("Dispatch with no compute shader bound (a no-op on DX11 as well)");
         return DispatchBail("no-cs-bound", cs_dbg, x, y, z);
     }
 
-    std::vector<RootBind> want;
-    UINT n_res = 0;
-    UINT n_samp = 0;
-    if (!CollectBinds(true, want, n_res, n_samp)) return DispatchBail("CollectBinds", cs_dbg, x, y, z);
-    RootSigEntry* rse = GetRootSig(want, true);
-    if (!rse) return DispatchBail("GetRootSig", cs_dbg, x, y, z);
-    ID3D12PipelineState* pso = GetComputePso(rse->rs);
-    if (!pso) return DispatchBail("GetComputePso", cs_dbg, x, y, z);
-
-    {
-        static std::mutex m;
-        static std::unordered_map<const void*, int> seen;
-        int n;
-        {
-            std::lock_guard<std::mutex> l(m);
-            n = ++seen[cs_dbg];
-        }
-        g_bd_trace = (n <= 2);
+    if (!cs->dispatch_pipeline) {
+        std::vector<RootBind> want;
+        UINT n_res = 0;
+        UINT n_samp = 0;
+        if (!CollectBinds(true, want, n_res, n_samp)) return DispatchBail("CollectBinds", cs_dbg, x, y, z);
+        const RootSigEntry* const made = GetRootSig(want, true);
+        if (!made) return DispatchBail("GetRootSig", cs_dbg, x, y, z);
+        cs->dispatch_root = made;
+        cs->dispatch_pipeline = GetComputePso(made->rs);
+        if (!cs->dispatch_pipeline) return DispatchBail("GetComputePso", cs_dbg, x, y, z);
     }
+    const RootSigEntry* const rse = static_cast<const RootSigEntry*>(cs->dispatch_root);
+    ID3D12PipelineState* const pso = cs->dispatch_pipeline;
+    const unsigned run = ++cs->dispatched;
+    g_bd_trace = run <= 2;
     if (g_bd_trace) logger::write("DISPATCH-STEP 1/3 SetPipelineState cs=%p pso=%p", cs_dbg, (void*)pso);
     b.cl->SetPipelineState(pso);
     if (g_bd_trace) logger::write("DISPATCH-STEP 2/3 SetComputeRootSignature rs=%p", (void*)rse->rs);
@@ -2554,21 +2551,13 @@ bool IssueDispatch(UINT x, UINT y, UINT z)
     if (g_command_observer.Active()) TraceDispatch(*rse, x, y, z);
 
     {
-        static std::mutex m;
-        static std::unordered_map<const void*, int> seen;
-        const void* key = (const void*)State().shader[5];
-        int n;
-        {
-            std::lock_guard<std::mutex> l(m);
-            n = ++seen[key];
-        }
         SkCapBeforeDispatch(b.device, b.cl, x, y, z);
         const int gt = g_gpu_timer.Begin(b.cl, b.own_list ? GT_PresentDispatch : GT_IssueDispatch);
         void* const hp = HotPath::GpuBracketBegin(b.cl, b.own_list ? GT_PresentDispatch : GT_IssueDispatch);
-        if (n <= 3) {
-            logger::write("DISPATCH-PRE  cs=%p groups=%u,%u,%u (run %d)", key, x, y, z, n);
+        if (run <= 3) {
+            logger::write("DISPATCH-PRE  cs=%p groups=%u,%u,%u (run %u)", cs_dbg, x, y, z, run);
             b.cl->Dispatch(x, y, z);
-            logger::write("DISPATCH-POST cs=%p groups=%u,%u,%u -- recorded OK", key, x, y, z);
+            logger::write("DISPATCH-POST cs=%p groups=%u,%u,%u -- recorded OK", cs_dbg, x, y, z);
         } else {
             b.cl->Dispatch(x, y, z);
         }
@@ -2604,10 +2593,10 @@ bool IssueDispatch(UINT x, UINT y, UINT z)
 
     if (g_uav_barrier) {
         PipeState& pst = State();
-        for (const RootBind& rb : want) {
+        for (const RootBind& rb : rse->binds) {
             if (rb.kind != 'u' || rb.reg >= kMaxUAV) continue;
             WrapView* wv = AsWrapView(pst.uav[rb.reg]);
-            if (wv && wv->wres && wv->wres->dx12) g_owed_uav.Note(b.cl, wv->wres->dx12);
+            if (wv && wv->wres && wv->wres->dx12) OweUavBarrier(b.cl, wv->wres->dx12);
         }
     }
 
@@ -2641,7 +2630,8 @@ void SetTextureUseObserver(void (*fn)(ID3D12Resource* res))
 void NoteTextureUse(ID3D11Resource* res)
 {
     if (auto fn = g_texture_use_observer.load(std::memory_order_relaxed))
-        if (WrapResource* wr = res ? AsWrapResource(res) : nullptr) fn(wr->dx12);
+        if (WrapResource* wr = res ? AsWrapResource(res) : nullptr; wr && wr->dim != D3D11_RESOURCE_DIMENSION_BUFFER)
+            fn(wr->dx12);
 }
 
 void RetireDx12Resource(ID3D12Resource* res)

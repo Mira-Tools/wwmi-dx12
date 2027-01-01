@@ -43,10 +43,10 @@ public:
     // otherwise none. False when it is not one.
     bool BackBuffer(ID3D12Resource* game_rt0);
     // The game's bindings, for the vs/ps registers a section reads and does not set from here on
-    // (MigotoPort::GameBindings).
+    // (MigotoPort::GameBindings). reads_*: the texture registers that publish_srv may have something for, 128 bits each.
     void Inherit(bool (*descriptor)(void* user, char stage, char kind, unsigned reg, unsigned cb_bytes,
                      D3D12_CPU_DESCRIPTOR_HANDLE dst),
-        void (*publish_srv)(void* user, char stage, unsigned slot),
+        void (*publish_srv)(void* user, char stage, unsigned slot), const uint64_t* reads_vs, const uint64_t* reads_ps,
         ID3D12PipelineState* (*pipeline)(void* user, const MigotoPort::ModPipeline& mp),
         bool (*vertex_registers)(void* user, std::vector<MigotoPort::GameRegister>& out), void* user);
     // If the replacement draw could not be recorded, keep the game's draw even with handling = skip.

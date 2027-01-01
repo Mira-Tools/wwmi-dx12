@@ -25,6 +25,7 @@
 #include <d3d11_1.h>
 #include <d3d12.h>
 #include <cstdint>
+#include <iterator>
 
 namespace PortApi { struct ModDraw; }
 
@@ -94,6 +95,8 @@ struct PipeState {
     CbWindow cb_window[kStages][kMaxCB] = {};
     ID3D11ShaderResourceView* srv[kStages][kMaxSRV] = {};
     uint32_t srv_gen[kStages][kMaxSRV] = {};
+    uint32_t srv_stage_gen[kStages] = {}; // the last of each stage's
+    uint16_t srv_written[64] = {}; // stage * kMaxSRV + slot by write generation, of the last 64
     ID3D11SamplerState* samp[kStages][kMaxSamp] = {};
     ID3D11UnorderedAccessView* uav[kMaxUAV] = {}; // CS uses u0..u7; OM UAVs land here too
     ID3D11RenderTargetView* rtv[kMaxRTV] = {};
@@ -134,6 +137,20 @@ inline bool SetSince(uint32_t gen, uint32_t since)
     return (int32_t)(gen - since) > 0;
 }
 
+// f(slot) for each texture slot of a stage written since, `now` being the generation of the last write.
+template <class F> void ForEachWrittenSrv(const PipeState& st, int stage, uint32_t since, uint32_t now, F&& f)
+{
+    if (now - since > std::size(st.srv_written)) {
+        for (unsigned r = 0; r < kMaxSRV; ++r)
+            if (SetSince(st.srv_gen[stage][r], since)) f(r);
+        return;
+    }
+    for (uint32_t gen = since; gen != now;) {
+        const unsigned at = st.srv_written[++gen % std::size(st.srv_written)];
+        if (at / kMaxSRV == (unsigned)stage && st.srv_gen[stage][at % kMaxSRV] == gen) f(at % kMaxSRV);
+    }
+}
+
 using ModDrawFn = void (*)(const PortApi::ModDraw&, void* user);
 void SetModDrawCallback(ModDrawFn fn, void* user);
 ModDrawFn ModDrawCallback(void** out_user);
@@ -168,6 +185,7 @@ void OwnBuffer(ID3D12Resource* res);
 void DisownBuffer(ID3D12Resource* res);
 bool OwnedBuffer(ID3D12Resource* res);
 D3D12_RESOURCE_STATES OwnedTransition(ID3D12GraphicsCommandList* cl, ID3D12Resource* res, D3D12_RESOURCE_STATES to);
+bool TransitionIfOwned(ID3D12GraphicsCommandList* cl, ID3D12Resource* res, D3D12_RESOURCE_STATES to); // false: not ours
 void ListBuffersToCommon(ID3D12GraphicsCommandList* cl);
 void FlushUavBarriers(ID3D12GraphicsCommandList* cl);
 void ListBuffersForget(ID3D12GraphicsCommandList* cl);

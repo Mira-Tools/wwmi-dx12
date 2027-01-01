@@ -13,6 +13,13 @@ struct DxilSrvRegs {
     bool has(unsigned r) const { return r < 64 ? ((lo >> r) & 1u) != 0 : (r < 128 && ((hi >> (r - 64)) & 1u) != 0); }
     // May this register be read at all: declared, or reachable through an unbounded range.
     bool reads(unsigned r) const { return !parsed || unbounded || has(r); }
+    // ... all of them, t0..t63 and t64..t127.
+    void ReadsOf(uint64_t (&out)[2]) const
+    {
+        const bool any = !parsed || unbounded;
+        out[0] = any ? ~0ull : lo;
+        out[1] = any ? ~0ull : hi;
+    }
 };
 
 bool DxilShaderSrvRegs(const void* code, size_t size, DxilSrvRegs& out);

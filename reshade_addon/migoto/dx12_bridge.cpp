@@ -243,11 +243,11 @@ unsigned TakeEmittedDispatch(uint32_t* x, uint32_t* y, uint32_t* z)
 static std::atomic<unsigned> s_vb_calls{ 0 };
 static std::atomic<unsigned> s_vb_nonnull{ 0 };
 static std::atomic<uint64_t> s_vb_last_ps{ 0 };
-void NoteVbBind(const void* state, int nonnull)
+void NoteVbBind(const void* state, int nonnull) // under the engine lock: the one that counts
 {
-    s_vb_calls.fetch_add(1, std::memory_order_relaxed);
+    s_vb_calls.store(s_vb_calls.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     if (nonnull) {
-        s_vb_nonnull.fetch_add(1, std::memory_order_relaxed);
+        s_vb_nonnull.store(s_vb_nonnull.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
         s_vb_last_ps.store(reinterpret_cast<uint64_t>(state), std::memory_order_relaxed);
     }
 }

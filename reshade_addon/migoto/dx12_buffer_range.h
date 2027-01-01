@@ -15,8 +15,8 @@ inline BufferRange BufferBytes(const WrapResource* w)
 {
     if (!w || !w->dx12 || w->dim != D3D11_RESOURCE_DIMENSION_BUFFER) return {};
     const UINT64 bytes = static_cast<const WrapBuffer*>(w)->desc.ByteWidth;
-    const UINT64 capacity = w->dx12->GetDesc().Width;
-    const UINT64 base = w->gpu_va ? w->dx12->GetGPUVirtualAddress() : 0;
+    const UINT64 capacity = w->Buffer().bytes;
+    const UINT64 base = w->gpu_va ? w->Buffer().va : 0;
     if (w->gpu_va < base || w->gpu_va - base >= capacity) return {};
     const UINT64 offset = w->gpu_va - base;
     return { offset, (std::min)(bytes, capacity - offset) };
@@ -27,7 +27,7 @@ inline bool BufferView(const WrapResource* w, UINT offset, D3D12_GPU_VIRTUAL_ADD
     if (!w || !w->dx12) return false;
     const BufferRange range = BufferBytes(w);
     if (offset >= range.size) return false;
-    address = (w->gpu_va ? w->gpu_va : w->dx12->GetGPUVirtualAddress()) + offset;
+    address = (w->gpu_va ? w->gpu_va : w->Buffer().va) + offset;
     bytes = (UINT)(range.size - offset);
     return true;
 }
