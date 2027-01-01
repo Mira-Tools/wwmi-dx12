@@ -186,10 +186,13 @@ double Frame(Gpu& gpu)
     gpu.Begin();
     PortApi::SetFrameContext(gpu.device.Get(), gpu.list.Get(), gpu.queue.Get(), 2560, 1440, DXGI_FORMAT_UNKNOWN,
         DXGI_FORMAT_UNKNOWN, nullptr, D3D12_RESOURCE_STATE_COMMON, nullptr);
-    PortApi::PresentPre();
     auto t0 = std::chrono::steady_clock::now();
-    MiraDx12::Step();
+    MiraDx12::StepStage();
     double ms = logger::ms_since(t0);
+    PortApi::PresentPre();
+    t0 = std::chrono::steady_clock::now();
+    MiraDx12::Step();
+    ms += logger::ms_since(t0);
     PortApi::PresentPost();
     IbHash::Record(gpu.list.Get());
     t0 = std::chrono::steady_clock::now();

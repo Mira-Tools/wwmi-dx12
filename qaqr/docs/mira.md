@@ -16,7 +16,7 @@ The engine is a library here, of which the linker takes what somebody asks for. 
 
 ## The frame
 
-`PortApi::PresentPre` calls `FrameBegin` before the `[Present]` list and `FrameInput` after the keys were dispatched, `PortApi::PresentPost` calls `FrameEnd` after the last list, where sounds and videos move on, all under the engine lock. `MiraDx12::Step` follows `PresentPre` on the same thread without the lock. With frame generation all of it happens once per frame of the game; the lists that are replayed for a generated frame do not touch the modules, and the `sound_` commands, `sound.play` and `sound.stop` in them do nothing then.
+`MiraDx12::StepStage` comes first, without the engine lock: the dancers get the pose of the next picture, so what `[NativeMotionClock…]` sections and the camera read of a performance in the same frame is of that one. `PortApi::PresentPre` calls `FrameBegin` before the `[Present]` list and `FrameInput` after the keys were dispatched, `PortApi::PresentPost` calls `FrameEnd` after the last list, where sounds and videos move on, all under the engine lock. `MiraDx12::Step` follows `PresentPre` on the same thread without the lock. With frame generation all of it happens once per frame of the game; the lists that are replayed for a generated frame do not touch the modules, and the `sound_` commands, `sound.play` and `sound.stop` in them do nothing then.
 
 While the add-on is switched off (F6) it does not step, the control channel does not answer either, and sounds go on unheard (`MiraDx12::Pause`).
 
@@ -148,7 +148,7 @@ What stands in for a table lies in an upload heap of the add-on, one place for e
 
 | Call | When, and on which thread |
 | --- | --- |
-| `MiraDx12::StageStep` | Once a frame of the game, in `Step`: on the thread that steps, without the engine lock, after `[Present]` and the keys. Returns `kWatchStage` while the calls below are wanted. |
+| `MiraDx12::StageStep` | Once a frame of the game, in `StepStage`: on the thread that steps, without the engine lock, before `[Present]` and the keys. Returns `kWatchStage` while the calls below are wanted. |
 | `MiraDx12::StageDraw` | Before anything else of the add-on looks at an indexed draw, on whichever thread records it. |
 | `MiraDx12::StageShapeKeys` | Before the Mods' work for a dispatch of the game's shape key loader, its output resolved (`SkU0Ident`): expressions go into its weights. They stay bound, and the next call knows them. |
 | `MiraDx12::StageRecordReads` | With the other copies in the present pass's list: the vertices of a mesh, once. |

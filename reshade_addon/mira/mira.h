@@ -16,7 +16,10 @@ namespace MiraDx12 {
 
 // Where the add-on registers its events.
 void RegisterEvents();
-// Once a frame on the thread that steps, after the engine's [Present] list and its keys, without the engine lock.
+// Once a frame on the thread that steps, without the engine lock. First the stage gets the pose of the next picture, so
+// that what the scripts and the camera read of a performance in PortApi::PresentPre is of that one.
+void StepStage();
+// Then, after the engine's [Present] list and its keys, everything else.
 void Step();
 // Instead of it, at every present, while the add-on is switched off.
 void Pause();

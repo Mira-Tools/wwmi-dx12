@@ -31,7 +31,14 @@ std::optional<std::string> Dx12Reply(const Mira::Control::Call& call)
         .field("components", (uint32_t)Comps().Count());
     return w.close('}').take();
 }
+
+uint32_t g_stage_watch = 0;
 } // namespace
+
+void StepStage()
+{
+    g_stage_watch = StageStep();
+}
 
 void Step()
 {
@@ -50,7 +57,7 @@ void Step()
     g_fade_now.store(fade == Mira::Camera::Fade::Cleared ? kClearFade : 0, std::memory_order_relaxed);
     g_fade_watched.store(fade != Mira::Camera::Fade::Game ? kClearFade : 0, std::memory_order_relaxed);
     const uint32_t meshes = Mira::Match::filter.watching() ? kWatchMeshes : 0u;
-    g_watch.store(meshes | CameraStep() | StageStep(), std::memory_order_relaxed);
+    g_watch.store(meshes | CameraStep() | g_stage_watch, std::memory_order_relaxed);
 }
 
 void Pause()

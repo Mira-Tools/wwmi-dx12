@@ -402,6 +402,7 @@ void EngineFrame::PresentPasses(Frame& f, std::vector<ChainProf>& cp)
 #ifdef WWMI_DEBUG
     if (g_tex_trace.Armed()) g_tex_trace.Line("present: the [Present] pre pass runs");
 #endif
+    MiraDx12::StepStage();
     PortApi::PresentPre(); // includes key handling and config reload
     MiraDx12::Step();
     bool on_screen = false;
