@@ -5,10 +5,27 @@
 #include "../instrumentation/diag_gate.h"
 #include <cmath>
 #include <cstring>
+#include <smmintrin.h>
 
 using namespace reshade::api;
 
 GameCbReader g_game_cbs;
+
+namespace {
+// Upload heaps are write-combined: nothing of them is cached, and every ordinary load goes to the memory by itself. A
+// streaming load brings a line at once, which reads a skeleton in less than a tenth of the time.
+void CopyUpload(uint8_t* to, const uint8_t* from, size_t n)
+{
+    size_t done = 0;
+    if (n >= 16 && !((uintptr_t)from & 15)) {
+        _mm_mfence(); // what a line buffer still has may be older than what the game wrote
+        for (; done + 16 <= n; done += 16)
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(to + done),
+                _mm_stream_load_si128(reinterpret_cast<__m128i*>(const_cast<uint8_t*>(from + done))));
+    }
+    if (done < n) memcpy(to + done, from + done, n - done);
+}
+} // namespace
 
 bool LooksLikeBone(const float* m)
 {
@@ -90,7 +107,7 @@ uint32_t GameCbReader::Snapshot(ID3D12Resource* res, uint64_t va, uint8_t* dst, 
     const uint8_t* at = At(res, va, map_on_demand, &left);
     if (!at) return 0;
     const uint32_t n = (left < max_bytes) ? (uint32_t)left : max_bytes;
-    memcpy(dst, at, n);
+    CopyUpload(dst, at, n);
     return n;
 }
 

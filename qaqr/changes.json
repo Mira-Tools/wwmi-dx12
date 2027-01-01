@@ -18,7 +18,8 @@
     "Build the engine's Mira modules in: the control channel, script animation, mira-options.ini and mira-binds.ini, with the Mods hidden and shown without switching the add-on off",
     "Count which sections match and let a mesh that a game update exported again go by the hash its scripts know",
     "Show the picture through the free camera by changing the View constants the game binds from its upload heaps",
-    "Play the sounds of scripts and show their videos, decoded by the card through a texture it shares with Direct3D 12"
+    "Play the sounds of scripts and show their videos, decoded by the card through a texture it shares with Direct3D 12",
+    "Read the game's constants back from upload heaps with streaming loads, a skeleton in less than a tenth of the time"
   ],
   "validation": "Release build with offline shader, draw and WARP regression tests in qaqr/tests. Game loading and rendering are unverified."
 }
