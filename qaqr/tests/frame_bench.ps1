@@ -1,7 +1,8 @@
 # Times the add-on under a real ReShade with frame_bench.cpp (WARP, no game). Run after the Release build:
 #   pwsh qaqr/tests/frame_bench.ps1 -Addon a.addon64,b.addon64 -Rounds 5
 # Several add-ons are run in turn, round after round, so that a slower or faster minute hits all of them; "none" is
-# ReShade without the add-on. The table gives each figure's median over the rounds and its spread (max - min).
+# ReShade without the add-on. "a.addon64+modules" has the settings of the modules that are off without them (camera and
+# stage), "a.addon64+bare" those that turn the others off (match counts, sounds, videos). The table gives each figure's median over the rounds and its spread (max - min).
 param(
     [string[]]$Addon = @(),
     [int]$Rounds = 5,
@@ -13,6 +14,7 @@ param(
     [string]$Library,             # a folder of more scripts, as Mods of a large library: times loading them, and again with F10
     [string]$Image,               # the last picture of the first round, <name>-<add-on number>.bmp
     [string]$Sample,              # one sampling profile per add-on instead of the rounds
+    [string]$Memory,              # ... or what each holds at the end, <name>-<add-on number>.txt
     [switch]$KeepCache,
     [string]$Json
 )
@@ -55,7 +57,14 @@ if (-not (Test-Path "$bin/wwmi_dx12/dxc/dxcompiler.dll")) { Copy-Item "$root/thi
 "[GENERAL]`r`n[OVERLAY]`r`nTutorialProgress=4`r`nShowClock=0`r`nShowFPS=0`r`n[INPUT]`r`n" | Set-Content "$bin/ReShade.ini"
 $env:RESHADE_DISABLE_INPUT_HOOK = '1'
 
+$settings = @{
+    modules = @{ camera = "[camera]`ntoggle=f7`n"; stage = "[stage]`nplay=f6`n" }
+    bare    = @{ match = "remap = 0`nwatch = 0`n"; media = "[Audio]`nenabled = 0`n[Video]`nenabled = 0`n" }
+}
 function Invoke-Bench([string]$which, [string[]]$more) {
+    $which, $with = $which -split '\+(?=modules$|bare$)'
+    Remove-Item -Force -ErrorAction SilentlyContinue "$Stage/WWMI/mira-*.ini"
+    if ($with) { foreach ($m in $settings[$with].GetEnumerator()) { [IO.File]::WriteAllText("$Stage/WWMI/mira-$($m.Key).ini", $m.Value) } }
     Remove-Item -Force -ErrorAction SilentlyContinue "$bin/wwmi_dx12.addon64", "$bin/wwmi_dx12_addon.log", "$bin/ReShade.log"
     if (-not $KeepCache) { Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$bin/wwmi_dx12/cache", "$Stage/WWMI/d3dx_user.ini" }
     if ($which -ne 'none') { Copy-Item -Force $which "$bin/wwmi_dx12.addon64" }
@@ -67,10 +76,12 @@ function Invoke-Bench([string]$which, [string[]]$more) {
     $out | Select-Object -Last 1 | ConvertFrom-Json
 }
 
-if ($Sample) {
+if ($Sample -or $Memory) {
     for ($i = 0; $i -lt $Addon.Count; ++$i) {
-        if ($Addon[$i] -eq 'none') { continue }
-        $r = Invoke-Bench $Addon[$i] @('--sample', "$Sample-$i", '--map', [IO.Path]::ChangeExtension($Addon[$i], 'map'))
+        if ($Addon[$i] -eq 'none' -and $Sample) { continue }
+        $more = @('--map', [IO.Path]::ChangeExtension(($Addon[$i] -split '\+')[0], 'map'))
+        $more += if ($Sample) { '--sample', "$Sample-$i" } else { '--memory', "$Memory-$i.txt" }
+        $r = Invoke-Bench $Addon[$i] $more
         Write-Output "$($Addon[$i]): $($r | ConvertTo-Json -Compress)"
     }
     return

@@ -8,7 +8,7 @@ $env:WWMI_PACKAGE  = '<WWMI folder of WWMI-Package>'
 pwsh qaqr/tests/frame_bench.ps1 -Addon none,before.addon64,after.addon64 -Rounds 5
 ```
 
-The add-ons run in turn, round after round, so a busy minute hits all of them. The table gives the median of each figure over the rounds and half its spread. `none` is ReShade without an add-on.
+The add-ons run in turn, round after round, so a busy minute hits all of them. `after.addon64+modules` has settings files for the camera and the stage, which are off without one, and `after.addon64+bare` turns off what is on without one (match counts, sounds, videos). The bench makes no sound: the warning tone of the engine is off in its `d3dx.ini`, and `Beep` does nothing. The table gives the median of each figure over the rounds and half its spread. `none` is ReShade without an add-on.
 
 ## What a frame does
 
@@ -38,7 +38,9 @@ The `pictures` line has a hash of the characters' target after the last frame. T
 
 `-Library <folder>` loads the scripts in that folder as well and has them loaded again twice. The engine's `qaqr/bench/gen.exe` writes a library of any size in the shape of the public templates; its `Mods` folder is what this takes. The memory is that after three loads then.
 
-`-Sample <prefix>` writes a sampling profile per kind of work instead, by function of the add-on. `-BenchArgs` passes options on, see the `Options` struct in `frame_bench.cpp`.
+`-Sample <prefix>` writes a sampling profile per kind of work instead, by function of the add-on: alone, with what it called, and which function of the add-on a system call, a lock or an allocation came from. It reads the `.map` beside the add-on. With `-BenchArgs --sample-loads` only the presents are sampled, from the first frame on, which shows a load.
+
+`-Memory <prefix>` writes what the process holds at the end instead: the blocks of the heap by who asked for them, the resources and heaps of Direct3D 12 by type and by who made them, and the private memory by the size of its regions. Counting costs memory itself, so compare these files with each other and not with `private_mb` of a plain run. `none` is the process without the add-on. `-BenchArgs` passes options on, see the `Options` struct in `frame_bench.cpp`.
 
 ## Not covered
 

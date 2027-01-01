@@ -10,6 +10,7 @@
 #include <dxgi1_6.h>
 #include <dxcapi.h>
 #include <dbghelp.h>
+#include <winternl.h>
 #include <psapi.h>
 #include <wrl/client.h>
 #include <algorithm>
@@ -26,6 +27,7 @@
 #include <span>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
@@ -68,7 +70,9 @@ struct Options {
     bool morphs = false; // the characters' shape keys, through the game's two compute shaders
     std::string image; // the last frame's character target as a .bmp
     std::string sample; // where the sampling profile goes; empty = none
-    fs::path map; // the add-on's .map, for the profile
+    bool sample_loads = false; // of the presents from the first frame on, where the scripts are loaded, and nothing else
+    std::string memory; // where the add-on's memory goes, by who took it; empty = not counted
+    fs::path map; // the add-on's .map, for the profile and the memory
     int hide_from = -1; // from this frame on only the first character is drawn
     int show_from = -1; // ... and from this one all of them again
     int mod_kb = 0; // as idle_kb, in the mods of the characters
@@ -80,6 +84,7 @@ struct Options {
     std::string back_image; // the back buffer of the last frame as it was presented
 };
 static Options g_opt;
+static void (*g_on_device)(ID3D12Device*) = nullptr; // right after it was made
 
 // ---------------------------------------------------------------------------------------------- small helpers
 
@@ -855,6 +860,7 @@ void Renderer::Init()
     ComPtr<IDXGIAdapter> adapter;
     if (!g_opt.gpu) CHECK(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter)));
     CHECK(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&dev)));
+    if (g_on_device) g_on_device(dev.Get());
     D3D12_COMMAND_QUEUE_DESC qd{};
     CHECK(dev->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue)));
     CHECK(dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)));
@@ -1579,6 +1585,7 @@ struct Sampler {
         std::map<std::string, uint32_t> under; // <add-on function nearest the leaf> > <leaf outside it>
         uint32_t samples = 0;
         uint32_t in_addon = 0;
+        uint32_t in_modules = 0;
     };
     std::map<int, Report> reports;
 
@@ -1600,7 +1607,15 @@ struct Sampler {
         }
         std::sort(syms.begin(), syms.end(), [](const Sym& a, const Sym& b) { return a.rva < b.rva; });
     }
-    std::string Name(uint64_t ip, bool* ours)
+    std::unordered_map<uint64_t, std::pair<std::string, bool>> names;
+    const std::string& Name(uint64_t ip, bool* ours)
+    {
+        const auto [i, added] = names.try_emplace(ip);
+        if (added) i->second.first = FindName(ip, &i->second.second);
+        *ours = i->second.second;
+        return i->second.first;
+    }
+    std::string FindName(uint64_t ip, bool* ours)
     {
         *ours = false;
         if (addon && ip >= (uint64_t)addon && ip < (uint64_t)addon + addon_size) {
@@ -1660,37 +1675,54 @@ struct Sampler {
                 ResumeThread(hs[k]);
                 if (n) kept.emplace_back(group[k], std::vector<uint64_t>(ips, ips + n));
             }
+            for (const auto until = NowNs() + 20000; NowNs() < until;) YieldProcessor();
         }
         for (HANDLE h : hs) CloseHandle(h);
         for (const auto& [g, s] : kept) {
-            auto& [self, incl, under, samples, in_addon] = reports[g];
+            auto& [self, incl, under, samples, in_addon, in_modules] = reports[g];
             ++samples;
             bool ours = false;
             const std::string leaf = Name(s[0], &ours);
             ++self[(ours ? "addon!" : "") + leaf];
             std::vector<std::string> seen;
             std::string near_leaf;
+            bool named = false;
             for (uint64_t ip : s) {
                 bool o = false;
                 const std::string n = Name(ip, &o);
                 if (!o) continue;
-                if (near_leaf.empty()) near_leaf = n;
+                // Who takes a lock or memory says more than that somebody does.
+                static const char* const kPlain[] = { "mtx_do_lock", "_Mtx_unlock", "_Mtx_lock", "operator new", "operator delete",
+                    "_malloc_base", "_free_base", "__RTDynamicCast" };
+                const bool plain = std::any_of(std::begin(kPlain), std::end(kPlain), [&](const char* f) { return n == f; });
+                if (near_leaf.empty() || (!named && !plain)) near_leaf = near_leaf.empty() ? n : n + " > " + near_leaf;
+                named |= !plain;
                 if (std::find(seen.begin(), seen.end(), n) == seen.end()) seen.push_back(n);
             }
             if (!seen.empty()) ++in_addon;
+            if (std::any_of(seen.begin(), seen.end(), OfModule)) ++in_modules;
             for (const auto& n : seen) ++incl[n];
-            if (!ours && !near_leaf.empty()) ++under[near_leaf + " > " + leaf];
+            if ((!ours || near_leaf.find(" > ") != near_leaf.npos) && !near_leaf.empty()) ++under[near_leaf + " > " + leaf];
         }
     }
     void Write(const std::string& path)
     {
         for (auto& [g, r] : reports) WriteOne(path + "." + kCategoryNames[g] + ".txt", r);
     }
+    // Of a module of the engine's Mira folder that is a feature, and not one of the ways its scripts are kept.
+    static bool OfModule(const std::string& name)
+    {
+        if (name.find("MiraDx12::") != name.npos || name.find("MiraPort::") != name.npos) return true;
+        if (name.find("Mira::") == name.npos) return false;
+        for (const char* const own : { "CommandText", "ViewResources", "ShaderCompiles", "LoadMemory", "ScriptFiles" })
+            if (name.find(own) != name.npos) return false;
+        return true;
+    }
     static void WriteOne(const std::string& path, const Report& r)
     {
-        const auto& [self, incl, under, samples, in_addon] = r;
+        const auto& [self, incl, under, samples, in_addon, in_modules] = r;
         std::ofstream f(path);
-        f << samples << " samples while recording, " << in_addon << " with the add-on on the stack\n";
+        f << samples << " samples while recording, " << in_addon << " with the add-on on the stack, " << in_modules << " in a module of Mira\n";
         const auto dump = [&](const char* title, const std::map<std::string, uint32_t>& m, size_t top) {
             std::vector<std::pair<uint32_t, std::string>> v;
             for (const auto& [k, n] : m) v.emplace_back(n, k);
@@ -1705,6 +1737,287 @@ struct Sampler {
         dump("self", self, 70);
         dump("inclusive, add-on functions", incl, 90);
         dump("called from the add-on", under, 60);
+    }
+};
+
+// ---------------------------------------------------------------------------------------------- the add-on's memory
+
+// What the add-on holds at the end, by the functions that took it: blocks of the heap from its imports, and the
+// resources made while it was on the stack, which the software adapter has in this process as well. Everything is a
+// little slower with this.
+struct MemoryTally {
+    static constexpr int kDepth = 40;
+    struct Block {
+        void* stack[kDepth];
+        USHORT frames = 0;
+        size_t bytes = 0;
+        int kind = 0; // 0 = heap, else 1 + D3D12_HEAP_TYPE
+    };
+    // A heap of its own, to leave the one that is looked at as it is.
+    template <class T> struct Apart {
+        using value_type = T;
+        Apart() = default;
+        template <class U> Apart(const Apart<U>&) {}
+        T* allocate(size_t n) { return static_cast<T*>(heap_alloc(own_heap, 0, n * sizeof(T))); }
+        void deallocate(T* p, size_t) { heap_free(own_heap, 0, p); }
+        bool operator==(const Apart&) const { return true; }
+    };
+    using Blocks = std::unordered_map<void*, Block, std::hash<void*>, std::equal_to<void*>, Apart<std::pair<void* const, Block>>>;
+    static inline HANDLE own_heap = nullptr;
+    static inline SRWLOCK lock = SRWLOCK_INIT;
+    static inline Blocks* blocks = nullptr;
+    static inline uint8_t* addon = nullptr;
+    static inline size_t addon_size = 0;
+    static inline decltype(&HeapAlloc) heap_alloc;
+    static inline decltype(&HeapReAlloc) heap_realloc;
+    static inline decltype(&HeapFree) heap_free;
+    static inline decltype(&VirtualAlloc) virtual_alloc;
+    static inline decltype(&VirtualFree) virtual_free;
+    static inline thread_local bool t_inside = false;
+
+    static bool Ours(const void* ip) { return ip >= addon && ip < addon + addon_size; }
+    static void Add(void* p, size_t bytes, int kind)
+    {
+        if (!p || t_inside) return;
+        t_inside = true;
+        Block b;
+        b.frames = RtlCaptureStackBackTrace(2, kDepth, b.stack, nullptr);
+        b.bytes = bytes;
+        b.kind = kind;
+        if (std::any_of(b.stack, b.stack + b.frames, Ours)) {
+            AcquireSRWLockExclusive(&lock);
+            (*blocks)[p] = b;
+            ReleaseSRWLockExclusive(&lock);
+        }
+        t_inside = false;
+    }
+    static void Remove(void* p)
+    {
+        if (!p || t_inside) return;
+        t_inside = true;
+        AcquireSRWLockExclusive(&lock);
+        blocks->erase(p);
+        ReleaseSRWLockExclusive(&lock);
+        t_inside = false;
+    }
+    static LPVOID WINAPI Alloc(HANDLE heap, DWORD flags, SIZE_T n)
+    {
+        void* const p = heap_alloc(heap, flags, n);
+        Add(p, n, 0);
+        return p;
+    }
+    static LPVOID WINAPI ReAlloc(HANDLE heap, DWORD flags, LPVOID was, SIZE_T n)
+    {
+        void* const p = heap_realloc(heap, flags, was, n);
+        if (p) Remove(was);
+        Add(p, n, 0);
+        return p;
+    }
+    static BOOL WINAPI Free(HANDLE heap, DWORD flags, LPVOID p)
+    {
+        Remove(p);
+        return heap_free(heap, flags, p);
+    }
+    static LPVOID WINAPI Pages(LPVOID at, SIZE_T n, DWORD type, DWORD protect)
+    {
+        void* const p = virtual_alloc(at, n, type, protect);
+        if (type & MEM_COMMIT) Add(p, n, 0);
+        return p;
+    }
+    static BOOL WINAPI FreePages(LPVOID p, SIZE_T n, DWORD type)
+    {
+        Remove(p);
+        return virtual_free(p, n, type);
+    }
+
+    // Goes when the resource does.
+    struct Gone final : IUnknown {
+        std::atomic<ULONG> refs{ 1 };
+        void* res;
+        explicit Gone(void* r) : res(r) {}
+        HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void** out) override { return *out = nullptr, E_NOINTERFACE; }
+        ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+        ULONG STDMETHODCALLTYPE Release() override
+        {
+            const ULONG left = --refs;
+            if (left) return left;
+            Remove(res);
+            delete this;
+            return 0;
+        }
+    };
+    static void Made(void* made, size_t bytes, int heap)
+    {
+        static const GUID kMark = { 0x5b1d7c11, 0x2f6c, 0x4f0e, { 0x93, 0x5a, 0x10, 0x6d, 0x7e, 0x21, 0x44, 0x9b } };
+        ComPtr<ID3D12Object> object;
+        if (!made || FAILED(static_cast<IUnknown*>(made)->QueryInterface(IID_PPV_ARGS(&object)))) return;
+        Add(object.Get(), bytes, 1 + heap);
+        ComPtr<IUnknown> mark;
+        mark.Attach(new Gone(object.Get()));
+        object->SetPrivateDataInterface(kMark, mark.Get());
+    }
+    using Committed = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, const D3D12_HEAP_PROPERTIES*, D3D12_HEAP_FLAGS,
+        const D3D12_RESOURCE_DESC*, D3D12_RESOURCE_STATES, const D3D12_CLEAR_VALUE*, REFIID, void**);
+    static inline Committed committed;
+    static HRESULT STDMETHODCALLTYPE MakeCommitted(ID3D12Device* dev, const D3D12_HEAP_PROPERTIES* hp, D3D12_HEAP_FLAGS flags,
+        const D3D12_RESOURCE_DESC* d, D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE* clear, REFIID iid, void** out)
+    {
+        const HRESULT hr = committed(dev, hp, flags, d, state, clear, iid, out);
+        if (SUCCEEDED(hr) && out) Made(*out, (size_t)dev->GetResourceAllocationInfo(0, 1, d).SizeInBytes, (int)hp->Type);
+        return hr;
+    }
+    using Heap = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, const D3D12_HEAP_DESC*, REFIID, void**);
+    static inline Heap heap_make;
+    static HRESULT STDMETHODCALLTYPE MakeHeap(ID3D12Device* dev, const D3D12_HEAP_DESC* d, REFIID iid, void** out)
+    {
+        const HRESULT hr = heap_make(dev, d, iid, out);
+        if (SUCCEEDED(hr) && out) Made(*out, (size_t)d->SizeInBytes, (int)d->Properties.Type);
+        return hr;
+    }
+    // The device the add-on uses, behind ReShade's.
+    static void WatchDevice(ID3D12Device* dev)
+    {
+        static const GUID kUnwrapped = { 0x7f2c9a11, 0x3b4e, 0x4d6a, { 0x81, 0x2f, 0x5e, 0x9c, 0xd3, 0x7a, 0x1b, 0x42 } };
+        ID3D12Device* real = nullptr;
+        if (FAILED(dev->QueryInterface(kUnwrapped, reinterpret_cast<void**>(&real)))) real = dev;
+        const auto hook = [table = *reinterpret_cast<void***>(real)](int at, auto& was, auto now) {
+            DWORD old = 0;
+            REQUIRE(VirtualProtect(table + at, sizeof(void*), PAGE_READWRITE, &old));
+            was = reinterpret_cast<std::decay_t<decltype(was)>>(table[at]);
+            table[at] = reinterpret_cast<void*>(now);
+            VirtualProtect(table + at, sizeof(void*), old, &old);
+        };
+        hook(27, committed, &MakeCommitted);
+        hook(28, heap_make, &MakeHeap);
+    }
+
+    struct Notice { // LDR_DLL_LOADED_NOTIFICATION_DATA
+        ULONG flags;
+        const UNICODE_STRING* path;
+        const UNICODE_STRING* name;
+        void* base;
+        ULONG size;
+    };
+    // Its imports are bound and none of it has run.
+    static void CALLBACK Loaded(ULONG reason, const Notice* n, void*)
+    {
+        if (reason != 1 || _wcsnicmp(n->name->Buffer, L"wwmi_dx12.addon64", 17)) return;
+        addon = static_cast<uint8_t*>(n->base);
+        addon_size = n->size;
+        const auto* const nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(addon + reinterpret_cast<const IMAGE_DOS_HEADER*>(addon)->e_lfanew);
+        const DWORD rva = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress;
+        const std::pair<const void*, const void*> swap_in[] = {
+            { reinterpret_cast<const void*>(heap_alloc), reinterpret_cast<const void*>(&Alloc) },
+            { reinterpret_cast<const void*>(heap_realloc), reinterpret_cast<const void*>(&ReAlloc) },
+            { reinterpret_cast<const void*>(heap_free), reinterpret_cast<const void*>(&Free) },
+            { reinterpret_cast<const void*>(virtual_alloc), reinterpret_cast<const void*>(&Pages) },
+            { reinterpret_cast<const void*>(virtual_free), reinterpret_cast<const void*>(&FreePages) },
+        };
+        for (auto* d = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(addon + rva); d->Name; ++d)
+            for (auto* t = reinterpret_cast<const void**>(addon + d->FirstThunk); *t; ++t)
+                for (const auto& [was, now] : swap_in)
+                    if (*t == was) {
+                        DWORD old = 0;
+                        VirtualProtect(t, sizeof *t, PAGE_READWRITE, &old);
+                        *t = now;
+                        VirtualProtect(t, sizeof *t, old, &old);
+                    }
+    }
+    static void Start()
+    {
+        const HMODULE k = GetModuleHandleW(L"kernel32.dll");
+        const auto of = [k](auto& fn, const char* name) { fn = reinterpret_cast<std::decay_t<decltype(fn)>>(GetProcAddress(k, name)); };
+        of(heap_alloc, "HeapAlloc");
+        of(heap_realloc, "HeapReAlloc");
+        of(heap_free, "HeapFree");
+        of(virtual_alloc, "VirtualAlloc");
+        of(virtual_free, "VirtualFree");
+        own_heap = HeapCreate(0, 0, 0);
+        blocks = new Blocks;
+        using Register = LONG(NTAPI*)(ULONG, void(CALLBACK*)(ULONG, const Notice*, void*), void*, void**);
+        void* cookie = nullptr;
+        reinterpret_cast<Register>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "LdrRegisterDllNotification"))(0, &Loaded, nullptr, &cookie);
+    }
+    // The whole process, to be held against a run without the add-on: its heap and what is committed besides.
+    static void WriteProcess(std::ofstream& f)
+    {
+        char line[160];
+        HANDLE heaps[64];
+        const DWORD count = (std::min)(GetProcessHeaps(64, heaps), 64ul);
+        size_t committed_by_heaps = 0;
+        for (DWORD i = 0; i < count; ++i) {
+            if (heaps[i] == own_heap) continue;
+            HEAP_SUMMARY h{ sizeof h };
+            if (!HeapSummary(heaps[i], 0, &h)) continue;
+            committed_by_heaps += h.cbCommitted;
+            snprintf(line, sizeof line, "heap %lu: %.1f MB taken of %.1f MB committed\n", i, h.cbAllocated / 1048576.0, h.cbCommitted / 1048576.0);
+            if (h.cbCommitted > 1 << 20) f << line;
+        }
+        std::map<void*, size_t> by;
+        size_t all_private = 0;
+        size_t written_images = 0;
+        MEMORY_BASIC_INFORMATION m;
+        for (char* at = nullptr; VirtualQuery(at, &m, sizeof m); at = static_cast<char*>(m.BaseAddress) + m.RegionSize) {
+            if (m.State != MEM_COMMIT) continue;
+            if (m.Type == MEM_PRIVATE) {
+                by[m.AllocationBase] += m.RegionSize;
+                all_private += m.RegionSize;
+            } else if (m.Type == MEM_IMAGE && (m.Protect & (PAGE_READWRITE | PAGE_WRITECOPY)))
+                written_images += m.RegionSize;
+        }
+        std::map<size_t, size_t> sizes;
+        for (const auto& [base, bytes] : by) ++sizes[bytes];
+        snprintf(line, sizeof line, "private: %.1f MB, %.1f MB of them in heaps; data of modules: %.1f MB\n", all_private / 1048576.0,
+            committed_by_heaps / 1048576.0, written_images / 1048576.0);
+        f << line;
+        std::vector<std::pair<size_t, size_t>> order;
+        for (const auto& [bytes, n] : sizes) order.emplace_back(bytes * n, bytes);
+        std::sort(order.rbegin(), order.rend());
+        for (size_t i = 0; i < order.size() && i < 24; ++i) {
+            snprintf(line, sizeof line, "%9.1f MB in regions of %9.1f KB\n", order[i].first / 1048576.0, order[i].second / 1024.0);
+            f << line;
+        }
+    }
+    static void Write(const std::string& path)
+    {
+        t_inside = true;
+        Sampler names;
+        names.LoadMap();
+        struct Sum {
+            size_t n = 0;
+            size_t bytes = 0;
+        };
+        std::map<std::string, Sum> by[6];
+        Sum all[6];
+        AcquireSRWLockExclusive(&lock);
+        for (const auto& [p, b] : *blocks) {
+            std::string key;
+            int named = 0;
+            for (int i = 0; i < b.frames && named < 5; ++i) {
+                bool ours = false;
+                const std::string& n = names.Name((uint64_t)b.stack[i], &ours);
+                if (!ours || n.starts_with("std::") || n.find("malloc") != n.npos || n.find("operator new") != n.npos) continue;
+                key += (named++ ? " < " : "") + n.substr(0, 90);
+            }
+            for (Sum* const s : { &by[b.kind][key], &all[b.kind] }) ++s->n, s->bytes += b.bytes;
+        }
+        ReleaseSRWLockExclusive(&lock);
+        std::ofstream f(path);
+        WriteProcess(f);
+        static const char* const kKinds[6] = { "heap", "default", "default", "upload", "readback", "custom" };
+        for (int k = 0; k < 6; ++k) {
+            if (!all[k].n) continue;
+            char line[64];
+            snprintf(line, sizeof line, "== %s: %.1f MB in %zu\n", kKinds[k], all[k].bytes / 1048576.0, all[k].n);
+            f << line;
+            std::vector<std::pair<size_t, std::string>> order;
+            for (const auto& [key, s] : by[k]) order.emplace_back(s.bytes, key);
+            std::sort(order.rbegin(), order.rend());
+            for (size_t i = 0; i < order.size() && i < 90; ++i) {
+                snprintf(line, sizeof line, "%9.1f KB %7zu  ", order[i].first / 1024.0, by[k][order[i].second].n);
+                f << line << order[i].second << "\n";
+            }
+        }
     }
 };
 
@@ -1806,6 +2119,10 @@ static int Main()
         }
     }
 
+    if (!g_opt.memory.empty()) {
+        MemoryTally::Start();
+        g_on_device = &MemoryTally::WatchDevice;
+    }
     Renderer r;
     r.Init();
     r.Pipelines();
@@ -1833,8 +2150,10 @@ static int Main()
         sampler.LoadMap();
         Sleep(50);
         sampler.tids = pool.tids;
-        sampler.busy = std::vector<std::atomic<bool>>(pool.tids.size());
+        sampler.tids.push_back(GetCurrentThreadId());
+        sampler.busy = std::vector<std::atomic<bool>>(sampler.tids.size());
         for (int k = 0; k < T + 3; ++k) sampler.group.push_back(k < T ? kScene : k == T ? kChars : k == T + 1 ? kCompute : ::kUi);
+        sampler.group.push_back(kPresent);
         sampler.th = std::thread([&] { sampler.Run(); });
     }
     std::vector<double> ns[kCategories];
@@ -1893,7 +2212,7 @@ static int Main()
             CHECK(rc.cl->Close());
         };
         const double t0 = NowNs();
-        sampler.on = sampling && f >= g_opt.warm;
+        sampler.on = sampling && f >= g_opt.warm && !g_opt.sample_loads;
         pool.Go();
         sampler.on = false;
         const double t1 = NowNs();
@@ -1928,7 +2247,10 @@ static int Main()
         r.queue->ExecuteCommandLists((UINT)ls.size(), ls.data());
         const double c4 = ThreadNs();
         const double t4 = NowNs();
+        // Or only the presents that load the scripts, with --sample-loads.
+        if (sampling) sampler.busy.back() = sampler.on = g_opt.sample_loads || f >= g_opt.warm;
         CHECK(r.swap->Present(0, 0));
+        if (sampling) sampler.busy.back() = sampler.on = false;
         const double c5 = ThreadNs();
         const double t5 = NowNs();
         present_ms.push_back((t5 - t4) / 1e6);
@@ -1960,6 +2282,7 @@ static int Main()
         sampler.th.join();
         sampler.Write(g_opt.sample);
     }
+    if (!g_opt.memory.empty()) MemoryTally::Write(g_opt.memory);
     const uint64_t hash = r.TargetHash();
     if (!g_opt.image.empty()) r.SaveImage(g_opt.image);
     pm.cb = sizeof pm;
@@ -2045,6 +2368,8 @@ int wmain(int argc, wchar_t** argv)
         else if (a == L"--morphs") g_opt.morphs = true;
         else if (a == L"--image") g_opt.image = fs::path(next()).string();
         else if (a == L"--sample") g_opt.sample = fs::path(next()).string();
+        else if (a == L"--sample-loads") g_opt.sample_loads = true;
+        else if (a == L"--memory") g_opt.memory = fs::path(next()).string();
         else if (a == L"--map") g_opt.map = next();
         else Die("unknown option", 0, __LINE__);
     }
