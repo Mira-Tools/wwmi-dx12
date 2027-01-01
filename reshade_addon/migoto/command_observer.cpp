@@ -264,6 +264,7 @@ public:
     ResourceCopyOperation* this_copy = nullptr;
     bool is_run = false;
     bool is_store = false;
+    bool sounds = false; // plays, stops or changes a sound, which happens once per frame of the game
     CommandObserver::CmdCost* cost = nullptr;
     explicit ObservedCommand(std::shared_ptr<CommandListCommand> c)
         : inner(std::move(c))
@@ -272,6 +273,7 @@ public:
         CommandListCommand* ic = inner.get();
         cost = g_command_observer.CostKind(ic);
         is_run = dynamic_cast<RunExplicitCommandList*>(ic) != nullptr;
+        sounds = ini_line.find(L"] sound_") != ini_line.npos && ini_line.find(L"] sound_position") == ini_line.npos;
         if (dynamic_cast<IfCommand*>(ic))
             own_run = OwnRunKind::If;
         else if (typeid(*ic) == typeid(VariableAssignment) && static_cast<VariableAssignment*>(ic)->var)
@@ -344,7 +346,7 @@ bool RefFileBackedCopy(ResourceCopyOperation* c)
     if (!(opts & (int)ResourceCopyOptions::COPY) || (opts & ~plain)) return false;
     CustomResource* src = c->src.GetCustomResource(nullptr, true);
     CustomResource* dst = c->dst.GetCustomResource(nullptr, true);
-    if (!src || !dst || src->filename.empty()) return false;
+    if (!src || !dst || src->filename.empty() || src->media) return false; // a video moves on, its copy does not
     const UINT writes =
         D3D11_BIND_RENDER_TARGET | D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_STREAM_OUTPUT;
     if (dst->bind_flags & writes) return false;
@@ -627,6 +629,7 @@ void ObservedCommand::run(CommandListState* state)
             NoteVarWrite(before);
         return;
     }
+    if (sounds && g_present_redraw) return;
     const bool timed = g_prof_enabled;
     uint64_t saved = 0;
     int64_t t0 = 0;

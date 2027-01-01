@@ -69,19 +69,19 @@
   </ItemDefinitionGroup>
 
   <!-- The engine's Mira folder as a whole: a file added there needs no entry here. Its files know neither the device
-       nor the context of Direct3D 11, but for those that are skipped: what hooks them (...11, StageHost), whose work is
+       nor the context of Direct3D 11, but for those that are skipped: what hooks them (...11, StageHost, MediaDevice), whose work is
        done in reshade_addon\mira, and the picture options of that runtime (Display and what it switches), of which the
        add-on has its own. Its subfolders are libraries of their own in plain C++, which do not know the engine either
        and do without what it is compiled with. -->
   <ItemGroup Label="Mira: the modules shared with the Direct3D 11 runtime">
-    <WwmiMiraSkip Include="$(WwmiRefDir)\DirectX11\Mira\**\*11.*;$(WwmiRefDir)\DirectX11\Mira\StageHost.cpp" />
-    <WwmiMiraSkip Include="$(WwmiRefDir)\DirectX11\Mira\Display*.*;$(WwmiRefDir)\DirectX11\Mira\DrawFilters.*;$(WwmiRefDir)\DirectX11\Mira\Skeleton*.*;$(WwmiRefDir)\DirectX11\Mira\Texture*.*;$(WwmiRefDir)\DirectX11\Mira\MatchCache.*;$(WwmiRefDir)\DirectX11\Mira\*Shader.*;$(WwmiRefDir)\DirectX11\Mira\Dxbc*.*" />
+    <WwmiMiraSkip Include="$(WwmiRefDir)\DirectX11\Mira\**\*11.*;$(WwmiRefDir)\DirectX11\Mira\StageHost.cpp;$(WwmiRefDir)\DirectX11\Mira\MediaDevice.cpp" />
+    <WwmiMiraSkip Include="$(WwmiRefDir)\DirectX11\Mira\Display*.*;$(WwmiRefDir)\DirectX11\Mira\DrawFilters.*;$(WwmiRefDir)\DirectX11\Mira\Skeleton*.*;$(WwmiRefDir)\DirectX11\Mira\TextureFormat.*;$(WwmiRefDir)\DirectX11\Mira\TextureLook.*;$(WwmiRefDir)\DirectX11\Mira\TextureMatches.*;$(WwmiRefDir)\DirectX11\Mira\TextureSignature.*;$(WwmiRefDir)\DirectX11\Mira\MatchCache.*;$(WwmiRefDir)\DirectX11\Mira\*Shader.*;$(WwmiRefDir)\DirectX11\Mira\Dxbc*.*" />
     <WwmiMira Include="$(WwmiRefDir)\DirectX11\Mira\**\*" Exclude="@(WwmiMiraSkip)">
       <Folder>%(RecursiveDir)</Folder>
     </WwmiMira>
-    <!-- Match.cpp and Commands.cpp are compiled as a part of match_port.cpp and commands_port.cpp in
-         reshade_addon\mira\engine. -->
-    <WwmiMiraCpp Include="$(WwmiRefDir)\DirectX11\Mira\*.cpp" Exclude="@(WwmiMiraSkip);$(WwmiRefDir)\DirectX11\Mira\Match.cpp;$(WwmiRefDir)\DirectX11\Mira\Commands.cpp;$(WwmiRefDir)\DirectX11\Mira\StageCamera.cpp" />
+    <!-- Match.cpp, Commands.cpp and MediaScript.cpp are compiled as a part of match_port.cpp, commands_port.cpp and
+         media_port.cpp in reshade_addon\mira\engine. -->
+    <WwmiMiraCpp Include="$(WwmiRefDir)\DirectX11\Mira\*.cpp" Exclude="@(WwmiMiraSkip);$(WwmiRefDir)\DirectX11\Mira\Match.cpp;$(WwmiRefDir)\DirectX11\Mira\Commands.cpp;$(WwmiRefDir)\DirectX11\Mira\MediaScript.cpp;$(WwmiRefDir)\DirectX11\Mira\StageCamera.cpp" />
     <WwmiMiraLib Include="$(WwmiRefDir)\DirectX11\Mira\**\*.cpp" Exclude="@(WwmiMiraSkip);$(WwmiRefDir)\DirectX11\Mira\*.cpp">
       <Folder>%(RecursiveDir)</Folder>
     </WwmiMiraLib>

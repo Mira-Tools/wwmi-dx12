@@ -12,9 +12,15 @@ Gpu::Gpu(bool hardware)
 {
     ComPtr<IDXGIFactory4> factory;
     ComPtr<IDXGIAdapter> adapter;
+    ComPtr<ID3D12Debug> debug;
+    if (GetEnvironmentVariableW(L"MIRA_DEBUG_LAYER", nullptr, 0)) {
+        REQUIRE(SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)))); // Windows has it as the feature Graphics Tools
+        debug->EnableDebugLayer();
+    }
     REQUIRE(SUCCEEDED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory))));
     if (!hardware) REQUIRE(SUCCEEDED(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter))));
     REQUIRE(SUCCEEDED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&device))));
+    if (debug) device.As(&complaints);
     const D3D12_COMMAND_QUEUE_DESC qd{};
     REQUIRE(SUCCEEDED(device->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue))));
     REQUIRE(SUCCEEDED(device->CreateCommandAllocator(qd.Type, IID_PPV_ARGS(&allocator))));
@@ -36,6 +42,16 @@ void Gpu::Submit()
     REQUIRE(SUCCEEDED(queue->Signal(fence.Get(), ++value)));
     REQUIRE(SUCCEEDED(fence->SetEventOnCompletion(value, event)) && WaitForSingleObject(event, 20000) == WAIT_OBJECT_0);
     REQUIRE(SUCCEEDED(device->GetDeviceRemovedReason()));
+    for (UINT64 i = 0; complaints && i < complaints->GetNumStoredMessages(); ++i) {
+        SIZE_T bytes = 0;
+        complaints->GetMessage(i, nullptr, &bytes);
+        std::vector<char> room(bytes);
+        auto* const m = reinterpret_cast<D3D12_MESSAGE*>(room.data());
+        if (FAILED(complaints->GetMessage(i, m, &bytes)) || m->Severity > D3D12_MESSAGE_SEVERITY_WARNING) continue;
+        printf("  debug layer: %s\n", m->pDescription);
+        failures += m->Severity <= D3D12_MESSAGE_SEVERITY_ERROR;
+    }
+    if (complaints) complaints->ClearStoredMessages();
 }
 
 ComPtr<ID3D12Resource> Gpu::Buffer(
@@ -130,6 +146,8 @@ std::wstring Section(const wchar_t* ns, const wchar_t* name)
 double Frame(Gpu& gpu)
 {
     const ModSetStepScope set_scope;
+    ID3D12CommandQueue* const queues[] = { gpu.queue.Get() };
+    GpuProgressTick(gpu.device.Get(), queues, 1);
     gpu.Begin();
     PortApi::SetFrameContext(gpu.device.Get(), gpu.list.Get(), gpu.queue.Get(), 2560, 1440, DXGI_FORMAT_UNKNOWN,
         DXGI_FORMAT_UNKNOWN, nullptr, D3D12_RESOURCE_STATE_COMMON, nullptr);
@@ -173,6 +191,7 @@ void TestControl();
 void TestMatch();
 void TestCamera(bool hardware);
 void TestStage();
+void TestMedia(bool hardware);
 
 int main(int argc, char** argv)
 {
@@ -186,8 +205,10 @@ int main(int argc, char** argv)
         TestCamera(argc > 2);
     else if (part == "stage")
         TestStage();
+    else if (part == "media")
+        TestMedia(argc > 2);
     else
-        return puts("mira.exe control | match | camera [hardware] | stage"), 2;
+        return puts("mira.exe control | match | camera [hardware] | stage | media [hardware]"), 2;
     printf("%.*s: %s\n", (int)part.size(), part.data(), failures ? "FAILED" : "passed");
     fflush(stdout);
     // Worker threads and engine statics of a program that was never meant to end here.

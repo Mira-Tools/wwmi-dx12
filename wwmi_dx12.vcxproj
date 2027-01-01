@@ -287,6 +287,7 @@ exit /b 0</Command>
   <ItemGroup Label="Shaders">
     <WwmiShader Include="$(WwmiRoot)reshade_addon\shaders\BufCopy.hlsl" />
     <WwmiShader Include="$(WwmiRoot)reshade_addon\shaders\Bc7Half.hlsl" />
+    <WwmiShader Include="$(WwmiRoot)reshade_addon\shaders\VideoMips.hlsl" />
     <WwmiShader Include="$(WwmiRoot)shaders_src\IbVbHash.hlsl" />
   </ItemGroup>
   <Target Name="WwmiShaders" BeforeTargets="ClCompile"

@@ -47,6 +47,7 @@
 #include "../textures/tex_readback.h"
 #include "../textures/tex_ref_take.h"
 #include "../mods/mod_set.h"
+#include "../mira/mira.h"
 #include "../draw/draw_sectex.h"
 #include "../rabbitfx/weather_follow.h"
 
@@ -208,6 +209,7 @@ void FrameStepper::OnPresent(command_queue* queue, swapchain* sc)
     VerboseTick();
     if (g_addon.disabled) {
         g_watchdogs.StallTick(GameFocused());
+        MiraDx12::Pause();
         if (g_addon.RecordsContent()) {
             std::lock_guard frame_lock(g_engine_frame.Mutex());
             ModSetStepScope set_scope;

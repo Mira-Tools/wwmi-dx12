@@ -1,22 +1,22 @@
 # Modules shared with the Direct3D 11 runtime
 
-The engine's folder `DirectX11/Mira` (in `third_party/3Dmigoto`) holds features that know no graphics API: the control channel, script animation, `mira-options.ini` and `mira-binds.ini`, the match counts, the free camera. How they are used is described in that repository under `qaqr/docs` and is the same here; the settings files lie in the WWMI folder beside `d3dx.ini`. This page is about what Direct3D 12 adds.
+The engine's folder `DirectX11/Mira` (in `third_party/3Dmigoto`) holds features that know no graphics API: the control channel, script animation, `mira-options.ini` and `mira-binds.ini`, the match counts, the free camera, sounds and videos. How they are used is described in that repository under `qaqr/docs` and is the same here; the settings files lie in the WWMI folder beside `d3dx.ini`. This page is about what Direct3D 12 adds.
 
 ## Where the files are
 
 | Path | What |
 | --- | --- |
-| `third_party/3Dmigoto/DirectX11/Mira` | The modules. `migoto_engine.vcxproj` copies the folder with its subfolders to `build_addon/3dm_src/Mira` and compiles every `.cpp` in it, so a new file needs no entry anywhere. Subfolders are libraries of their own and are compiled as plain C++, without the settings of the engine. What hooks Direct3D 11 stays out by `WwmiMiraSkip`: files named `…11.*`, `StageHost.cpp`, and the picture options of that runtime (`Display` and what it switches), of which the add-on has its own. |
-| `reshade_addon/mira/engine` | Compiled into the engine library, next to the engine's own types: the host (`host.cpp`), the frame (`engine_frame.cpp`), the matches (`match_port.cpp`). Any `.cpp` put there is built. |
+| `third_party/3Dmigoto/DirectX11/Mira` | The modules. `migoto_engine.vcxproj` copies the folder with its subfolders to `build_addon/3dm_src/Mira` and compiles every `.cpp` in it, so a new file needs no entry anywhere. Subfolders are libraries of their own and are compiled as plain C++, without the settings of the engine. What hooks Direct3D 11 stays out by `WwmiMiraSkip`: files named `…11.*`, `StageHost.cpp`, `MediaDevice.cpp`, and the picture options of that runtime (`Display` and what it switches), of which the add-on has its own. |
+| `reshade_addon/mira/engine` | Compiled into the engine library, next to the engine's own types: the host (`host.cpp`), the frame (`engine_frame.cpp`), the matches (`match_port.cpp`), sounds and videos (`media_port.cpp`). Any `.cpp` put there is built. |
 | `reshade_addon/mira` | Compiled into the add-on, next to the game's command lists and resources. `mira.h` is the only header the rest of the add-on includes. Any `.cpp` put there is built. |
 
 A further module gets a file in `reshade_addon/mira`, its calls in `mira.h` and, if it does something once a frame, a line in `MiraDx12::Step`.
 
 ## The frame
 
-`PortApi::PresentPre` calls `FrameBegin` before the `[Present]` list and `FrameInput` after the keys were dispatched, `PortApi::PresentPost` calls `FrameEnd` after the last list, all under the engine lock. `MiraDx12::Step` follows `PresentPre` on the same thread without the lock. With frame generation all of it happens once per frame of the game; the lists that are replayed for a generated frame do not touch the modules.
+`PortApi::PresentPre` calls `FrameBegin` before the `[Present]` list and `FrameInput` after the keys were dispatched, `PortApi::PresentPost` calls `FrameEnd` after the last list, where sounds and videos move on, all under the engine lock. `MiraDx12::Step` follows `PresentPre` on the same thread without the lock. With frame generation all of it happens once per frame of the game; the lists that are replayed for a generated frame do not touch the modules, and the `sound_` commands in them do nothing then.
 
-While the add-on is switched off (F6) it does not step, and the control channel does not answer either.
+While the add-on is switched off (F6) it does not step, the control channel does not answer either, and sounds go on unheard (`MiraDx12::Pause`).
 
 ## Control channel
 
@@ -72,6 +72,19 @@ What compute shaders declare is read when their pipelines are made, and only if 
 
 Log, every 600 frames with another camera and when it ends: `CAMERA: 600 frame(s): a frame has 2.0 View(s) and 1.0 other constants written, 3.0 buffers read, 16.4 KB in all, in 40 us`. On Direct3D 12 the lines of the camera itself are in `d3d11_log.txt`, if `d3dx.ini` asks for one.
 
+## Sounds and videos
+
+The syntax and `mira-media.ini` are those of the engine's `qaqr/docs/media.md`. Sounds have nothing to do with the graphics API.
+
+On Direct3D 11 the draw that first binds a video in a frame puts the picture into its texture. Here draws are recorded on several threads, and a texture that replaces one of the game's (`this = ResourceScreen`) lies in the game's descriptor heaps, where nothing asks for it again. So whoever binds a video only leaves word, and `MediaFrame` gives each video that was looked at the picture of that moment, in the add-on's own list at present. The next frame draws with it: one frame later than on Direct3D 11.
+
+* A video counts as looked at when a list binds it, or when the game copies or draws a descriptor that holds its texture, which the texture store writes down for the memory budget anyway. 250 ms without either, and its clock stands still.
+* After three seconds the decoder, the file and the memory for pictures go. The texture itself goes too if lists bind it. One in the game's descriptor heaps stays until the next reload, 8 MB for 1080p, since only its use tells that the video is wanted again. It shows the last picture until the decoder is back.
+* The card decodes on a Direct3D 11 device of its own. Direct3D 12 opens the two textures that device shares and copies the picture that is due. Without that, or with `hardware = 0`, pictures come from the processor through three upload buffers of the picture's size.
+* `mips = 0` works the smaller levels out in a compute shader (`VideoMips.hlsl`), through a buffer a third larger than the picture.
+
+Sections with `this =` run where the add-on places a texture, not in every draw, so `sound_` commands belong into `[Present]`, a key, or the section of a mesh.
+
 ## Stage
 
 Characters that dance to motions (`Mira/Stage.h`, the engine's `qaqr/docs/motion.md`) are not there yet. `reshade_addon/mira/stage.cpp` says so to who asks and has everything the add-on calls for it:
@@ -92,4 +105,4 @@ Whoever adds the stage replaces `stage.cpp` and deletes `engine/commands_port.cp
 
 ## Tests
 
-`qaqr/tests/mira.ps1`, after the Release build: the add-on's objects on the software adapter with a made-up game. `control` has a client on the pipe and hides and shows Mods, `match` moves a skinned mesh to another hash, `camera` reads the changed constants back from the card, `stage` draws with a table bound in place of the game's. `-Hardware` measures the camera with the upload heaps of the graphics card.
+`qaqr/tests/mira.ps1`, after the Release build: the add-on's objects on the software adapter with a made-up game. `control` has a client on the pipe and hides and shows Mods, `match` moves a skinned mesh to another hash, `camera` reads the changed constants back from the card, `stage` draws with a table bound in place of the game's, `media` puts a video into a slot of the game's and binds another, and plays silence. `-Hardware` runs `camera` and `media` on the graphics card, with its upload heaps and its video engine.

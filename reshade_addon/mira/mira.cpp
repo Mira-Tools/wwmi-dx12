@@ -1,6 +1,7 @@
 // See mira.h.
 #include "mira_parts.h"
 #include "engine/engine_frame.h"
+#include "engine/media_port.h"
 #include "../addon/addon.h"
 #include "../build_stamp.h"
 #include "../mods/mod_set.h"
@@ -36,7 +37,13 @@ void Step()
     (void)s_told;
     HideStep();
     MatchStep();
-    g_watch.store((Mira::Match::filter.watching() ? kWatchMeshes : 0u) | CameraStep() | StageStep(), std::memory_order_relaxed);
+    const uint32_t meshes = Mira::Match::filter.watching() ? kWatchMeshes : 0u;
+    g_watch.store(meshes | CameraStep() | StageStep(), std::memory_order_relaxed);
+}
+
+void Pause()
+{
+    MiraPort::MediaPause();
 }
 
 void Shutdown()

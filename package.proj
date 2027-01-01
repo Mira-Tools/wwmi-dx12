@@ -14,6 +14,7 @@
     <WwmiPackageFile Include="$(WwmiRoot)shaders_cso\IbVbHash.cso" To="wwmi_dx12\IbVbHash.cso" />
     <WwmiPackageFile Include="$(WwmiRoot)shaders_cso\BufCopy.cso" To="wwmi_dx12\BufCopy.cso" />
     <WwmiPackageFile Include="$(WwmiRoot)shaders_cso\Bc7Half.cso" To="wwmi_dx12\Bc7Half.cso" />
+    <WwmiPackageFile Include="$(WwmiRoot)shaders_cso\VideoMips.cso" To="wwmi_dx12\VideoMips.cso" />
     <WwmiPackageFile Include="$(WwmiRoot)package\wwmi_dx12_seed.lodcache" To="wwmi_dx12\texture_matches\lods.lodcache" />
     <WwmiPackageFile Include="$(WwmiRoot)package\wwmi_dx12_seed.texlook" To="wwmi_dx12\texture_matches\looks.texlook" />
     <WwmiPackageFile Include="$(WwmiRoot)LICENSE" To="wwmi_dx12\LICENSE" />
@@ -21,6 +22,7 @@
     <WwmiPackageFile Include="$(WwmiRoot)third_party\3Dmigoto\COPYING.txt" To="wwmi_dx12\licenses\3Dmigoto-COPYING.txt" />
     <WwmiPackageFile Include="$(WwmiRoot)third_party\3Dmigoto\LICENSE.GPL.txt" To="wwmi_dx12\licenses\3Dmigoto-LICENSE.GPL.txt" />
     <WwmiPackageFile Include="$(WwmiRoot)third_party\3Dmigoto\AUTHORS.txt" To="wwmi_dx12\licenses\3Dmigoto-AUTHORS.txt" />
+    <WwmiPackageFile Include="$(WwmiRoot)third_party\3Dmigoto\DirectX11\Mira\motion\LICENSE" To="wwmi_dx12\licenses\EFMR-LICENSE.txt" />
     <WwmiPackageFile Include="$(WwmiRoot)third_party\pcre2\LICENCE.md" To="wwmi_dx12\licenses\PCRE2-LICENCE.txt" />
     <WwmiPackageFile Include="$(WwmiRoot)third_party\pcre2\deps\sljit\LICENSE" To="wwmi_dx12\licenses\sljit-LICENSE.txt" />
     <WwmiPackageFile Include="$(WwmiRoot)third_party\DirectXTK\LICENSE" To="wwmi_dx12\licenses\DirectXTK-LICENSE.txt" />

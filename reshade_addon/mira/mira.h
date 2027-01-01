@@ -17,6 +17,8 @@ namespace MiraDx12 {
 void RegisterEvents();
 // Once a frame on the thread that steps, after the engine's [Present] list and its keys, without the engine lock.
 void Step();
+// Instead of it, at every present, while the add-on is switched off.
+void Pause();
 // This code is about to be unloaded.
 void Shutdown();
 

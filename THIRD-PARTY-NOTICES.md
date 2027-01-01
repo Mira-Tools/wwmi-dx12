@@ -5,6 +5,7 @@ wwmi-dx12 is licensed under GPL-3.0 (`LICENSE`). It contains or links the follow
 | Component | License | Notice / text |
 |---|---|---|
 | 3Dmigoto, XXMI fork (github.com/Mira-Tools/XXMI-Libs-Package), compiled into the add-on | GPL-3.0 | `third_party/3Dmigoto/COPYING.txt`, `AUTHORS.txt`, `LICENSE.GPL.txt` |
+| EFMR's motion library (via 3Dmigoto, `DirectX11/Mira/motion`) | MIT, (c) QAQ-Revival | `third_party/3Dmigoto/DirectX11/Mira/motion/LICENSE` |
 | PCRE2 10.50 | BSD (PCRE2 licence) | `third_party/pcre2/LICENCE.md` |
 | sljit (via PCRE2) | BSD-2-Clause, (c) Zoltan Herczeg | `third_party/pcre2/deps/sljit/LICENSE` |
 | DirectXTK (December 2026), three source files | MIT, (c) Microsoft Corporation | `third_party/DirectXTK/LICENSE` |
@@ -38,6 +39,7 @@ The following files are derived from 3Dmigoto (XXMI fork) and were modified by l
 | `reshade_addon/migoto/port_api.cpp`, `port_publish.cpp`, `port_vars.cpp` | `DirectX11/HackerSwapChain.cpp`, `HackerDevice.cpp`, `CommandList.cpp` | 2026-12-25 | a few lines each: the end-of-frame actions, a buffer's hash, `GetDDSFlags` |
 | `reshade_addon/mods/target_class.h` | `DirectX11/CommandList.h`, `ResourceCopyTargetType` | 2026-11-01 | the kinds of binding this add-on uses |
 | `reshade_addon/migoto/port_ini.cpp`, `port_override.cpp` | `DirectX11/IniHandler.cpp`, `Override.cpp` | 2026-10-10 | theirs compiled unmodified, included with macros that route `optimise_command_lists`, `RegisterKeyBinding` and `ParseRunExplicitCommandList` through wrappers |
+| `reshade_addon/mira/engine/match_port.cpp`, `media_port.cpp`, `commands_port.cpp` | `DirectX11/Mira/Match.cpp`, `MediaScript.cpp`, `Commands.cpp` | 2027-01-01 | theirs compiled unmodified, included with a macro that renames one function each, which is done in another way here |
 
 All other 3Dmigoto sources are compiled unmodified from the Mira submodule based on v1.4.6
 (`reshade_addon/migoto/PRISTINE.txt`). `ReShadeRuntime.hpp` in `reshade_addon/migoto` is a minimal

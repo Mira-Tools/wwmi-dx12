@@ -39,6 +39,7 @@ struct Gpu {
     ComPtr<ID3D12Fence> fence;
     HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     uint64_t value = 0;
+    ComPtr<ID3D12InfoQueue> complaints; // of the debug layer, with MIRA_DEBUG_LAYER=1 in the environment
 
     explicit Gpu(bool hardware = false);
     void Begin();
