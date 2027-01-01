@@ -72,9 +72,8 @@ filename = skin.dds
     Client client;
     REQUIRE(client.Open());
     const std::string status = Ask(gpu, client, "status");
-    for (const char* const feature : { "\"dx12\"", "\"camera\"", "\"matches\"" }) CHECK(Has(status, feature));
-    // There is no stage yet: the command says so, and the features do not name it.
-    CHECK(status.find("\"motion\"") == status.npos && Has(Ask(gpu, client, "motion"), "\"error\":\"not_ready\""));
+    for (const char* const feature : { "\"dx12\"", "\"camera\"", "\"matches\"", "\"motion\"" }) CHECK(Has(status, feature));
+    CHECK(Has(Ask(gpu, client, "motion"), "\"enabled\":false")); // no mira-stage.ini
     CHECK(Has(Ask(gpu, client, "camera"), "\"enabled\":false"));
     CHECK(Has(Ask(gpu, client, "camera on"), "\"error\":\"unsupported\"")); // no mira-camera.ini
     const std::string dx12 = Ask(gpu, client, "dx12");

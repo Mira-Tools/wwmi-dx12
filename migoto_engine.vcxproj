@@ -79,9 +79,9 @@
     <WwmiMira Include="$(WwmiRefDir)\DirectX11\Mira\**\*" Exclude="@(WwmiMiraSkip)">
       <Folder>%(RecursiveDir)</Folder>
     </WwmiMira>
-    <!-- Match.cpp, Commands.cpp and MediaScript.cpp are compiled as a part of match_port.cpp, commands_port.cpp and
-         media_port.cpp in reshade_addon\mira\engine. -->
-    <WwmiMiraCpp Include="$(WwmiRefDir)\DirectX11\Mira\*.cpp" Exclude="@(WwmiMiraSkip);$(WwmiRefDir)\DirectX11\Mira\Match.cpp;$(WwmiRefDir)\DirectX11\Mira\Commands.cpp;$(WwmiRefDir)\DirectX11\Mira\MediaScript.cpp;$(WwmiRefDir)\DirectX11\Mira\StageCamera.cpp" />
+    <!-- Match.cpp and MediaScript.cpp are compiled as a part of match_port.cpp and media_port.cpp in
+         reshade_addon\mira\engine. -->
+    <WwmiMiraCpp Include="$(WwmiRefDir)\DirectX11\Mira\*.cpp" Exclude="@(WwmiMiraSkip);$(WwmiRefDir)\DirectX11\Mira\Match.cpp;$(WwmiRefDir)\DirectX11\Mira\MediaScript.cpp;$(WwmiRefDir)\DirectX11\Mira\StageCamera.cpp" />
     <WwmiMiraLib Include="$(WwmiRefDir)\DirectX11\Mira\**\*.cpp" Exclude="@(WwmiMiraSkip);$(WwmiRefDir)\DirectX11\Mira\*.cpp">
       <Folder>%(RecursiveDir)</Folder>
     </WwmiMiraLib>

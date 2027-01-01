@@ -139,6 +139,7 @@ needed, and what is not used costs nothing. [mira.md](qaqr/docs/mira.md) says wh
 | [New hashes](https://github.com/Mira-Tools/XXMI-Libs-Package/blob/master/qaqr/docs/match.md) | after a game update, a mesh that was exported again is found by its parts and its bones, and the mod goes on |
 | [Free camera](https://github.com/Mira-Tools/XXMI-Libs-Package/blob/master/qaqr/docs/camera.md) | `mira-camera.ini`: fly, orbit, zoom, play a path |
 | [Sounds and videos](https://github.com/Mira-Tools/XXMI-Libs-Package/blob/master/qaqr/docs/media.md) | `type = Audio` and `type = Video` |
+| [Motions](https://github.com/Mira-Tools/XXMI-Libs-Package/blob/master/qaqr/docs/motion.md) | `mira-stage.ini`: the characters on screen dance to MikuMikuDance motions, with camera and music |
 
 ## The wwmi-dx12 window
 

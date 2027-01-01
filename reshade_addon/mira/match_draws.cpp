@@ -225,16 +225,19 @@ void MatchStep()
 void RecordReads(ID3D12GraphicsCommandList* cl)
 {
     g_reader.Record(g_addon.d3d12_device, cl);
+    StageRecordReads(cl);
 }
 
 void ReadsSubmitted(ID3D12Fence* fence, uint64_t value)
 {
     g_reader.Submitted(fence, value);
+    StageReadsSubmitted(fence, value);
 }
 
 void ReadsDropped()
 {
     g_reader.NotSubmitted();
+    StageReadsDropped();
 }
 
 } // namespace MiraDx12

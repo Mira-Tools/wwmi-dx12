@@ -607,4 +607,5 @@ void on_destroy_pipeline(device* device, pipeline pipeline)
 {
     g_pipelines.Forget(device, pipeline);
     MiraDx12::ForgetPipeline(pipeline);
+    MiraDx12::StageForget(pipeline);
 }

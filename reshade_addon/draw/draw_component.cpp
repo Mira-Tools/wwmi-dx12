@@ -37,6 +37,7 @@
 #include "../mods/buffer_relocation.h"
 #include "../mods/mod_buffers.h"
 #include "../mods/mod_set.h"
+#include "../mira/mira.h"
 #include <array>
 
 static std::wstring s_rfx_glowmap_fq; // last GlowMap ref no Run has consumed yet
@@ -645,7 +646,7 @@ bool DrawComponent(DrawContext& ctx, int dm, const WwmiMod::Component* wc)
             if (gs.vb[6].stride) sk_inst = gs.vb[6].res;
         }
         const uint8_t palettes = BonePalettes(ctx);
-        const RootCbvBind& bones_cb = palettes == 1 ? ctx.claim.b3_cb : ctx.claim.b4_cb;
+        const RootCbvBind bones_cb = MiraDx12::StageBehind(cmd_list, palettes == 1 ? ctx.claim.b3_cb : ctx.claim.b4_cb);
         sk_copy = g_skel_copies.CopySlot(cmd_list, dm, wc->index, bones_cb.res, bones_cb.va, palettes,
             ctx.claim.full_shadow, da.vs_hash, &sk_first, &sk_reads);
         if (sk_copy) {

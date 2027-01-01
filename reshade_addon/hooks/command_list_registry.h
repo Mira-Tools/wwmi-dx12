@@ -145,6 +145,12 @@ struct CmdRootArgs {
     uint32_t constant_count = 0;
 };
 
+// A buffer of ours bound in the place of the game's, which is to come back or to be looked at (mira/stage.cpp).
+struct CmdStandIn {
+    uint64_t ours = 0; // standing while the root argument has this value
+    RootCbvBind game;
+};
+
 struct CmdRT {
     uint32_t rtv_count = 0;
     bool has_dsv = false;
@@ -182,6 +188,7 @@ struct CmdBlock {
     uint64_t cmp_layout = 0; // ... and the compute one
     CmdRootArgs gfx_root;
     CmdRootArgs cmp_root;
+    CmdStandIn stage[3]; // vs-cb3, vs-cb4, cs-cb0
     uint64_t gen = 1;
     uint64_t drew_gen = 0; // the recording (gen) a game draw was recorded in
     uint64_t frame_end_gen = 0; // the recording a back-buffer-sized texture went to COMMON in: the game's frame end

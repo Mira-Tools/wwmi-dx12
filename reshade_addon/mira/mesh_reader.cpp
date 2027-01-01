@@ -32,6 +32,25 @@ bool Inside(ID3D12Resource* res, uint64_t va, uint64_t bytes)
 }
 } // namespace
 
+ReadCopy CopyForReading(ID3D12Device* dev, ID3D12GraphicsCommandList* cl, ID3D12Resource* to, uint64_t at,
+    ID3D12Resource* from, uint64_t va, uint64_t bytes)
+{
+    if (!Inside(from, va, bytes)) return ReadCopy::Never;
+    if (!g_game_residency.Keep(dev, from)) return ReadCopy::Later;
+    const uint64_t offset = va - from->GetGPUVirtualAddress();
+    const auto copy = [&] { cl->CopyBufferRegion(to, at, from, offset, bytes); };
+    D3D12_HEAP_PROPERTIES heap{};
+    D3D12_HEAP_FLAGS flags{};
+    from->GetHeapProperties(&heap, &flags);
+    D3D12_RESOURCE_STATES state{};
+    if (heap.Type == D3D12_HEAP_TYPE_DEFAULT && CopySourceState(g_resources.StateOf(from), &state) &&
+        !(state & D3D12_RESOURCE_STATE_COPY_SOURCE))
+        CopyAsSource(cl, from, state, copy);
+    else
+        copy(); // an upload heap, or a buffer no barrier of the game named: COMMON, which a copy promotes
+    return ReadCopy::Done;
+}
+
 void MeshReader::Reach(uint64_t mesh, const Indices& ib, uint32_t reach)
 {
     Job job;
@@ -107,19 +126,8 @@ void MeshReader::Record(ID3D12Device* dev, ID3D12GraphicsCommandList* cl)
         readback_ = made;
         readback_bytes_ = bytes;
     }
-    if (!g_game_residency.Keep(dev, from)) return; // the next frame tries again
-    const uint64_t offset = span.va - from->GetGPUVirtualAddress();
-    const auto copy = [&] { cl->CopyBufferRegion(readback_.Get(), 0, from, offset, span.bytes); };
-    D3D12_HEAP_PROPERTIES heap{};
-    D3D12_HEAP_FLAGS flags{};
-    from->GetHeapProperties(&heap, &flags);
-    D3D12_RESOURCE_STATES state{};
-    if (heap.Type == D3D12_HEAP_TYPE_DEFAULT && CopySourceState(g_resources.StateOf(from), &state) &&
-        !(state & D3D12_RESOURCE_STATE_COPY_SOURCE))
-        CopyAsSource(cl, from, state, copy);
-    else
-        copy(); // an upload heap, or a buffer no barrier of the game named: COMMON, which a copy promotes
-    flight_ = Flight::Recorded;
+    if (CopyForReading(dev, cl, readback_.Get(), 0, from, span.va, span.bytes) == ReadCopy::Done)
+        flight_ = Flight::Recorded; // else the next frame tries again
 }
 
 void MeshReader::Submitted(ID3D12Fence* fence, uint64_t value)

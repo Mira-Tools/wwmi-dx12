@@ -60,6 +60,11 @@ void ForgetResource(ID3D12Resource* res);
 // The game has written the constants this draw has bound and is about to record it. What is bound here in place of the
 // game's tables is what the Mods, the scripts and the game's own draw read.
 void StageDraw(reshade::api::command_list* cmd_list, uint32_t index_count, uint32_t first_index, int32_t base_vertex);
+// The game's own table where one of the stage is bound in its place, else `bound`. The copies of a character and its
+// meshes for the distance are known by what is in these: dancing, copies would all look the same.
+RootCbvBind StageBehind(reshade::api::command_list* cmd_list, const RootCbvBind& bound);
+// A pipeline is gone.
+void StageForget(reshade::api::pipeline pipeline);
 // Around a dispatch of the game's shape key loader: before anything of the Mods runs for it, and after. `skipped`: the
 // Mods dropped it. True from the second one: it was recorded there, so the game's own is dropped too.
 void StageShapeKeys(reshade::api::command_list* cmd_list, const SkU0Ident& u0);

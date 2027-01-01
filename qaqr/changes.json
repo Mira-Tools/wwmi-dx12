@@ -19,6 +19,7 @@
     "Count which sections match and let a mesh that a game update exported again go by the hash its scripts know",
     "Show the picture through the free camera by changing the View constants the game binds from its upload heaps",
     "Play the sounds of scripts and show their videos, decoded by the card through a texture it shares with Direct3D 12",
+    "Let characters dance to MikuMikuDance motions: the draws of all recording threads read bone tables of the dance in place of the game's, which the Mods and scripts see too",
     "Read the game's constants back from upload heaps with streaming loads, a skeleton in less than a tenth of the time"
   ],
   "validation": "Release build with offline shader, draw and WARP regression tests in qaqr/tests. Game loading and rendering are unverified."

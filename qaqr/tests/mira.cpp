@@ -191,6 +191,7 @@ void TestControl();
 void TestMatch();
 void TestCamera(bool hardware);
 void TestStage();
+void TestDance(bool hardware);
 void TestMedia(bool hardware);
 
 int main(int argc, char** argv)
@@ -205,10 +206,12 @@ int main(int argc, char** argv)
         TestCamera(argc > 2);
     else if (part == "stage")
         TestStage();
+    else if (part == "dance")
+        TestDance(argc > 2);
     else if (part == "media")
         TestMedia(argc > 2);
     else
-        return puts("mira.exe control | match | camera [hardware] | stage | media [hardware]"), 2;
+        return puts("mira.exe control | match | camera [hardware] | stage | dance [hardware] | media [hardware]"), 2;
     printf("%.*s: %s\n", (int)part.size(), part.data(), failures ? "FAILED" : "passed");
     fflush(stdout);
     // Worker threads and engine statics of a program that was never meant to end here.

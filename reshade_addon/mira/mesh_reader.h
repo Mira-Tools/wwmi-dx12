@@ -12,6 +12,11 @@
 
 namespace MiraDx12 {
 
+// Copies what lies at an address of the game into a readback buffer of ours. Later: the memory is not resident yet.
+enum class ReadCopy : uint8_t { Done, Later, Never };
+ReadCopy CopyForReading(ID3D12Device* dev, ID3D12GraphicsCommandList* cl, ID3D12Resource* to, uint64_t at,
+    ID3D12Resource* from, uint64_t va, uint64_t bytes);
+
 class MeshReader {
 public:
     struct Indices {

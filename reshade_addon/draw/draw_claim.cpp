@@ -540,7 +540,8 @@ std::optional<bool> ClaimDraw(DrawContext& ctx)
                     has_ib_ref ? "skipped (the mod carries hash=)" : "probed and missed",
                     (unsigned long long)all_vb_va[6]);
             if (is_mod_char) {
-                const uint32_t sh = HashBoneCB(cur.res, cur.va);
+                const RootCbvBind own = MiraDx12::StageBehind(cmd_list, cur); // the game's, whoever dances
+                const uint32_t sh = HashBoneCB(own.res, own.va);
                 if (vb0) g_recognition.NoteCharMeshVb0(vb0, CharVbOrigin{ g_frame_id, Mods().At(md).ns_hash }); // by THIS mod, now
                 if (sh) g_recognition.NoteFrameSkel(sh);
                 if (g_debug && char_tex && DiagOnce("CHARTEX", ci)) {
@@ -624,9 +625,8 @@ void LodPinNote(DrawContext& ctx)
     const uint64_t vs_hash = da.vs_hash;
     if (g_draw_toggles.lod_pin && !dc.mc && index_count >= 256) {
         const uint64_t vb0 = g_command_lists.Gfx(cmd_list).vb[0].va;
-        ID3D12Resource* const b4res = ctx.roots.Get().b4cb.res;
-        const uint64_t b4va = ctx.roots.Get().b4cb.va;
-        uint32_t sh = HashBoneCB(b4res, b4va);
+        const RootCbvBind own = MiraDx12::StageBehind(cmd_list, ctx.roots.Get().b4cb);
+        uint32_t sh = HashBoneCB(own.res, own.va);
         bool linked_now = false;
         const bool recognized = g_recognition.RecogniseLod(sh, vb0, &linked_now);
         if (linked_now)

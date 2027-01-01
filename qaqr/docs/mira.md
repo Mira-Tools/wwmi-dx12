@@ -29,7 +29,7 @@ While the add-on is switched off (F6) it does not step, the control channel does
 | `rayTracing` | the add-on has switched itself off because the game ray traces |
 | `meshMods`, `components` | Mods with a mesh, and the parts of all of them |
 
-`version` in `status` is that of WWMI-DX12, not of the engine. `camera` and `matches` are as on Direct3D 11. `motion` answers `not_ready` and is missing among the features, see [Stage](#stage).
+`version` in `status` is that of WWMI-DX12, not of the engine. `camera` and `matches` are as on Direct3D 11. `motion` is there as well, see [Stage](#stage).
 
 ## Hiding the Mods
 
@@ -87,22 +87,41 @@ Sections with `this =` run where the add-on places a texture, not in every draw,
 
 ## Stage
 
-Characters that dance to motions (`Mira/Stage.h`, the engine's `qaqr/docs/motion.md`) are not there yet. `reshade_addon/mira/stage.cpp` says so to who asks and has everything the add-on calls for it:
+Characters dance to MikuMikuDance motions, as on Direct3D 11: what it does and how it is used is in the engine's `qaqr/docs/motion.md`. `mira-stage.ini` and `MMD` lie beside `d3dx.ini`. This is the part that knows Direct3D 12 (`stage.cpp`, `stage_tables.h`, `stage_mesh.cpp`).
+
+The game fills its bone tables in upload heaps, where nobody is told of it, and records on several threads. So a table is known by its address and looked at where a draw is about to be recorded with it:
+
+* A draw whose shader does not skin, or has no buffer of 12288 bytes in `vs-cb3` or `vs-cb4`, costs a look at what its pipeline declares, once learnt.
+* The first draw that shows a table in a frame is decided under one lock. The placement in `vs-cb2` tells whose it is: the sections of one character have the same one, and it stands near where it stood. Two in one place, a character and the image it leaves behind, are told apart by the bones their sections share and by the table of the last frame in `vs-cb3`.
+* Every other draw with these tables, from whichever pass and thread, finds what was decided without a lock.
+* Only the tables of those who dance are read, as many bones as their sections use, once a frame, and before the lock is taken. The tables of a mesh whose skeleton is being worked out are read whole, in every sixth frame, and those of copies in one place always.
+* While nobody dances and no skeleton is being worked out, only every fourth frame is looked at, to know who is there.
+
+What stands in for a table lies in an upload heap of the add-on, one place for each table, whatever number of passes reads it. A place is used again after eight frames and when the card is done with it. 64 tables are a megabyte, more are made between two frames, and all of it is given back ten seconds after the last dance. The table of the last frame is the one that was shown in the last frame, so motion vectors, and with them frame generation, follow the dance.
+
+`BindRootCbv` binds it as if the game had: on the list, and in what the add-on wrote down about the list (`g_command_lists`), which is where merged skeletons and scripts take `vs-cb3` and `vs-cb4` from. So a Mod's body dances like the game's. The game does not bind again what it believes to be bound; `CmdBlock::stage` remembers its own table for the draws that want it back. The copies of a character are still told apart by that one (`StageBehind`), because two who dance the same look the same.
 
 | Call | When, and on which thread |
 | --- | --- |
 | `MiraDx12::StageStep` | Once a frame of the game, in `Step`: on the thread that steps, without the engine lock, after `[Present]` and the keys. Returns `kWatchStage` while the calls below are wanted. |
-| `MiraDx12::StageDraw` | Before anything else of the add-on looks at an indexed draw, on whichever thread records it. The constants the draw has bound were written by then, as the game fills upload heaps before it records. |
-| `MiraDx12::StageShapeKeys` | Before the Mods' work for a dispatch of the game's shape key loader, its output resolved (`SkU0Ident`). |
-| `MiraDx12::StageShapeKeysEnd` | After it. ReShade calls before a dispatch is recorded, not after, so what has to follow it at once needs the dispatch recorded here: return true then. What was bound may as well stay until the next call finds it still bound. |
-| `Mira::StageReload` | In `ReloadConfig`, under the engine lock, on the thread that steps. |
-| `Mira::StageCommand` | With the other commands of the control channel, before `[Present]`, under the engine lock, on the thread that steps. |
+| `MiraDx12::StageDraw` | Before anything else of the add-on looks at an indexed draw, on whichever thread records it. |
+| `MiraDx12::StageShapeKeys` | Before the Mods' work for a dispatch of the game's shape key loader, its output resolved (`SkU0Ident`): expressions go into its weights. They stay bound, and the next call knows them. |
+| `MiraDx12::StageRecordReads` | With the other copies in the present pass's list: the vertices of a mesh, once. |
+| `MiraDx12::StageForget` | A pipeline is gone. |
+| `Mira::StageReload`, `Mira::StageCommand` | In `ReloadConfig` and with the other commands of the control channel, under the engine lock, on the thread that steps. |
 | `MiraDx12::StageShutdown` | Before the code is unloaded. |
 
-`BindRootCbv` puts a table in the place of the game's: on the list, and in what the add-on wrote down about the list (`g_command_lists`), which is where merged skeletons, the copies of a character and scripts take `vs-cb3` and `vs-cb4` from. `g_layouts.BoneRoots` tells their root parameters. When the game binds its next one, the record says so; until then the game believes that its own is still bound.
+Without `mira-stage.ini` `kWatchStage` is never set, and a draw costs the one test of `g_watch` that it did before.
 
-Whoever adds the stage replaces `stage.cpp` and deletes `engine/commands_port.cpp` together with its exclusion in `migoto_engine.vcxproj`.
+Limits:
+
+* Frames are counted from step to step. A draw of the next frame that is recorded before this frame's present would show the game's pose in that pass. The rest of the add-on relies on the same order.
+* With frame generation the stage steps once per frame of the game. The frames in between are made from pictures; no list is recorded for them.
+* Ray tracing skins characters into its own geometry by a compute shader that reads other tables. That geometry, and with it reflections and shadows that are traced, keeps the game's pose. A build without the ray tracing module switches itself off while the game ray traces, and the stage with it; with the option that keeps Mods without a mesh going, characters dance in what is rasterised with their bones in `vs-cb4` and nowhere else.
+* While the add-on is off (F6) the game's pose shows and the music goes on.
+
+Log, every 600 frames with a dancer: `STAGE: 600 frames: 53.0 draws looked at and 22.0 tables read (24.9 KB) a frame, 22.0 bound in place of the game's, in 216 us on all threads that record, 45.0 us of them waiting; the longest draw took 44 us`. The lines of the stage itself begin with `Stage:`.
 
 ## Tests
 
-`qaqr/tests/mira.ps1`, after the Release build: the add-on's objects on the software adapter with a made-up game. `control` has a client on the pipe and hides and shows Mods, `match` moves a skinned mesh to another hash, `camera` reads the changed constants back from the card, `stage` draws with a table bound in place of the game's, `media` puts a video into a slot of the game's and binds another, and plays silence. `-Hardware` runs `camera` and `media` on the graphics card, with its upload heaps and its video engine. With `MIRA_DEBUG_LAYER=1` in the environment, what the debug layer of Direct3D complains about fails the test; Windows has it as the optional feature Graphics Tools.
+`qaqr/tests/mira.ps1`, after the Release build: the add-on's objects on the software adapter with a made-up game. `control` has a client on the pipe and hides and shows Mods, `match` moves a skinned mesh to another hash, `camera` reads the changed constants back from the card, `stage` draws with a table bound in place of the game's, `dance` has four threads record five passes of four characters and reads back where the card put their vertices, `media` puts a video into a slot of the game's and binds another, and plays silence. `-Hardware` runs `camera`, `dance` and `media` on the graphics card, with its upload heaps and its video engine. With `MIRA_DEBUG_LAYER=1` in the environment, what the debug layer of Direct3D complains about fails the test; Windows has it as the optional feature Graphics Tools.
