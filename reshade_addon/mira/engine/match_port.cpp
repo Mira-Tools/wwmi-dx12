@@ -118,10 +118,8 @@ bool Wanted(Segment segment, const void* buffer)
 std::vector<Segment> Drawn(uint32_t raw_hash, Segment segment, const void* buffer, uint64_t indices)
 {
     if (Rules::Slot* const slot = rules.find(segment)) rules.ask(*slot, buffer);
-    if (PortApi::TextureOverrideHashKnown(raw_hash)) { // the scripts' own mesh is in the game
-        Seen(raw_hash);
-        return {};
-    }
+    // The scripts' own mesh is in the game. The rules want nothing of it but to compare its bones, for a few.
+    if (PortApi::TextureOverrideHashKnown(raw_hash)) Seen(raw_hash);
     return rules.draw({ raw_hash, segment, buffer, indices }) ? rules.wanted_bones(raw_hash) : std::vector<Segment>();
 }
 

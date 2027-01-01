@@ -50,12 +50,13 @@ struct Gpu {
     std::vector<uint8_t> Bytes(ID3D12Resource* res, uint64_t bytes, D3D12_RESOURCE_STATES state);
 };
 
-// As much of ReShade's device as the texture store asks: the first virtual functions of reshade::api::device.
-struct FakeDevice {
+// As much of ReShade's device and command list as is asked of them here: their first virtual functions.
+struct FakeApi {
     const void* const* table;
-    ID3D12Device* native;
-    explicit FakeDevice(ID3D12Device* dev);
-    device* Api() { return reinterpret_cast<device*>(this); }
+    IUnknown* native;
+    explicit FakeApi(IUnknown* of);
+    device* Device() { return reinterpret_cast<device*>(this); }
+    command_list* List() { return reinterpret_cast<command_list*>(this); }
 };
 
 // A folder for the engine, with what `files` writes, and the engine loaded from it.
@@ -66,3 +67,28 @@ std::wstring Section(const wchar_t* ns, const wchar_t* name);
 // What EngineFrame::Tick and FrameStepper::Step do around the modules. Returns the milliseconds that their own
 // step took.
 double Frame(Gpu& gpu);
+
+// A tool on the control channel.
+struct Client {
+    HANDLE pipe = INVALID_HANDLE_VALUE;
+    bool Open()
+    {
+        const std::wstring name = L"\\\\.\\pipe\\XXMI.Control." + std::to_wstring(GetCurrentProcessId());
+        pipe = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        DWORD mode = PIPE_READMODE_MESSAGE;
+        return pipe != INVALID_HANDLE_VALUE && SetNamedPipeHandleState(pipe, &mode, nullptr, nullptr);
+    }
+    std::string Ask(const std::string& words) const
+    {
+        const std::string request = "xxmi/1 t " + words;
+        DWORD n = 0;
+        std::string reply(70000, 0);
+        if (!WriteFile(pipe, request.data(), (DWORD)request.size(), &n, nullptr) ||
+            !ReadFile(pipe, reply.data(), (DWORD)reply.size(), &n, nullptr))
+            return "no reply, error " + std::to_string(GetLastError());
+        reply.resize(n);
+        return reply;
+    }
+};
+// Asks on a thread of its own while frames go on, as a tool beside the game does.
+std::string Ask(Gpu& gpu, const Client& client, const std::string& words);

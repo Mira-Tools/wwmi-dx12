@@ -19,6 +19,24 @@ float4 ps_shadow(float4 at : SV_Position) : SV_Target
 {
     return mul(float4(at.xyz, 1), float4x4(shadow[0], shadow[1], shadow[2], shadow[3])) + view[at.x] + shadow[4 + (uint)at.y % 12];
 }
+// Bone tables where the game has them, each told by its first row.
+cbuffer Bones : register(b4) { float4 bones[768]; }
+struct Bent
+{
+    float4 at : SV_Position;
+    nointerpolation float2 tables : TABLES;
+};
+Bent vs_bones()
+{
+    Bent v;
+    v.at = float4(0, 0, 0, 1);
+    v.tables = float2(material[0].x, bones[0].x);
+    return v;
+}
+float4 ps_bones(Bent v) : SV_Target
+{
+    return v.tables.xyxy;
+}
 // What the card reads of both.
 [numthreads(64, 1, 1)] void cs(uint id : SV_DispatchThreadID)
 {

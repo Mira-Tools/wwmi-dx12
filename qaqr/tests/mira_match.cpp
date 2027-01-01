@@ -243,11 +243,17 @@ void TestMatch()
         PortApi::RunPendingPost();
         CHECK(Ran(L"fits") == 2 && Ran(L"bones") == 0);
     }
-    for (const auto& s : Mira::Match::Scripts()) {
-        if (s.path == L"Mods\\a\\fits.ini") CHECK(s.remapped == kParts && s.mesh_hits == 2);
-        if (s.path == L"Mods\\b\\bones.ini")
-            CHECK(!s.remapped && !s.mesh_hits && s.suspected == kParts && s.doubt == Mira::Match::Doubt::Bones);
-    }
+    Client tool;
+    REQUIRE(tool.Open());
+    const auto matches = [&](const char* row) {
+        const std::string reply = Ask(gpu, tool, "matches");
+        if (reply.find(row) != reply.npos) return true;
+        printf("  no %s in %s\n", row, reply.c_str());
+        return false;
+    };
+    CHECK(matches(R"("path":"Mods\\a\\fits.ini","meshes":4,"meshHits":2,"remapped":4,"suspected":0,)"));
+    CHECK(matches(R"("path":"Mods\\b\\bones.ini","meshes":4,"meshHits":0,"remapped":0,"suspected":4,)"
+                  R"("textures":0,"textureHits":0,"doubt":"bones")"));
 
     // The script for the one with shape keys waits until the game's shape key loader ran with the same layout.
     CHECK(frames_until([&] { Draw(shaped); }, [&] { return MiraDx12::IniHash(shaped.hash) == shaped_old.hash; }) < 0);
@@ -262,8 +268,8 @@ void TestMatch()
     // A texture of the game that a section names, recognised by the add-on.
     for (int i = 0; i < 3; ++i) MiraPort::NoteHash(0x55556666);
     Frame(gpu);
-    for (const auto& s : Mira::Match::Sections(L"Mods\\c\\shapes.ini"))
-        if (s.hash == 0x55556666) CHECK(s.first_frame && !s.mesh);
+    CHECK(matches(R"("path":"Mods\\c\\shapes.ini","meshes":4,"meshHits":0,"remapped":4,"suspected":0,)"
+                  R"("textures":2,"textureHits":2,)"));
 
     // Kept for the next start, and for a reload.
     PortApi::RequestReload();
@@ -273,6 +279,9 @@ void TestMatch()
     // The scripts' own mesh is in the game after all.
     CHECK(frames_until([&] { Draw(old); }, [&] { return MiraDx12::IniHash(told.hash) == told.hash; }) >= 0);
     CHECK(Sections(old.hash, 1) == 2);
+    // Its bones are counted to see whether the scripts' numbers hold at all: one of its two has the right ones.
+    frames_until([&] { Draw(old); }, [&] { return Ask(gpu, tool, "matches").find(R"("compared":1)") != std::string::npos; });
+    CHECK(matches(R"("bones":{"agree":1,"compared":1,"usable":true})"));
 
     // A mesh that does not tell its vertices: they are counted in the index buffer once every part was drawn.
     {

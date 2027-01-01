@@ -7,48 +7,8 @@
 #include "../../reshade_addon/textures/mod_texture_store.h"
 #include "../../reshade_addon/textures/tex_identity.h"
 #include "../../reshade_addon/textures/tex_place.h"
-#include <thread>
 
 namespace {
-struct Client {
-    HANDLE pipe = INVALID_HANDLE_VALUE;
-    bool Open()
-    {
-        const std::wstring name = L"\\\\.\\pipe\\XXMI.Control." + std::to_wstring(GetCurrentProcessId());
-        pipe = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
-        DWORD mode = PIPE_READMODE_MESSAGE;
-        return pipe != INVALID_HANDLE_VALUE && SetNamedPipeHandleState(pipe, &mode, nullptr, nullptr);
-    }
-    std::string Ask(const std::string& words) const
-    {
-        const std::string request = "xxmi/1 t " + words;
-        DWORD n = 0;
-        std::string reply(70000, 0);
-        if (!WriteFile(pipe, request.data(), (DWORD)request.size(), &n, nullptr) ||
-            !ReadFile(pipe, reply.data(), (DWORD)reply.size(), &n, nullptr))
-            return "no reply, error " + std::to_string(GetLastError());
-        reply.resize(n);
-        return reply;
-    }
-};
-
-// Asks on a thread of its own while frames go on, as a tool beside the game does.
-std::string Ask(Gpu& gpu, const Client& client, const std::string& words)
-{
-    std::string reply;
-    std::atomic<bool> done{ false };
-    std::thread asker([&] {
-        reply = client.Ask(words);
-        done = true;
-    });
-    for (int i = 0; i < 4000 && !done; ++i) {
-        Frame(gpu);
-        Sleep(1);
-    }
-    asker.join();
-    return reply;
-}
-
 bool Has(const std::string& reply, std::string_view what)
 {
     if (reply.find(what) != reply.npos) return true;
@@ -174,15 +134,20 @@ this = ResourceSkin
 filename = skin.dds
 )" },
             { "Mods/skin.dds", Dds() } });
-    FakeDevice fake(gpu.device.Get());
-    g_mod_textures.Init(fake.Api());
+    FakeApi fake(gpu.device.Get());
+    g_mod_textures.Init(fake.Device());
     g_mod_textures.LoadTextureOverrides();
     for (int i = 0; i < 5; ++i) Frame(gpu);
     CHECK(Var(L"frames") >= 4.f && Var(L"seen") > 0.f);
 
     Client client;
     REQUIRE(client.Open());
-    CHECK(Has(Ask(gpu, client, "status"), "\"dx12\""));
+    const std::string status = Ask(gpu, client, "status");
+    for (const char* const feature : { "\"dx12\"", "\"camera\"", "\"matches\"" }) CHECK(Has(status, feature));
+    // There is no stage yet: the command says so, and the features do not name it.
+    CHECK(status.find("\"motion\"") == status.npos && Has(Ask(gpu, client, "motion"), "\"error\":\"not_ready\""));
+    CHECK(Has(Ask(gpu, client, "camera"), "\"enabled\":false"));
+    CHECK(Has(Ask(gpu, client, "camera on"), "\"error\":\"unsupported\"")); // no mira-camera.ini
     const std::string dx12 = Ask(gpu, client, "dx12");
     CHECK(Has(dx12, "\"ok\":true") && Has(dx12, "\"build\":\"") && Has(dx12, "\"frameGeneration\":false"));
 

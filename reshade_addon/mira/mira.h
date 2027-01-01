@@ -9,6 +9,7 @@
 #include "engine/match_port.h"
 
 struct SkU0Ident;
+struct RootCbvBind;
 
 namespace MiraDx12 {
 
@@ -20,7 +21,7 @@ void Step();
 void Shutdown();
 
 // What a draw or dispatch of the game is looked at for in this frame, set by Step.
-enum Watch : uint32_t { kWatchMeshes = 1, kWatchCamera = 2 };
+enum Watch : uint32_t { kWatchMeshes = 1, kWatchCamera = 2, kWatchStage = 4 };
 inline std::atomic<uint32_t> g_watch{ 0 };
 
 // ---- hide.cpp: the Mods out of the picture, the add-on and its state staying as they are ----
@@ -53,6 +54,19 @@ void NotePipeline(uint32_t count, const reshade::api::pipeline_subobject* subobj
 void ForgetPipeline(reshade::api::pipeline pipeline);
 void ForgetResource(ID3D12Resource* res);
 
+// ---- stage.cpp: characters that dance to motions (Mira/Stage.h), while kWatchStage is set ----
+// The game has written the constants this draw has bound and is about to record it. What is bound here in place of the
+// game's tables is what the Mods, the scripts and the game's own draw read.
+void StageDraw(reshade::api::command_list* cmd_list, uint32_t index_count, uint32_t first_index, int32_t base_vertex);
+// Around a dispatch of the game's shape key loader: before anything of the Mods runs for it, and after. `skipped`: the
+// Mods dropped it. True from the second one: it was recorded there, so the game's own is dropped too.
+void StageShapeKeys(reshade::api::command_list* cmd_list, const SkU0Ident& u0);
+bool StageShapeKeysEnd(reshade::api::command_list* cmd_list, bool skipped, uint32_t x, uint32_t y, uint32_t z);
+
+// Binds a buffer at a root parameter as if the game had: on the list and in what is written down about it. The
+// resource is only read by the add-on's own looks at the constants; the card goes by the address.
+void BindRootCbv(reshade::api::command_list* cmd_list, uint32_t param, const RootCbvBind& cb, bool compute = false);
+
 // ---- The hot points ----
 
 inline void BeforeDraw(reshade::api::command_list* cmd_list)
@@ -69,11 +83,25 @@ inline void BeforeDrawIndexed(
     const uint32_t watch = g_watch.load(std::memory_order_relaxed);
     if (!watch) return;
     if (watch & kWatchCamera) LookAtConstants(cmd_list, false);
+    if (watch & kWatchStage) StageDraw(cmd_list, index_count, first_index, base_vertex);
     const Mira::Match::Filter& wanted = Mira::Match::filter;
     if ((watch & kWatchMeshes) && wanted.watching() &&
         (wanted.passes({ first_index, index_count }) || wanted.followed.load(std::memory_order_relaxed) ||
             g_open_meshes.load(std::memory_order_relaxed)))
         NoteMeshDraw(cmd_list, index_count, first_index, base_vertex);
+}
+inline void BeforeShapeKeys(reshade::api::command_list* cmd_list, bool shape_keys, const SkU0Ident& u0)
+{
+    if (!shape_keys) return;
+    NoteShapeKeys(cmd_list, u0);
+    if (g_watch.load(std::memory_order_relaxed) & kWatchStage) StageShapeKeys(cmd_list, u0);
+}
+// Whether the game's dispatch is to be dropped.
+inline bool AfterShapeKeys(
+    reshade::api::command_list* cmd_list, bool shape_keys, bool skipped, uint32_t x, uint32_t y, uint32_t z)
+{
+    if (!shape_keys || !(g_watch.load(std::memory_order_relaxed) & kWatchStage)) return skipped;
+    return StageShapeKeysEnd(cmd_list, skipped, x, y, z) || skipped;
 }
 
 } // namespace MiraDx12

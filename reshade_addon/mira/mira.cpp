@@ -36,11 +36,12 @@ void Step()
     (void)s_told;
     HideStep();
     MatchStep();
-    g_watch.store((Mira::Match::filter.watching() ? kWatchMeshes : 0u) | CameraStep(), std::memory_order_relaxed);
+    g_watch.store((Mira::Match::filter.watching() ? kWatchMeshes : 0u) | CameraStep() | StageStep(), std::memory_order_relaxed);
 }
 
 void Shutdown()
 {
+    StageShutdown();
     MiraPort::Shutdown();
 }
 

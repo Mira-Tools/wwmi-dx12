@@ -69,19 +69,24 @@
   </ItemDefinitionGroup>
 
   <!-- The engine's Mira folder as a whole: a file added there needs no entry here. Its files know neither the device
-       nor the context of Direct3D 11, but for those named ...11, which hook them: their work is done in
-       reshade_addon\mira. Its subfolders are libraries of their own in plain C++, which do not know the engine either
+       nor the context of Direct3D 11, but for those that are skipped: what hooks them (...11, StageHost), whose work is
+       done in reshade_addon\mira, and the picture options of that runtime (Display and what it switches), of which the
+       add-on has its own. Its subfolders are libraries of their own in plain C++, which do not know the engine either
        and do without what it is compiled with. -->
   <ItemGroup Label="Mira: the modules shared with the Direct3D 11 runtime">
-    <WwmiMiraSkip Include="$(WwmiRefDir)\DirectX11\Mira\**\*11.*" />
+    <WwmiMiraSkip Include="$(WwmiRefDir)\DirectX11\Mira\**\*11.*;$(WwmiRefDir)\DirectX11\Mira\StageHost.cpp" />
+    <WwmiMiraSkip Include="$(WwmiRefDir)\DirectX11\Mira\Display*.*;$(WwmiRefDir)\DirectX11\Mira\DrawFilters.*;$(WwmiRefDir)\DirectX11\Mira\Skeleton*.*;$(WwmiRefDir)\DirectX11\Mira\Texture*.*;$(WwmiRefDir)\DirectX11\Mira\MatchCache.*;$(WwmiRefDir)\DirectX11\Mira\*Shader.*;$(WwmiRefDir)\DirectX11\Mira\Dxbc*.*" />
     <WwmiMira Include="$(WwmiRefDir)\DirectX11\Mira\**\*" Exclude="@(WwmiMiraSkip)">
       <Folder>%(RecursiveDir)</Folder>
     </WwmiMira>
-    <!-- Match.cpp is compiled as a part of reshade_addon\mira\engine\match_port.cpp. -->
-    <WwmiMiraCpp Include="$(WwmiRefDir)\DirectX11\Mira\*.cpp" Exclude="@(WwmiMiraSkip);$(WwmiRefDir)\DirectX11\Mira\Match.cpp" />
+    <!-- Match.cpp and Commands.cpp are compiled as a part of match_port.cpp and commands_port.cpp in
+         reshade_addon\mira\engine. -->
+    <WwmiMiraCpp Include="$(WwmiRefDir)\DirectX11\Mira\*.cpp" Exclude="@(WwmiMiraSkip);$(WwmiRefDir)\DirectX11\Mira\Match.cpp;$(WwmiRefDir)\DirectX11\Mira\Commands.cpp;$(WwmiRefDir)\DirectX11\Mira\StageCamera.cpp" />
     <WwmiMiraLib Include="$(WwmiRefDir)\DirectX11\Mira\**\*.cpp" Exclude="@(WwmiMiraSkip);$(WwmiRefDir)\DirectX11\Mira\*.cpp">
       <Folder>%(RecursiveDir)</Folder>
     </WwmiMiraLib>
+    <!-- On the side of the libraries: it includes theirs and nothing of the engine. -->
+    <WwmiMiraLib Include="$(WwmiRefDir)\DirectX11\Mira\StageCamera.cpp" />
     <ClCompile Include="@(WwmiMiraCpp->'$(WwmiPristineDir)\Mira\%(Filename)%(Extension)')">
       <WarningLevel>TurnOffAllWarnings</WarningLevel>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>

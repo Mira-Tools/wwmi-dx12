@@ -6,7 +6,7 @@ The engine's folder `DirectX11/Mira` (in `third_party/3Dmigoto`) holds features 
 
 | Path | What |
 | --- | --- |
-| `third_party/3Dmigoto/DirectX11/Mira` | The modules. `migoto_engine.vcxproj` copies the folder with its subfolders to `build_addon/3dm_src/Mira` and compiles every `.cpp` in it, so a new file needs no entry anywhere. Subfolders are libraries of their own and are compiled as plain C++, without the settings of the engine. Files named `…11.*` (`Camera11`, `HostD3D11`) hook Direct3D 11 and stay out. |
+| `third_party/3Dmigoto/DirectX11/Mira` | The modules. `migoto_engine.vcxproj` copies the folder with its subfolders to `build_addon/3dm_src/Mira` and compiles every `.cpp` in it, so a new file needs no entry anywhere. Subfolders are libraries of their own and are compiled as plain C++, without the settings of the engine. What hooks Direct3D 11 stays out by `WwmiMiraSkip`: files named `…11.*`, `StageHost.cpp`, and the picture options of that runtime (`Display` and what it switches), of which the add-on has its own. |
 | `reshade_addon/mira/engine` | Compiled into the engine library, next to the engine's own types: the host (`host.cpp`), the frame (`engine_frame.cpp`), the matches (`match_port.cpp`). Any `.cpp` put there is built. |
 | `reshade_addon/mira` | Compiled into the add-on, next to the game's command lists and resources. `mira.h` is the only header the rest of the add-on includes. Any `.cpp` put there is built. |
 
@@ -29,7 +29,7 @@ While the add-on is switched off (F6) it does not step, and the control channel 
 | `rayTracing` | the add-on has switched itself off because the game ray traces |
 | `meshMods`, `components` | Mods with a mesh, and the parts of all of them |
 
-`version` in `status` is that of WWMI-DX12, not of the engine.
+`version` in `status` is that of WWMI-DX12, not of the engine. `camera` and `matches` are as on Direct3D 11. `motion` answers `not_ready` and is missing among the features, see [Stage](#stage).
 
 ## Hiding the Mods
 
@@ -51,6 +51,8 @@ The rules that decide when a mesh goes by a new hash are the engine's (`MatchRul
 
 A mesh that goes by a new hash has the scripts' hash for the whole add-on: `MiraDx12::IniHash` stands where hashes are computed (`draw_claim.cpp`), so the component table, the registry of Mods, the sets of meshes to skip and the look-alike tables need no change. Scripts under the same hash are judged one by one; the sections of those that do not fit do not run for the mesh.
 
+The bones of up to eight meshes that the scripts still match are counted as well, to see whether the numbers in scripts hold for this game (`bones` in `matches`).
+
 The add-on also claims a mesh when all index ranges of a Mod turn up in one frame, without looking at its hash. That is older than this and unchanged: such a Mod may already work after an update, and is counted as matched.
 
 `mira-remap.txt` is the same file, with the same hashes, that the Direct3D 11 runtime writes.
@@ -70,6 +72,24 @@ What compute shaders declare is read when their pipelines are made, and only if 
 
 Log, every 600 frames with another camera and when it ends: `CAMERA: 600 frame(s): a frame has 2.0 View(s) and 1.0 other constants written, 3.0 buffers read, 16.4 KB in all, in 40 us`. On Direct3D 12 the lines of the camera itself are in `d3d11_log.txt`, if `d3dx.ini` asks for one.
 
+## Stage
+
+Characters that dance to motions (`Mira/Stage.h`, the engine's `qaqr/docs/motion.md`) are not there yet. `reshade_addon/mira/stage.cpp` says so to who asks and has everything the add-on calls for it:
+
+| Call | When, and on which thread |
+| --- | --- |
+| `MiraDx12::StageStep` | Once a frame of the game, in `Step`: on the thread that steps, without the engine lock, after `[Present]` and the keys. Returns `kWatchStage` while the calls below are wanted. |
+| `MiraDx12::StageDraw` | Before anything else of the add-on looks at an indexed draw, on whichever thread records it. The constants the draw has bound were written by then, as the game fills upload heaps before it records. |
+| `MiraDx12::StageShapeKeys` | Before the Mods' work for a dispatch of the game's shape key loader, its output resolved (`SkU0Ident`). |
+| `MiraDx12::StageShapeKeysEnd` | After it. ReShade calls before a dispatch is recorded, not after, so what has to follow it at once needs the dispatch recorded here: return true then. What was bound may as well stay until the next call finds it still bound. |
+| `Mira::StageReload` | In `ReloadConfig`, under the engine lock, on the thread that steps. |
+| `Mira::StageCommand` | With the other commands of the control channel, before `[Present]`, under the engine lock, on the thread that steps. |
+| `MiraDx12::StageShutdown` | Before the code is unloaded. |
+
+`BindRootCbv` puts a table in the place of the game's: on the list, and in what the add-on wrote down about the list (`g_command_lists`), which is where merged skeletons, the copies of a character and scripts take `vs-cb3` and `vs-cb4` from. `g_layouts.BoneRoots` tells their root parameters. When the game binds its next one, the record says so; until then the game believes that its own is still bound.
+
+Whoever adds the stage replaces `stage.cpp` and deletes `engine/commands_port.cpp` together with its exclusion in `migoto_engine.vcxproj`.
+
 ## Tests
 
-`qaqr/tests/mira.ps1`, after the Release build: the add-on's objects on the software adapter with a made-up game. `control` has a client on the pipe and hides and shows Mods, `match` moves a skinned mesh to another hash, `camera` reads the changed constants back from the card. `-Hardware` measures the camera with the upload heaps of the graphics card.
+`qaqr/tests/mira.ps1`, after the Release build: the add-on's objects on the software adapter with a made-up game. `control` has a client on the pipe and hides and shows Mods, `match` moves a skinned mesh to another hash, `camera` reads the changed constants back from the card, `stage` draws with a table bound in place of the game's. `-Hardware` measures the camera with the upload heaps of the graphics card.

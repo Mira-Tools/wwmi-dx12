@@ -3,6 +3,7 @@
 #include "../../reshade_addon/core/log.h"
 #include <chrono>
 #include <dxgi1_6.h>
+#include <thread>
 
 int failures = 0;
 extern HMODULE migoto_handle;
@@ -87,12 +88,12 @@ std::vector<uint8_t> Gpu::Bytes(ID3D12Resource* res, uint64_t bytes, D3D12_RESOU
     return out;
 }
 
-FakeDevice::FakeDevice(ID3D12Device* dev)
-    : native(dev)
+FakeApi::FakeApi(IUnknown* of)
+    : native(of)
 {
     static const void* const s_table[] = { // api_object, then device
-        reinterpret_cast<const void*>(+[](const FakeDevice* self) { return reinterpret_cast<uint64_t>(self->native); }),
-        nullptr, nullptr, reinterpret_cast<const void*>(+[](const FakeDevice*) { return device_api::d3d12; })
+        reinterpret_cast<const void*>(+[](const FakeApi* self) { return reinterpret_cast<uint64_t>(self->native); }),
+        nullptr, nullptr, reinterpret_cast<const void*>(+[](const FakeApi*) { return device_api::d3d12; })
     };
     table = s_table;
 }
@@ -152,9 +153,26 @@ double Frame(Gpu& gpu)
     return ms;
 }
 
+std::string Ask(Gpu& gpu, const Client& client, const std::string& words)
+{
+    std::string reply;
+    std::atomic<bool> done{ false };
+    std::thread asker([&] {
+        reply = client.Ask(words);
+        done = true;
+    });
+    for (int i = 0; i < 4000 && !done; ++i) {
+        Frame(gpu);
+        Sleep(1);
+    }
+    asker.join();
+    return reply;
+}
+
 void TestControl();
 void TestMatch();
 void TestCamera(bool hardware);
+void TestStage();
 
 int main(int argc, char** argv)
 {
@@ -166,8 +184,10 @@ int main(int argc, char** argv)
         TestMatch();
     else if (part == "camera")
         TestCamera(argc > 2);
+    else if (part == "stage")
+        TestStage();
     else
-        return puts("mira.exe control | match | camera [hardware]"), 2;
+        return puts("mira.exe control | match | camera [hardware] | stage"), 2;
     printf("%.*s: %s\n", (int)part.size(), part.data(), failures ? "FAILED" : "passed");
     fflush(stdout);
     // Worker threads and engine statics of a program that was never meant to end here.
