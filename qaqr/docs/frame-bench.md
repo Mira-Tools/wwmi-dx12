@@ -30,10 +30,13 @@ The add-ons run in turn, round after round, so a busy minute hits all of them. T
 | `scene_draw_wall_ns` | as `scene_draw_ns`, waits for locks and for a core included |
 | `frame_cpu_ms` | the whole frame by the clock |
 | `private_mb`, `working_mb` | the process's memory; on WARP this includes what would be video memory |
+| `load_ms`, `reload_ms` | with `-Library` only: the present in which the scripts are loaded for the first time, and the one that loads them again after F10 |
 
-All but the last three rows count the processor cycles of the recording thread, so other programs taking the core do not count. On a processor with two kinds of cores the bench keeps to the fast ones. Compare only runs from the same call.
+All but the last four rows count the processor cycles of the recording thread, so other programs taking the core do not count. On a processor with two kinds of cores the bench keeps to the fast ones. Compare only runs from the same call.
 
 The `pictures` line has a hash of the characters' target after the last frame. Two builds that draw the same have the same hash, if the frame counts are the same.
+
+`-Library <folder>` loads the scripts in that folder as well and has them loaded again twice. The engine's `qaqr/bench/gen.exe` writes a library of any size in the shape of the public templates; its `Mods` folder is what this takes. The memory is that after three loads then.
 
 `-Sample <prefix>` writes a sampling profile per kind of work instead, by function of the add-on. `-BenchArgs` passes options on, see the `Options` struct in `frame_bench.cpp`.
 

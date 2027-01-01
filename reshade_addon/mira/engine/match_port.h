@@ -48,6 +48,11 @@ void SeenAs(uint32_t ini_hash);
 bool Follows(uint32_t ini_hash, const std::wstring& ns);
 bool Refused(const TextureOverride& section);
 
+// The script a section is from, below the engine's folder; empty for d3dx.ini. Until the next load.
+const std::wstring& ScriptPath(const TextureOverride& section);
+// Of "<kind>\<namespace>\<name>".
+std::wstring NamespaceOf(const std::wstring& section);
+
 // A draw of these indices, from the vertex buffer at this address, may tell the rules something new. After
 // Mira::Match::filter let it pass.
 bool Wanted(Segment segment, const void* buffer);

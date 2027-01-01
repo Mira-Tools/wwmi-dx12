@@ -43,8 +43,10 @@ void TexRuleSet::NoteSwap(uint32_t rule)
 std::unordered_set<uint32_t> TexRuleSet::RulesOfNs(const wchar_t* ns) const
 {
     std::unordered_set<uint32_t> rules;
-    for (const auto& kv : Now().hash_to_rule)
-        if (PortApi::TextureOverrideInNs(kv.first, ns)) rules.insert(kv.first);
+    PortApi::ForEachTextureHashInNs(
+        ns, [](uint32_t hash, void* user) { static_cast<std::unordered_set<uint32_t>*>(user)->insert(hash); }, &rules);
+    const auto& known = Now().hash_to_rule;
+    std::erase_if(rules, [&](uint32_t hash) { return !known.contains(hash); });
     return rules;
 }
 

@@ -1825,6 +1825,7 @@ static int Main()
     std::vector<double> ns[kCategories];
     std::vector<double> frame_ms;
     std::vector<double> scene_walls; // the same as ns[kScene], waits and all
+    std::vector<double> present_ms; // of every frame: the scripts are loaded in one of them
     std::vector<ComPtr<ID3D12Resource>> churn_old;
     ComPtr<ID3D12Heap> churn_heap;
     D3D12_HEAP_DESC hd{};
@@ -1915,6 +1916,7 @@ static int Main()
         CHECK(r.swap->Present(0, 0));
         const double c5 = ThreadNs();
         const double t5 = NowNs();
+        present_ms.push_back((t5 - t4) / 1e6);
         r.Wait();
         if (f == total - 1 && !g_opt.back_image.empty()) r.SaveBack(g_opt.back_image, back.Get());
         if (trace && f % 20 == 0) fprintf(stderr, "frame %d: record %.2f churn %.2f execute %.2f present %.2f gpu %.2f ms\n", f, (t1 - t0) / 1e6, (t2 - t1) / 1e6, (t4 - t3) / 1e6, (t5 - t4) / 1e6, (NowNs() - t5) / 1e6);
@@ -1952,6 +1954,17 @@ static int Main()
         (double)pm.WorkingSetSize / 1048576.0, Median(frame_ms));
     for (int c = 0; c < kCategories; ++c) printf(",\"%s_ns\":%.1f", kCategoryNames[c], Median(ns[c]));
     printf(",\"scene_draw_wall_ns\":%.1f", Median(scene_walls));
+    std::vector<double> reloads;
+    size_t until = present_ms.size();
+    for (auto key = g_opt.keys.rbegin(); key != g_opt.keys.rend(); ++key) {
+        const size_t from = (size_t)key->first;
+        if (key->second != std::vector<int>{ VK_F10 } || from >= until) continue;
+        reloads.push_back(*std::max_element(present_ms.begin() + from, present_ms.begin() + until));
+        until = from;
+    }
+    if (!reloads.empty())
+        printf(",\"load_ms\":%.1f,\"reload_ms\":%.1f",
+            *std::max_element(present_ms.begin(), present_ms.begin() + until), Median(reloads));
     printf("}\n");
     fflush(stdout);
     return 0;

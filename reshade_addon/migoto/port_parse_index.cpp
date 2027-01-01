@@ -9,6 +9,7 @@
 #include "command_observer.h"
 #include "port_ini.h"
 #include "../core/log.h"
+#include "../mira/engine/match_port.h"
 #include "regex_fit.h"
 #include "dx11_text.h"
 #include <charconv>
@@ -26,6 +27,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -744,6 +746,7 @@ void UnlinkSelected()
     logger::write("SHADERREGEX-DX12: turned off, %zu match(es) taken off, %zu shader(s) left without an override",
         applied.links.size(), removed);
     applied.links.clear();
+    ShaderMapsChanged();
     RebuildOverrideHashes();
 }
 
@@ -814,8 +817,8 @@ void ShaderRegexParsed()
             if (model.size() > 1 && model[1] == 's' && g.stages.find(model[0]) == std::string::npos)
                 g.stages += model[0];
         if (StarRule(kv.second)) {
-            std::wstring ns;
-            if (get_section_namespace(kv.second.ini_section.c_str(), &ns) && !ns.empty()) {
+            const std::wstring ns = MiraPort::NamespaceOf(kv.second.ini_section);
+            if (!ns.empty()) {
                 snap->star_namespaces.push_back(ns);
                 snap->star.group = kv.second.ini_section;
                 snap->star.key_text = "star-coverage-v1";
@@ -1037,6 +1040,13 @@ void GetIniParams(float* out_rgba, int texels)
     }
 }
 
+bool SectionReadsPipelineState(const wchar_t* fq_section)
+{
+    if (!g_loaded || !fq_section) return false;
+    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    return PortReadsPipelineState(fq_section);
+}
+
 bool SectionFolder(const wchar_t* fq_section, wchar_t* out, size_t out_chars)
 {
     if (!out || !out_chars) return false;
@@ -1077,16 +1087,88 @@ static void ForEachSectionName(const std::function<void(const std::wstring&)>& f
     for (auto& kv : ExplicitIndex()) fn(kv.first);
 }
 
+namespace {
+// Their names as they are asked for, without going through all of them: a large library has tens of thousands, and
+// each Mod asks for a dozen while it is built.
+struct SectionNames {
+    struct Tail { // the last folder of the namespace and the section's own name
+        uint64_t key;
+        const std::wstring* name;
+    };
+    struct InNs {
+        uint64_t key;
+        const std::wstring* name;
+        const TextureOverride* section; // null for a command list
+        uint32_t hash;
+    };
+    std::vector<Tail> tails; // both sorted by key
+    std::vector<InNs> in_ns;
+};
+
+uint64_t FoldedHash(std::wstring_view s)
+{
+    uint64_t h = 0xcbf29ce484222325;
+    for (const wchar_t c : s)
+        h = (h ^ (c >= 0x80 ? towlower(c) : c >= L'A' && c <= L'Z' ? (wchar_t)(c + 32) : c)) * 0x100000001b3;
+    return h;
+}
+
+// The last two parts of "a\\b\\c\\d".
+std::wstring_view TailOf(std::wstring_view name)
+{
+    size_t at = name.rfind(L'\\');
+    at = at == name.npos || !at ? name.npos : name.rfind(L'\\', at - 1);
+    return at == name.npos ? name : name.substr(at + 1);
+}
+
+const SectionNames& NamesNow()
+{
+    static auto* const names = new SectionNames;
+    static unsigned built_for = 0;
+    if (built_for == g_generation) return *names;
+    built_for = g_generation;
+    *names = {};
+    const auto add = [](const std::wstring& name, const TextureOverride* section, uint32_t hash) {
+        const size_t first = name.find(L'\\');
+        const size_t last = name.rfind(L'\\');
+        if (last > first)
+            names->in_ns.push_back(
+                { FoldedHash(std::wstring_view(name).substr(first + 1, last - first - 1)), &name, section, hash });
+        names->tails.push_back({ FoldedHash(TailOf(name)), &name });
+    };
+    for (const auto& [hash, sections] : G->mTextureOverrideMap)
+        for (const TextureOverride& section : sections) add(section.ini_section, &section, hash);
+    for (const auto& [name, section] : explicitCommandListSections) add(name, nullptr, 0);
+    std::ranges::sort(names->tails, {}, &SectionNames::Tail::key);
+    std::ranges::sort(names->in_ns, {}, &SectionNames::InNs::key);
+    names->tails.shrink_to_fit();
+    names->in_ns.shrink_to_fit();
+    return *names;
+}
+
+template <class F> void EachInNs(const wchar_t* ns, F f)
+{
+    const size_t n = wcslen(ns);
+    for (const auto& s : std::ranges::equal_range(NamesNow().in_ns, FoldedHash(ns), {}, &SectionNames::InNs::key)) {
+        const size_t first = s.name->find(L'\\');
+        if (s.name->rfind(L'\\') - first - 1 == n && _wcsnicmp(s.name->c_str() + first + 1, ns, n) == 0) f(s);
+    }
+}
+} // namespace
+
 void ForEachSectionInNs(const wchar_t* ns, void (*cb)(const wchar_t* fq_section, void* user), void* user)
 {
     if (!g_loaded || !ns || !*ns || !cb) return;
     std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
-    const size_t n = wcslen(ns);
-    ForEachSectionName([&](const std::wstring& name) {
-        const size_t first = name.find(L'\\');
-        const size_t last = name.find_last_of(L'\\');
-        if (first == std::wstring::npos || last == std::wstring::npos || last <= first || last - first - 1 != n) return;
-        if (_wcsnicmp(name.c_str() + first + 1, ns, n) == 0) cb(name.c_str(), user);
+    EachInNs(ns, [&](const SectionNames::InNs& s) { cb(s.name->c_str(), user); });
+}
+
+void ForEachTextureHashInNs(const wchar_t* ns, void (*cb)(uint32_t hash, void* user), void* user)
+{
+    if (!g_loaded || !ns || !*ns || !cb) return;
+    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    EachInNs(ns, [&](const SectionNames::InNs& s) {
+        if (s.section && !s.section->has_draw_context_match && !MiraPort::Refused(*s.section)) cb(s.hash, user);
     });
 }
 
@@ -1108,11 +1190,12 @@ bool ResolveSection(const wchar_t* ns, const wchar_t* ns_hint2, const wchar_t* s
         std::wstring want = std::wstring(1, L'\\') + ns + std::wstring(1, L'\\') + sec;
         std::wstring hit_name;
         int matches = 0;
-        ForEachSectionName([&](const std::wstring& name) {
-            if (!ends_with(name, want)) return;
+        for (const auto& s :
+            std::ranges::equal_range(NamesNow().tails, FoldedHash(TailOf(want)), {}, &SectionNames::Tail::key)) {
+            if (!ends_with(*s.name, want)) continue;
             ++matches;
-            hit_name = name;
-        });
+            hit_name = *s.name;
+        }
         if (matches == 1) {
             wcsncpy_s(out, out_chars, hit_name.c_str(), _TRUNCATE);
             return true;
@@ -1196,39 +1279,36 @@ void ForEachModIni(void (*cb)(const wchar_t*, const wchar_t*, const wchar_t*, vo
     if (!g_loaded || !cb) return;
     std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
     const std::wstring base = MigotoPort::MigotoDir();
-    struct Ctx {
-        std::wstring dir;
-        std::vector<std::wstring> roots;
-        void (*cb)(const wchar_t*, const wchar_t*, const wchar_t*, void*);
-        void* user;
-    } ctx{ base, IncludeRecursiveRoots(base + L"d3dx.ini"), cb, user };
-    PortForEachIniFile(
-        [](const std::wstring& rel, const std::wstring& ns, void* u) {
-            const Ctx* c = static_cast<const Ctx*>(u);
-            std::wstring path = rel;
-            for (auto& ch : path)
-                if (ch == L'/') ch = L'\\';
-            for (const auto& root : c->roots) {
-                if (path.size() <= root.size() + 1 || path[root.size()] != L'\\' ||
-                    _wcsnicmp(path.c_str(), root.c_str(), root.size()) != 0)
-                    continue;
-                c->cb((c->dir + path).c_str(), ns.c_str(), (c->dir + root).c_str(), c->user);
-                return;
-            }
-        },
-        &ctx);
+    const std::vector<std::wstring> roots = IncludeRecursiveRoots(base + L"d3dx.ini");
+    PortForEachIniFile([&](const std::wstring& rel, const std::wstring& ns) {
+        std::wstring path = rel;
+        for (auto& ch : path)
+            if (ch == L'/') ch = L'\\';
+        for (const auto& root : roots) {
+            if (path.size() <= root.size() + 1 || path[root.size()] != L'\\' ||
+                _wcsnicmp(path.c_str(), root.c_str(), root.size()) != 0)
+                continue;
+            cb((base + path).c_str(), ns.c_str(), (base + root).c_str(), user);
+            return;
+        }
+    });
 }
 
-void ForEachTextureOverride(void (*cb)(uint32_t, const wchar_t*, bool, const wchar_t*, bool, void*), void* user)
+void ForEachTextureOverride(
+    void (*cb)(uint32_t, const wchar_t*, bool, const wchar_t*, bool, void*), void* user, bool tell_assigns)
 {
     std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
     if (!g_loaded || !cb) return;
+    std::unordered_map<uint32_t, std::wstring> folders; // by script
     for (auto& kv : G->mTextureOverrideMap) {
         for (TextureOverride& to : kv.second) {
             const bool ranged = (to.match_first_index.op != FuzzyMatchOp::ALWAYS);
-            std::wstring folder;
-            PortSectionFolder(to.ini_section.c_str(), &folder); // empty is fine: a global section
-            cb(kv.first, to.ini_section.c_str(), ranged, folder.c_str(), TextureOverrideAssignsThis(&to), user);
+            const auto [folder, added] = folders.try_emplace(to.tally.script);
+            const std::wstring& script = MiraPort::ScriptPath(to); // none: a global section
+            if (added && !script.empty())
+                folder->second = MigotoPort::MigotoDir() + script.substr(0, script.find_last_of(L"\\/"));
+            cb(kv.first, to.ini_section.c_str(), ranged, folder->second.c_str(),
+                tell_assigns && TextureOverrideAssignsThis(&to), user);
         }
     }
 }

@@ -210,16 +210,21 @@ bool RunSectionThenPost(const wchar_t* fq_section, DrawInfo* draw);
 // Does a section of that name exist? The name index behind it is built once per load generation.
 bool HasSection(const wchar_t* fq_section);
 
+// Of a global section, such as [Rendering].
 bool GetSectionValue(const wchar_t* fq_section, const wchar_t* key, wchar_t* out, size_t out_chars);
 
+// Whether a [TextureOverride] section has a condition on the bound vs, ps or cs.
+bool SectionReadsPipelineState(const wchar_t* fq_section);
+
+// The text of the scripts is let go once the parse observer (SetParseObserver) is done: these three answer in it only.
 void ForEachSectionKey(
     const wchar_t* fq_section, void (*cb)(const wchar_t* key, const wchar_t* val, void* user), void* user);
 
 void ForEachSectionLine(const wchar_t* fq_section, void (*cb)(const wchar_t* line, void* user), void* user);
 
-void ForEachSectionInNs(const wchar_t* ns, void (*cb)(const wchar_t* fq_section, void* user), void* user);
-
 bool SectionFolder(const wchar_t* fq_section, wchar_t* out, size_t out_chars);
+
+void ForEachSectionInNs(const wchar_t* ns, void (*cb)(const wchar_t* fq_section, void* user), void* user);
 
 void GetIniParams(float* out_rgba, int texels);
 bool GetIniParam(unsigned texel, float out_rgba[4]);
@@ -423,7 +428,8 @@ ID3D12Resource* SelectTextureOverrideNs(uint32_t texture_hash, const wchar_t* ns
 const void* SelectionLoading(unsigned* gen);
 // That resource's texture once loaded, else null; *gone: it will not load (failed, or the mods were reloaded).
 ID3D12Resource* LoadedSelection(const void* custom, unsigned gen, bool* gone);
-bool TextureOverrideInNs(uint32_t texture_hash, const wchar_t* ns);
+// The hashes that sections of this namespace name for a texture, one or more times.
+void ForEachTextureHashInNs(const wchar_t* ns, void (*cb)(uint32_t hash, void* user), void* user);
 uint32_t SwitchOfResource(const wchar_t* res_fq);
 struct DeferredTexture {
     std::wstring fq_name;
@@ -478,7 +484,7 @@ void TextureOverrideSection(uint32_t texture_hash, wchar_t* out, size_t out_char
 
 void ForEachTextureOverride(void (*cb)(uint32_t hash, const wchar_t* fq_section, bool has_match_first_index,
                                 const wchar_t* mod_folder, bool assigns_this, void* user),
-    void* user);
+    void* user, bool tell_assigns = true); // false: assigns_this is not asked for, which takes the most of it
 void ForEachTextureRuleVar(void (*cb)(uint32_t hash, const wchar_t* fq, const float* var, void* user), void* user);
 
 void ForEachSkipTextureOverride(void (*cb)(uint32_t hash, const wchar_t* fq_section, void* user), void* user);

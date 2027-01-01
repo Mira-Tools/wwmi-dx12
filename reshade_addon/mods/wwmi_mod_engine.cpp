@@ -235,7 +235,7 @@ NsEntries EntriesOfNs(const std::wstring& ns_lower)
             auto* c = (RangedCtx*)user;
             if (hash && ranged && fq && Lower(NsOfFq(fq)) == *c->ns_lower) c->fqs->push_back(fq);
         },
-        &rc);
+        &rc, false);
     std::sort(e.ranged_overrides.begin(), e.ranged_overrides.end());
     ResCtx res{ &ns_lower, &e.resources };
     PortApi::ForEachCustomResource(&OnResource, &res);
@@ -253,7 +253,7 @@ std::unordered_map<std::wstring, NsEntries> GroupByNamespace()
                 (*(std::unordered_map<std::wstring, NsEntries>*)user)[Lower(NsOfFq(fq))].ranged_overrides.push_back(
                     fq);
         },
-        &groups);
+        &groups, false);
     for (auto& kv : groups) std::sort(kv.second.ranged_overrides.begin(), kv.second.ranged_overrides.end());
     PortApi::ForEachCustomResource(&OnResourceGrouped, &groups);
     return groups;

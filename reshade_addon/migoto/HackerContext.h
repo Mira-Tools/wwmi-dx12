@@ -53,6 +53,20 @@ public:
         dispatch_number = 0;
     }
 
+    // What their maps say about a shader of the game. Its handle is the address of this (port_dispatch.cpp), so nothing
+    // has to be looked up until a map changes.
+    struct ShaderRecord {
+        uint64_t hash = 0;
+        unsigned generation = 0; // of their maps (ShaderMapsChanged)
+        bool declared = false; // what it declares was told, and its textures so far are these
+        uint64_t textures[2] = {};
+        ShaderOverride* shader_override = nullptr;
+        const ShaderBindings* bindings = nullptr;
+    };
+    const ShaderRecord* FindShaderRecord(ID3D11DeviceChild* shader);
+    // find_texture_overrides_for_resource without the lookup, for what was asked for lately.
+    void FindTextureOverrides(ID3D11Resource* resource, TextureOverrideMatches* matches, DrawCallInfo* call_info);
+
     InitialTexturesSnapshot& GetInitialTexturesSnapshot();
     SlotCache mSlotCache; // theirs, over MigotoPort::Context(): emptied when a run ends
     HRESULT ComputeDHash(ID3D11Texture2D* texture, UINT mipLevel, DXGI_FORMAT srvFormat, uint64_t& outHash);
@@ -85,5 +99,11 @@ public:
         UINT /*stride*/, UINT /*offset*/) {}
 
 private:
+    struct ResourceRecord {
+        ID3D11Resource* resource = nullptr;
+        unsigned generation = 0; // ResourceGeneration
+        const ResourceHandleInfo* info = nullptr; // null for what Mods bring themselves
+    };
+    ResourceRecord resource_records[256];
     InitialTexturesSnapshot initial_textures;
 };

@@ -37,7 +37,6 @@ extern std::vector<CsTrig> g_cs_trigs;
 extern std::mutex g_cs_trigs_mtx;
 extern std::shared_ptr<const std::vector<CsTrig>> g_cs_trigs_snap;
 
-bool SectionReadsPipelineState(const wchar_t* fq);
 const std::wstring& PortComponentSection(int mod_id, int comp_index, const std::wstring& tail, const std::wstring& ns);
 bool PortRunSection(const std::wstring& fq_section, PortHooks& hk, PortApi::DrawInfo di, bool& skip_orig);
 bool LogBudget(const char* tag, const std::wstring& ns, int limit);

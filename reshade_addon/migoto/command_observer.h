@@ -7,6 +7,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -34,6 +35,13 @@ struct ObservedCmd {
 };
 
 typedef void (*TypedCommandObserverFn)(const ObservedCmd& cmd, void* user);
+
+// What the condition of an `if`, or the index into the pool a copy reads, is made of. Noted before their optimiser is
+// done: it turns the expression into steps nothing can be read from.
+struct ExpressionReads {
+    std::span<const float* const> vars;
+    bool only_vars = false; // and numbers
+};
 
 class CommandObserver {
 public:
@@ -64,6 +72,7 @@ public:
     void Wrap(CommandList* list);
     void WrapAll(std::vector<CommandList*>& lists);
     CommandListCommand* Unwrap(CommandListCommand* cmd);
+    ExpressionReads Reads(const CommandListCommand* cmd) const;
 
     // This thread's section run bound a slot to a texture still loading in the background. Cleared as a run starts.
     void ClearBoundLoading();
@@ -95,6 +104,7 @@ extern CommandObserver& g_command_observer;
 
 // Their IniHandler (port_ini.cpp) and Override (port_override.cpp) wrap the lists they build through these.
 void WrapObservedCommands(std::vector<CommandList*>& lists);
+void ObservedCommandsSealed(); // their optimiser is done with them
 void WrapObservedList(CommandList* list);
 
 } // namespace MigotoPort

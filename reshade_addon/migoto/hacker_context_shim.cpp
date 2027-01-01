@@ -27,6 +27,35 @@ void HackerContext::Bind3DMigotoResources()
     logger::write("PORT: IniParams bound at t%u on all six stages (view %p)", slot, (void*)srv);
 }
 
+const HackerContext::ShaderRecord* HackerContext::FindShaderRecord(ID3D11DeviceChild* shader)
+{
+    auto& record = *reinterpret_cast<ShaderRecord*>(shader);
+    const unsigned generation = G->shader_maps_generation.load(std::memory_order_relaxed);
+    if (record.generation == generation) return &record;
+    record.generation = generation;
+    const auto section = G->mShaderOverrideMap.find(record.hash);
+    record.shader_override = section == G->mShaderOverrideMap.end() ? nullptr : &section->second;
+    const auto bindings = G->mShaderBindingsCache.find(record.hash);
+    record.bindings = bindings == G->mShaderBindingsCache.end() ? nullptr : &bindings->second;
+    return &record;
+}
+
+void HackerContext::FindTextureOverrides(
+    ID3D11Resource* resource, TextureOverrideMatches* matches, DrawCallInfo* call_info)
+{
+    ResourceRecord& record = resource_records[AddressHash()(resource) % std::size(resource_records)];
+    const unsigned generation = ResourceGeneration(resource).load(std::memory_order_relaxed);
+    if (record.resource != resource || record.generation != generation) {
+        const auto known = G->mResources.find(resource);
+        record = { resource, generation, known == G->mResources.end() ? nullptr : &known->second };
+    }
+    if (!record.info) return;
+    if (texture_override_candidates_current(*record.info))
+        filter_texture_override_candidates(record.info->texture_override_candidates, matches, call_info);
+    else
+        find_texture_overrides_for_resource(resource, matches, call_info);
+}
+
 unsigned HackerContext::GetCallNumber() const
 {
     return PortApi::CallNumber();

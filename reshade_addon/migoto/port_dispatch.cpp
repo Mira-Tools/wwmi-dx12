@@ -255,7 +255,10 @@ void FindTextureOverridesByHash(uint32_t hash, TextureOverrideMatches* matches, 
     TextureOverrideMap::iterator i = lookup_textureoverride(hash);
     if (i == G->mTextureOverrideMap.end()) return;
     if (call_info) MiraPort::SeenAs(hash);
-    for (TextureOverride& to : i->second) {
+    const TextureOverrideList::DrawTest* const tests = call_info ? i->second.DrawTests() : nullptr;
+    for (size_t n = 0; n < i->second.size(); ++n) {
+        if (tests && tests[n].Rejects(*call_info)) continue;
+        TextureOverride& to = i->second[n];
         if (MiraPort::Refused(to)) continue;
         if (!to.has_draw_context_match) {
             if (call_info) to.tally.hit(G->frame_no);
@@ -284,7 +287,7 @@ bool ShaderOverrideMatches(uint64_t shader_hash)
 // ---- currently-bound shader state -------------------------------------------------------------
 // Their CommandList.cpp process_shader_filter() -- the bare `cs`/`vs`/`ps` operand behind every
 // `if cs == 3381.4444` -- resolves in three steps:
-//     mHackerContext->mCurrent<Stage>ShaderHandle   ->  lookup_shader_hash()  ->  filter_index
+//     mHackerContext->mCurrent<Stage>ShaderHandle   ->  FindShaderRecord()  ->  filter_index
 // It only ever READS those; SetBoundShader below is what fills them in. With no handle,
 // `if (!shader) return -0.0;` takes, silently, because -0.0 is a legitimate value, not an error.
 //
@@ -295,23 +298,24 @@ bool ShaderOverrideMatches(uint64_t shader_hash)
 // keys on. We do not guess that here -- a wrong identification would make a `handling = skip` section
 // cancel a real game dispatch.
 //
-// The handle is opaque: their code uses it only as a map key and as a non-null test (globals.h
-// lookup_shader_hash is a plain map lookup), never dereferencing it. We hand out one stable token per hash rather than
-// casting the hash to a pointer, so the value is a real address we own.
+// The handle is opaque: their code uses it only as a map key and as a non-null test, never dereferencing it. We hand out
+// one stable record per hash rather than casting the hash to a pointer, so the value is a real address we own, and
+// what their maps say about the shader is found there.
 namespace {
-std::unordered_map<uint64_t, uint64_t>& ShaderTokens()
-{
-    static std::unordered_map<uint64_t, uint64_t> m; // ini_hash -> token storage (address is the handle)
-    return m;
-}
 // Engine lock held. Element addresses survive rehash and the hash table lives for the engine lifetime.
+HackerContext::ShaderRecord& ShaderRecordOf(uint64_t hash)
+{
+    static auto* const records = new std::unordered_map<uint64_t, HackerContext::ShaderRecord>;
+    auto [it, added] = records->try_emplace(hash);
+    if (added) {
+        it->second.hash = hash;
+        G->mShaders[reinterpret_cast<ID3D11DeviceChild*>(&it->second)] = hash;
+    }
+    return it->second;
+}
 ID3D11DeviceChild* ShaderToken(uint64_t hash)
 {
-    if (!hash) return nullptr;
-    auto [it, added] = ShaderTokens().try_emplace(hash, hash);
-    auto* handle = reinterpret_cast<ID3D11DeviceChild*>(&it->second);
-    if (added) G->mShaders[handle] = hash;
-    return handle;
+    return hash ? reinterpret_cast<ID3D11DeviceChild*>(&ShaderRecordOf(hash)) : nullptr;
 }
 }
 
@@ -397,14 +401,41 @@ float BoundShaderFilter(char stage, uint64_t* out_hash, int* out_have_handle, in
     if (out_have_handle) *out_have_handle = 1;
 
     std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
-    ShaderMap::iterator si = G->mShaders.find(handle);
-    if (si == G->mShaders.end()) return 0.0f;
     if (out_in_mshaders) *out_in_mshaders = 1;
-
-    ShaderOverrideMap::iterator ov = lookup_shaderoverride(si->second);
-    if (ov == G->mShaderOverrideMap.end()) return 0.0f;
-    if (ov->second.filter_index != FLT_MAX) return ov->second.filter_index;
+    const ShaderOverride* const ov = g_ctx.FindShaderRecord(handle)->shader_override;
+    if (!ov) return 0.0f;
+    if (ov->filter_index != FLT_MAX) return ov->filter_index;
     return 1.0f; // matched, but the section declares no filter_index
+}
+
+void SetPixelShaderTextures(uint64_t ini_hash, uint64_t lo, uint64_t hi, bool known)
+{
+    if (!ini_hash) return;
+    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    if (!g_loaded) return;
+    HackerContext::ShaderRecord& record = ShaderRecordOf(ini_hash);
+    if (!known) {
+        lo = (1ull << 9) - 1;
+        hi = 0;
+    }
+    if (record.declared && !(lo & ~record.textures[0]) && !(hi & ~record.textures[1])) return;
+    const auto [i, added] = G->mShaderBindingsCache.try_emplace(ini_hash);
+    if (added) ShaderMapsChanged();
+    ShaderBindings& b = i->second;
+    const uint64_t halves[2] = { lo, hi };
+    for (uint32_t k = 0; k < 2; ++k) {
+        for (uint64_t left = halves[k]; left; left &= left - 1) {
+            unsigned long bit = 0;
+            _BitScanForward64(&bit, left);
+            ShaderResource& slot = b.resources.declare(k * 64 + bit);
+            if (slot.type != ShaderResourceType::NONE) continue;
+            slot.type = ShaderResourceType::TYPED;
+            slot.dimension = D3D_SRV_DIMENSION_TEXTURE2D;
+            b.resource_slots.include(k * 64 + bit);
+        }
+        record.textures[k] |= halves[k];
+    }
+    record.declared = true;
 }
 
 void ShaderOverrideSection(uint64_t shader_hash, wchar_t* out, size_t out_chars)
@@ -646,13 +677,13 @@ void LogSelClass(TextureOverride* to, bool sel)
     s_logged.push_back(to);
     {
         std::string cmds;
+        const auto commands = [](const auto& list) { return std::to_string(list ? list->commands.size() : 0); };
         for (const auto& cmd : to->command_list.commands) {
             CommandListCommand* c = MigotoPort::g_command_observer.Unwrap(cmd.get());
             cmds += " ";
             cmds += typeid(*c).name();
             if (auto* ic = dynamic_cast<IfCommand*>(c))
-                cmds += "{" + std::to_string(ic->true_commands_pre->commands.size()) + "/" +
-                    std::to_string(ic->false_commands_pre->commands.size()) + "}";
+                cmds += "{" + commands(ic->true_commands_pre) + "/" + commands(ic->false_commands_pre) + "}";
             if (auto* rc = dynamic_cast<ResourceCopyOperation*>(c))
                 cmds += "(dst=" + std::to_string((unsigned)rc->dst.type) + ")";
         }
@@ -717,19 +748,6 @@ bool ModSwitchedOff(const TextureOverride* to)
     return it->second && *it->second == 0.f;
 }
 
-bool PureExpr(const CommandListEvaluatable* e, std::vector<const float*>& vars)
-{
-    if (const CommandListOperand* o = dynamic_cast<const CommandListOperand*>(e)) {
-        if (o->type == ParamOverrideType::VALUE) return true;
-        if (o->type != ParamOverrideType::VARIABLE || !o->var_ftarget) return false;
-        vars.push_back(o->var_ftarget);
-        return true;
-    }
-    if (const CommandListOperator* op = dynamic_cast<const CommandListOperator*>(e))
-        return (!op->lhs || PureExpr(op->lhs.get(), vars)) && (!op->rhs || PureExpr(op->rhs.get(), vars));
-    return false;
-}
-
 bool PureSelectList(CommandList* cl, std::vector<CustomResource*>& srcs, std::vector<const float*>& vars, int runs)
 {
     if (!cl) return true;
@@ -737,7 +755,9 @@ bool PureSelectList(CommandList* cl, std::vector<CustomResource*>& srcs, std::ve
     for (const auto& cmd : cl->commands) {
         CommandListCommand* c = MigotoPort::g_command_observer.Unwrap(cmd.get());
         if (auto* ic = dynamic_cast<IfCommand*>(c)) {
-            if (!ic->expression.evaluatable || !PureExpr(ic->expression.evaluatable.get(), vars)) return false;
+            const MigotoPort::ExpressionReads reads = MigotoPort::g_command_observer.Reads(cmd.get());
+            if (!reads.only_vars) return false;
+            vars.insert(vars.end(), reads.vars.begin(), reads.vars.end());
             if (!PureSelectList(ic->true_commands_pre.get(), srcs, vars, runs) ||
                 !PureSelectList(ic->true_commands_post.get(), srcs, vars, runs) ||
                 !PureSelectList(ic->false_commands_pre.get(), srcs, vars, runs) ||
@@ -938,32 +958,18 @@ bool TextureOverrideAssignsThis(TextureOverride* to)
 
 namespace {
 
-void ExprVars(const CommandListEvaluatable* e, std::vector<const float*>& vars)
-{
-    if (const auto* o = dynamic_cast<const CommandListOperand*>(e)) {
-        if (o->type == ParamOverrideType::VARIABLE && o->var_ftarget) vars.push_back(o->var_ftarget);
-        return;
-    }
-    if (const auto* op = dynamic_cast<const CommandListOperator*>(e)) {
-        if (op->lhs) ExprVars(op->lhs.get(), vars);
-        if (op->rhs) ExprVars(op->rhs.get(), vars);
-    }
-}
-
 void ListReadVars(const CommandList* cl, std::vector<const float*>& vars, std::vector<const void*>& seen)
 {
     if (!cl) return;
     for (const auto& cmd : cl->commands) {
         CommandListCommand* c = MigotoPort::g_command_observer.Unwrap(cmd.get());
+        const MigotoPort::ExpressionReads reads = MigotoPort::g_command_observer.Reads(cmd.get());
+        vars.insert(vars.end(), reads.vars.begin(), reads.vars.end());
         if (auto* ic = dynamic_cast<IfCommand*>(c)) {
-            if (ic->expression.evaluatable) ExprVars(ic->expression.evaluatable.get(), vars);
             ListReadVars(ic->true_commands_pre.get(), vars, seen);
             ListReadVars(ic->true_commands_post.get(), vars, seen);
             ListReadVars(ic->false_commands_pre.get(), vars, seen);
             ListReadVars(ic->false_commands_post.get(), vars, seen);
-        } else if (auto* rc = dynamic_cast<ResourceCopyOperation*>(c)) {
-            const CommandListExpression* idx = rc->src.pool_dynamic_index_expression.get();
-            if (idx && idx->evaluatable) ExprVars(idx->evaluatable.get(), vars);
         } else if (auto* re = dynamic_cast<RunExplicitCommandList*>(c)) {
             ExplicitCommandListSection* s = re->command_list_section;
             if (!s || std::find(seen.begin(), seen.end(), (const void*)s) != seen.end()) continue;
@@ -1061,19 +1067,6 @@ static bool SectionInNs(const std::wstring& sec, const wchar_t* ns, size_t nlen)
     constexpr size_t plen = _countof(kPrefix) - 1;
     return sec.size() > plen + nlen && EqNoCase(sec.c_str(), kPrefix, plen) && EqNoCase(sec.c_str() + plen, ns, nlen) &&
         sec[plen + nlen] == L'\\';
-}
-
-bool TextureOverrideInNs(uint32_t texture_hash, const wchar_t* ns)
-{
-    if (!ns || !*ns || !TextureOverrideHashKnown(texture_hash)) return false;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
-    if (!g_loaded) return false;
-    TextureOverrideMatches matches;
-    FindTextureOverridesByHash(texture_hash, &matches, nullptr);
-    const size_t nlen = wcslen(ns);
-    for (TextureOverride* to : matches)
-        if (SectionInNs(to->ini_section, ns, nlen)) return true;
-    return false;
 }
 
 ID3D12Resource* SelectTextureOverrideNs(uint32_t texture_hash, const wchar_t* ns, bool* cacheable)
@@ -1180,7 +1173,7 @@ void TextureOverrideSection(uint32_t texture_hash, wchar_t* out, size_t out_char
     TextureOverrideMatches matches;
     FindTextureOverridesByHash(texture_hash, &matches, nullptr); // exact hash only
     if (matches.empty()) return;
-    wcsncpy_s(out, out_chars, matches.front()->ini_section.c_str(), _TRUNCATE);
+    wcsncpy_s(out, out_chars, matches[0]->ini_section.c_str(), _TRUNCATE);
 }
 
 } // namespace PortApi

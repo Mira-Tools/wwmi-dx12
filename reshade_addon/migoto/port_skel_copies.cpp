@@ -77,7 +77,7 @@ void Exchange(CustomResource& r, ResState& s)
     std::swap(r.device, s.device);
     std::swap(r.is_null, s.is_null);
     std::swap(r.substantiated, s.substantiated);
-    r.resource_pool.cache.swap(s.pool);
+    r.resource_pool.cache().swap(s.pool);
     r.handle_info.swap(s.handle_info);
     std::swap(r.frame_no, s.frame_no);
     std::swap(r.copies_this_frame, s.copies_this_frame);

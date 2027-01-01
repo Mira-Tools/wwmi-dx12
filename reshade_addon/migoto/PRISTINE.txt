@@ -9,6 +9,7 @@ DirectX11\DHash64Gpu.h
 HLSLDecompiler\DecompileHLSL.h
 DirectX11\DllMain.h
 DirectX11\DrawCallInfo.h
+DirectX11\ExpressionSteps.inc
 DirectX11\FrameAnalysis.h
 DirectX11\globals.h
 DirectX11\HackerInputLayout.cpp
@@ -34,6 +35,7 @@ DirectX11\ResourceHash.h
 DirectX11\ResourceLoading.cpp
 DirectX11\ResourceLoading.h
 shader.h
+DirectX11\ShaderBytecode.h
 DirectX11\ShaderRegex.h
 DirectX11\SlotCache.cpp
 DirectX11\SlotCache.h

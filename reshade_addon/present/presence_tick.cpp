@@ -51,14 +51,14 @@ void PresenceTriggers::Tick()
                 if (hash && g_tex_rules.Now().hash_to_rule.count(hash)) return;
                 const wchar_t* ns_beg = wcschr(fq, L'\\'); // skip the type prefix
                 if (!ns_beg || ns_beg >= leaf) return;
-                if (SectionReadsPipelineState(fq)) {
+                if (PortApi::SectionReadsPipelineState(fq)) {
                     std::lock_guard<std::mutex> l(g_cs_trigs_mtx);
                     g_cs_trigs.push_back({ std::wstring(ns_beg + 1, leaf), std::wstring(fq), hash });
                     return;
                 }
                 out->emplace_back(std::wstring(ns_beg + 1, leaf), std::wstring(fq));
             },
-            &ps.trigs);
+            &ps.trigs, false);
         ps.built = true;
         { // the skip sections: texture targets are the texture pipeline's, the rest are meshes
             auto skips = std::make_shared<std::unordered_set<uint32_t>>();

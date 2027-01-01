@@ -27,6 +27,7 @@
 #include "command_observer.h"
 #include "selection_watch.h"
 #include "port_compat.h"
+#include "port_ini.h"
 #include "dx12_context.h"
 #include "dx12_context_impl.h"
 #include "dx12_pipeline.h"
@@ -385,9 +386,11 @@ static void FrameDriverConfig()
         BumpGeneration();
         G->constants_run = false;
         ReloadConfig(&g_dev); // calls InitIniParams, including both [Constants] lists, before any cleanup save
+        PortSectionsRead();
         RebuildParseSnapshots(); // MANDATORY after every parse
         BumpGeneration();
         NotifyParse(parse_start);
+        PortReleaseSections();
     }
 
     if (G->gConfigInitialized) {

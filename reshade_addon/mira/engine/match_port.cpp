@@ -34,14 +34,6 @@ unsigned g_saves = 0; // Match.cpp saves whenever a mesh got or lost a hash
 bool g_watching = false;
 constexpr uint32_t kLookAgain = 600; // frames, should a save not have begun
 
-// "TextureOverride\<namespace>\<name>"
-std::wstring NamespaceOf(const std::wstring& section)
-{
-    const size_t a = section.find(L'\\');
-    const size_t b = section.rfind(L'\\');
-    return a == section.npos || b <= a ? std::wstring() : section.substr(a + 1, b - a - 1);
-}
-
 void ReadNames()
 {
     auto names = std::make_unique<Names>();
@@ -81,6 +73,19 @@ void CountNoted()
     }
 }
 } // namespace
+
+std::wstring NamespaceOf(const std::wstring& section)
+{
+    const size_t a = section.find(L'\\');
+    const size_t b = section.rfind(L'\\');
+    return a == section.npos || b <= a ? std::wstring() : section.substr(a + 1, b - a - 1);
+}
+
+const std::wstring& ScriptPath(const TextureOverride& section)
+{
+    static const std::wstring none;
+    return section.tally.script < engine.scripts.size() ? engine.scripts[section.tally.script] : none;
+}
 
 uint32_t IniHashSlow(const Names& names, uint32_t raw)
 {

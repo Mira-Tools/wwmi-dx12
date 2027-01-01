@@ -10,6 +10,7 @@ param(
     [string]$Stage,
     [string]$Ini = '',            # extra lines for wwmi_dx12.ini, separated by ';'
     [string[]]$BenchArgs = @(),
+    [string]$Library,             # a folder of more scripts, as Mods of a large library: times loading them, and again with F10
     [string]$Image,               # the last picture of the first round, <name>-<add-on number>.bmp
     [string]$Sample,              # one sampling profile per add-on instead of the rounds
     [switch]$KeepCache,
@@ -34,6 +35,16 @@ if (-not (Test-Path $exe) -or (Get-Item $exe).LastWriteTimeUtc -lt (Get-Item $so
 }
 New-Item -ItemType Directory -Force $bin, "$Stage/Client/Saved/Config/WindowsNoEditor", "$bin/wwmi_dx12/dxc" | Out-Null
 if (-not (Test-Path "$Stage/WWMI/d3dx.ini")) { Copy-Item -Recurse -Force $WwmiPackage "$Stage/WWMI" }
+# The library is loaded from a folder of its own, beside the Mods that the bench writes.
+$config = [IO.File]::ReadAllText("$Stage/WWMI/d3dx.ini") -replace '(?m)^include_recursive = BenchLibrary\r?\n', ''
+if ($Library) {
+    robocopy $Library "$Stage/WWMI/BenchLibrary" /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw 'Could not copy the library' }
+    $config = $config -replace '(?m)^(include_recursive = Mods)(\r?\n)', '$1$2include_recursive = BenchLibrary$2'
+    if ($config -notmatch 'BenchLibrary') { throw 'The d3dx.ini of the package does not include Mods' }
+    $BenchArgs += '--keys', '60:0x79,160:0x79'
+}
+[IO.File]::WriteAllText("$Stage/WWMI/d3dx.ini", $config)
 Copy-Item -Force $exe "$bin/frame_bench.exe"
 Copy-Item -Force $ReShade "$bin/dxgi.dll"
 Copy-Item -Force "$root/shaders_cso/*.cso" "$bin/wwmi_dx12/"

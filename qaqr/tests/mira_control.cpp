@@ -14,7 +14,7 @@ float Var(const wchar_t* name)
     return PortApi::GetVarNs(L"mod", name, -1.f);
 }
 
-std::string Dds()
+std::string Dds(char color)
 {
     uint32_t h[32] = { 0x20534444, 124, 0x0000100F, 16, 16, 64 };
     h[19] = 32;
@@ -25,7 +25,7 @@ std::string Dds()
     h[25] = 0xFF0000;
     h[26] = 0xFF000000;
     h[27] = 0x1000;
-    return std::string(reinterpret_cast<const char*>(h), sizeof h) + std::string(16 * 16 * 4, '\x7f');
+    return std::string(reinterpret_cast<const char*>(h), sizeof h) + std::string(16 * 16 * 4, color);
 }
 } // namespace
 
@@ -45,6 +45,7 @@ global $frames = 0
 global $drawn = 0
 global $dispatched = 0
 global $seen = 0
+global $swap = 0
 global persist $kept = 0
 [Present]
 $frames = $frames + 1
@@ -65,8 +66,22 @@ hash = 55556666
 this = ResourceSkin
 [ResourceSkin]
 filename = skin.dds
+[TextureOverrideSwapped]
+hash = 12344321
+if $swap > 1
+    this = ResourceSkin
+else if !$swap
+    this = ResourceOther
+endif
+[ResourceOther]
+filename = other.dds
+[TextureOverrideGate]
+hash = 43211234
+if ps == 2.5 && $swap
+    $seen = 0
+endif
 )" },
-            { "Mods/skin.dds", Dds() } });
+            { "Mods/skin.dds", Dds(0x7f) }, { "Mods/other.dds", Dds(0x3f) } });
     FakeApi fake(gpu.device.Get());
     g_mod_textures.Init(fake.Device());
     g_mod_textures.LoadTextureOverrides();
@@ -130,6 +145,28 @@ filename = skin.dds
     Frame(gpu);
     CHECK(!MiraDx12::Hidden() && run() == 2 && Var(L"drawn") == 2.f);
     CHECK(table.Mod(3) && table.Game(9) && table.Mod(20) && table.Mod(21) && table.Game(4));
+
+    // The text of the scripts is gone by now, and the conditions are steps. What the add-on asks of both is answered.
+    CHECK(PortApi::SectionReadsPipelineState(Section(L"mod", L"gate").c_str()));
+    CHECK(!PortApi::SectionReadsPipelineState(Section(L"mod", L"swapped").c_str()));
+    wchar_t space[64]{};
+    CHECK(PortApi::NamespaceForIni((root / "Mods/mod.ini").c_str(), space, std::size(space)) && !wcscmp(space, L"mod"));
+    std::vector<const float*> read;
+    PortApi::ForEachTextureRuleVar(
+        [](uint32_t hash, const wchar_t*, const float* var, void* user) {
+            if (hash == 0x12344321) static_cast<std::vector<const float*>*>(user)->push_back(var);
+        },
+        &read);
+    CHECK(read.size() == 1 && read[0] == PortApi::VarSlotNs(L"mod", L"swap"));
+    const auto chosen = [&](float swap) {
+        PortApi::SetVarNs(L"mod", L"swap", swap);
+        bool keep = false;
+        ID3D12Resource* const first = PortApi::SelectTextureOverride(0x12344321, &keep);
+        CHECK(keep && PortApi::SelectTextureOverride(0x12344321, &keep) == first);
+        return first;
+    };
+    ID3D12Resource* const other = chosen(0.f);
+    CHECK(other && chosen(2.f) && chosen(2.f) != other && !chosen(1.f) && chosen(0.f) == other);
 
     // A variable that the scripts themselves changed is kept like one that a key changed.
     PortApi::SaveSettingsOnExit();

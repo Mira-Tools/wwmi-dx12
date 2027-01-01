@@ -102,9 +102,17 @@ void ForgetOverrideCandidates(ResourceHandleInfo& info)
     info.texture_override_candidates.fuzzy_matches.clear();
 }
 
+// Once it is there it stays, as the wrappers do.
+ResourceHandleInfo& HandleInfoOf(ID3D11Resource* w)
+{
+    const auto [i, added] = G->mResources.try_emplace(w);
+    if (added) ResourceGeneration(w).fetch_add(1, std::memory_order_relaxed);
+    return i->second;
+}
+
 void RegisterGameBuffer(MigotoPort::WrapBuffer* w, unsigned hash)
 {
-    ResourceHandleInfo& info = G->mResources[(ID3D11Resource*)w];
+    ResourceHandleInfo& info = HandleInfoOf((ID3D11Resource*)w);
     if (info.type != D3D11_RESOURCE_DIMENSION_BUFFER || info.hash != hash) ForgetOverrideCandidates(info);
     info.type = D3D11_RESOURCE_DIMENSION_BUFFER;
     info.hash = hash;
@@ -133,7 +141,7 @@ void TrackDHashMips(ResourceHandleInfo& info, ID3D12Resource* res)
 
 void RegisterGameTexture2D(MigotoPort::WrapTexture2D* w, unsigned content_hash)
 {
-    ResourceHandleInfo& info = G->mResources[(ID3D11Resource*)w];
+    ResourceHandleInfo& info = HandleInfoOf((ID3D11Resource*)w);
     if (info.type != D3D11_RESOURCE_DIMENSION_TEXTURE2D || memcmp(&info.desc2D, &w->desc, sizeof w->desc) != 0)
         ForgetOverrideCandidates(info);
     info.type = D3D11_RESOURCE_DIMENSION_TEXTURE2D;
@@ -202,6 +210,7 @@ void PushGameVertexBuffer(unsigned slot, ID3D12Resource* res, unsigned long long
     if (slot >= (unsigned)MigotoPort::kMaxVB) return;
 
     MigotoPort::PipeState& st = MigotoPort::State();
+    g_ctx.mSlotCache.OnVertexBufferChanged(slot);
 
     static auto* slots = new SlotWrappers<unsigned, MigotoPort::WrapBuffer>();
     MigotoPort::WrapBuffer* w = slots->Get(slot);
@@ -635,7 +644,7 @@ int PushGameTexture(char stage, unsigned slot, ID3D12Resource* res, unsigned con
     v->desc.Format = view_format ? (DXGI_FORMAT)view_format : EnsureNotTypeless(w->desc.Format);
     v->desc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
     v->desc.Texture2D.MipLevels = w->desc.MipLevels;
-    if (res && g_filters_loaded) TrackDHashMips(G->mResources[(ID3D11Resource*)w], res);
+    if (res && g_filters_loaded) TrackDHashMips(HandleInfoOf((ID3D11Resource*)w), res);
 
     ResourceCopyTarget tgt;
     tgt.type = ResourceCopyTargetType::SHADER_RESOURCE;
@@ -765,29 +774,6 @@ ComputeBindsAside::~ComputeBindsAside()
         MigotoPort::BindSlot(binds_->cb[r].buffer, (ID3D11Buffer*)nullptr);
         st.cb_window[c][r] = binds_->cb[r].window;
     }
-}
-
-void SetPixelShaderTextures(uint64_t ini_hash, uint64_t lo, uint64_t hi, bool known)
-{
-    if (!ini_hash) return;
-    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
-    if (!g_loaded) return;
-    ShaderBindings& b = G->mShaderBindingsCache.try_emplace(ini_hash).first->second;
-    if (!known) {
-        lo = (1ull << 9) - 1;
-        hi = 0;
-    }
-    const uint64_t halves[2] = { lo, hi };
-    for (uint32_t k = 0; k < 2; ++k)
-        for (uint64_t left = halves[k]; left; left &= left - 1) {
-            unsigned long bit = 0;
-            _BitScanForward64(&bit, left);
-            ShaderResource& slot = b.resources[k * 64 + bit];
-            if (slot.type != ShaderResourceType::NONE) continue;
-            slot.type = ShaderResourceType::TYPED;
-            slot.dimension = D3D_SRV_DIMENSION_TEXTURE2D;
-            b.resource_slots.include(k * 64 + bit);
-        }
 }
 
 // A number no other call has; each thread takes them in runs, so that recording threads share the counter's cache line
