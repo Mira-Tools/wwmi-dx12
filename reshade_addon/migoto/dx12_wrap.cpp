@@ -2,10 +2,10 @@
 //  dx12_wrap.cpp -- OURS. PORT-LEAF. Registry + lifetime for the D3D11-shaped wrappers.
 //
 //  Their engine hands us back the same pointers it was given, typed as whatever D3D11 interface fits the
-//  call. To act on one we must know WHICH of our wrappers it is. Reading a magic field out of the pointer
-//  would be a wild read the one time the pointer is not ours, so every wrapper registers itself at
-//  construction and is looked up. If a lookup ever misses, that is a real bug and it says so instead of
-//  guessing.
+//  call. To act on one we must know WHICH of our wrappers it is. Every interface pointer leads to its
+//  table of functions, which all objects of one class share and no other class has, and the bind and copy
+//  calls ask for dozens of wrappers per draw. So each class registers its table, with where the other half
+//  of its objects is, and a pointer with any other table is not ours.
 // ===========================================================================
 #include "dx12_wrap.h"
 #include "dx12_pipeline.h"
@@ -157,90 +157,100 @@ void BackBufferRestore(ID3D12GraphicsCommandList* cl, D3D12_RESOURCE_STATES to)
 
 namespace {
 
-struct Entry {
-    WrapResource* res = nullptr;
-    WrapView* view = nullptr;
-    ShaderCode* shader = nullptr;
-    StateDesc* state = nullptr;
-    InputLayoutDesc* layout = nullptr;
+enum class Half : int { None, Resource, View, Shader, State, Layout };
+struct Class {
+    std::atomic<const void*> table{ nullptr };
+    Half half = Half::None;
+    ptrdiff_t at = 0; // of that half, from the interface
 };
-std::mutex& Mtx()
+constexpr size_t kPlaces = 64; // for two dozen classes
+Class& PlaceOf(const void* table, size_t i)
 {
-    static std::mutex* m = new std::mutex();
-    return *m;
-}
-std::unordered_map<const void*, Entry>& Map()
-{
-    static auto* m = new std::unordered_map<const void*, Entry>();
-    return *m;
+    static auto* const classes = new Class[kPlaces]; // a wrapper may go after the statics did
+    return classes[((uintptr_t)table * 0x9E3779B97F4A7C15ull >> 58) + i & kPlaces - 1];
 }
 
-template <class T> T* Lookup(void* p, T* Entry::* field)
+// In the constructor of a class nothing derives from, so the table is the one its objects have from then on.
+void Register(void* iface, Half half, const void* other)
+{
+    const void* const table = *static_cast<const void* const*>(iface);
+    static std::mutex* const mutex = new std::mutex;
+    for (size_t i = 0;; ++i) {
+        const void* const there = PlaceOf(table, i).table.load(std::memory_order_acquire);
+        if (there == table) return;
+        if (!there) break;
+    }
+    std::lock_guard<std::mutex> l(*mutex);
+    for (size_t i = 0; i < kPlaces; ++i) {
+        Class& c = PlaceOf(table, i);
+        const void* const there = c.table.load(std::memory_order_relaxed);
+        if (there == table) return;
+        if (there) continue;
+        c.half = half;
+        c.at = static_cast<const char*>(other) - static_cast<const char*>(iface);
+        c.table.store(table, std::memory_order_release);
+        return;
+    }
+}
+
+template <class T> T* Other(void* p, Half half)
 {
     if (!p) return nullptr;
-    std::lock_guard<std::mutex> l(Mtx());
-    auto& m = Map();
-    auto it = m.find(p);
-    return (it == m.end()) ? nullptr : it->second.*field;
+    const void* const table = *static_cast<const void* const*>(p);
+    for (size_t i = 0;; ++i) {
+        const Class& c = PlaceOf(table, i);
+        const void* const there = c.table.load(std::memory_order_acquire);
+        if (there == table) return c.half == half ? reinterpret_cast<T*>(static_cast<char*>(p) + c.at) : nullptr;
+        if (!there) return nullptr;
+    }
 }
 
 } // namespace
 
 void RegisterWrap(void* iface, WrapResource* r)
 {
-    std::lock_guard<std::mutex> l(Mtx());
-    Map()[iface].res = r;
+    Register(iface, Half::Resource, r);
 }
 
 void RegisterWrapView(void* iface, WrapView* v)
 {
-    std::lock_guard<std::mutex> l(Mtx());
-    Map()[iface].view = v;
+    Register(iface, Half::View, v);
 }
 
 void RegisterShader(void* iface, ShaderCode* s)
 {
-    std::lock_guard<std::mutex> l(Mtx());
-    Map()[iface].shader = s;
+    Register(iface, Half::Shader, s);
 }
 
 void RegisterState(void* iface, StateDesc* s)
 {
-    std::lock_guard<std::mutex> l(Mtx());
-    Map()[iface].state = s;
+    Register(iface, Half::State, s);
 }
 
 void RegisterInputLayout(void* iface, InputLayoutDesc* l)
 {
-    std::lock_guard<std::mutex> l2(Mtx());
-    Map()[iface].layout = l;
-}
-
-void UnregisterWrap(void* iface)
-{
-    std::lock_guard<std::mutex> l(Mtx());
-    Map().erase(iface);
+    Register(iface, Half::Layout, l);
 }
 
 WrapResource* AsWrapResource(void* p)
 {
-    return Lookup(p, &Entry::res);
+    return Other<WrapResource>(p, Half::Resource);
 }
 WrapView* AsWrapView(void* p)
 {
-    return Lookup(p, &Entry::view);
+    return Other<WrapView>(p, Half::View);
 }
 ShaderCode* AsShaderCode(void* p)
 {
-    return Lookup(p, &Entry::shader);
+    return Other<ShaderCode>(p, Half::Shader);
 }
 StateDesc* AsStateDesc(void* p)
 {
-    return Lookup(p, &Entry::state);
+    return Other<StateDesc>(p, Half::State);
 }
 InputLayoutDesc* AsInputLayout(void* p)
 {
-    return Lookup(p, &Entry::layout);
+    return Other<InputLayoutDesc>(p, Half::Layout);
 }
 
 WrapView::~WrapView()

@@ -15,7 +15,7 @@ BufferRelocator g_buffer_reloc;
 
 bool BufferRelocator::Resolve(ID3D12Resource* orig, RelocBuf* out)
 {
-    if (!orig) return false;
+    if (!orig || !any_.load(std::memory_order_acquire)) return false;
     std::lock_guard<std::mutex> l(mtx_);
     auto it = reloc_.find(reinterpret_cast<uint64_t>(orig));
     if (it == reloc_.end() || !it->second.res || !it->second.va || !it->second.bytes) return false;
@@ -149,6 +149,7 @@ bool BufferRelocator::Ensure(command_list* cmd_list, ID3D12Resource* orig, unsig
     {
         std::lock_guard<std::mutex> l(mtx_);
         RelocBuf& slot = reloc_[key];
+        any_.store(true, std::memory_order_release);
         if (slot.res && slot.bytes >= need) { // another thread relocated it meanwhile: theirs wins
             RetireLocked(RelocBuf{ big, va, need }); //   ours is retired, its seeding copy is already recorded
             *out_res = slot.res;

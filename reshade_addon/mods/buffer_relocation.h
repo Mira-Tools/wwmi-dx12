@@ -43,6 +43,7 @@ public:
 private:
     void RetireLocked(const RelocBuf& b);
     std::unordered_map<uint64_t, RelocBuf> reloc_; // original resource ptr -> its replacement
+    std::atomic<bool> any_{ false }; // there ever was one
     std::unordered_map<uint64_t, unsigned> orig_bytes_; // relocated resource -> ORIGINAL bytes
     std::vector<std::pair<RelocBuf, uint64_t>> grave_; // retired replacement, GpuStamp() at its retirement
     std::mutex mtx_; // reloc_, orig_bytes_ AND grave_

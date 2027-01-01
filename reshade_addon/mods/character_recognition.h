@@ -130,7 +130,7 @@ private:
     static constexpr size_t kIbAnchorCap = 256; // a character is one entry; a sweep past this is a leak guard
     static constexpr uint32_t kIbAnchorStale = 1800; // ~30 s unconfirmed -- the buffer is not on screen any more
     struct PerSet;
-    CompSet ModDeclaredComps(int mod_id);
+    const CompSet& ModDeclaredComps(int mod_id);
 
     void NoteLearned(uint64_t va); // before the address goes into one of the three
     std::atomic<uint64_t> learned_lo_{ ~0ull }; // every address learned lies in [lo, hi): most of the game's copies do not

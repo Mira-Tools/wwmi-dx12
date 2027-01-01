@@ -143,7 +143,6 @@ struct WrapView;
 WrapView* AsWrapView(void* p);
 void RegisterWrap(void* iface, WrapResource* r);
 void RegisterWrapView(void* iface, WrapView* v);
-void UnregisterWrap(void* iface);
 
 class WrapBuffer final : public WrapBase<ID3D11Buffer>, public WrapResource {
 public:
@@ -153,7 +152,6 @@ public:
         dim = D3D11_RESOURCE_DIMENSION_BUFFER;
         RegisterWrap((ID3D11Buffer*)this, this);
     }
-    ~WrapBuffer() override { UnregisterWrap((ID3D11Buffer*)this); }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override
     {
         static const IID* const ok[] = { &__uuidof(ID3D11Buffer), &__uuidof(ID3D11Resource) };
@@ -179,7 +177,6 @@ public:
         dim = D3D11_RESOURCE_DIMENSION_TEXTURE1D;
         RegisterWrap((ID3D11Texture1D*)this, this);
     }
-    ~WrapTexture1D() override { UnregisterWrap((ID3D11Texture1D*)this); }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override
     {
         static const IID* const ok[] = { &__uuidof(ID3D11Texture1D), &__uuidof(ID3D11Resource) };
@@ -205,7 +202,6 @@ public:
         dim = D3D11_RESOURCE_DIMENSION_TEXTURE2D;
         RegisterWrap((ID3D11Texture2D*)this, this);
     }
-    ~WrapTexture2D() override { UnregisterWrap((ID3D11Texture2D*)this); }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override
     {
         static const IID* const ok[] = { &__uuidof(ID3D11Texture2D), &__uuidof(ID3D11Resource) };
@@ -231,7 +227,6 @@ public:
         dim = D3D11_RESOURCE_DIMENSION_TEXTURE3D;
         RegisterWrap((ID3D11Texture3D*)this, this);
     }
-    ~WrapTexture3D() override { UnregisterWrap((ID3D11Texture3D*)this); }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override
     {
         static const IID* const ok[] = { &__uuidof(ID3D11Texture3D), &__uuidof(ID3D11Resource) };
@@ -266,7 +261,6 @@ public:
         this->kind = KIND;
         RegisterWrapView((I*)this, this);
     }
-    ~WrapViewT() override { UnregisterWrap((I*)this); }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override
     {
         static const IID* const ok[] = { &__uuidof(I), &__uuidof(ID3D11View) };
@@ -319,7 +313,6 @@ public:
         this->stage = STAGE;
         RegisterShader((I*)this, this);
     }
-    ~WrapShader() override { UnregisterWrap((I*)this); }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override
     {
         static const IID* const ok[] = { &__uuidof(I) };
@@ -354,7 +347,6 @@ public:
         this->kind = KIND;
         RegisterState((I*)this, this);
     }
-    ~WrapState() override { UnregisterWrap((I*)this); }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override
     {
         static const IID* const ok[] = { &__uuidof(I) };
@@ -383,7 +375,6 @@ void RegisterInputLayout(void* iface, InputLayoutDesc* l);
 class WrapInputLayout final : public WrapBase<ID3D11InputLayout>, public InputLayoutDesc {
 public:
     WrapInputLayout() { RegisterInputLayout((ID3D11InputLayout*)this, this); }
-    ~WrapInputLayout() override { UnregisterWrap((ID3D11InputLayout*)this); }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override
     {
         static const IID* const ok[] = { &__uuidof(ID3D11InputLayout) };

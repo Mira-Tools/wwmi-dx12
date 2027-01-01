@@ -12,3 +12,7 @@ ReShade has events for vertex buffers, index buffers and root constant buffers, 
 * ReShade's own function still runs. Other add-ons that register these events get them as before.
 
 `BoundBuffer::res`, `offset` and `Size` look the buffer up when they are first read, in `ResourceTracker::Holding`. It remembers the last few per thread until a buffer is made or destroyed.
+
+## Our own objects
+
+`dx12_wrap.cpp` tells which wrapper an interface pointer of the engine belongs to by its table of functions: all objects of a class share it, and no other class has it. There is no map of the objects and no lock.

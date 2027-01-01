@@ -161,18 +161,19 @@ struct CharacterRecognition::PerSet : SetState {
     }
 };
 
-CharacterRecognition::CompSet CharacterRecognition::ModDeclaredComps(int mod_id)
+const CharacterRecognition::CompSet& CharacterRecognition::ModDeclaredComps(int mod_id)
 {
+    static const CompSet none;
     const std::unordered_map<int, CompSet>& declared = CurrentSet().State<PerSet>().declared;
     auto it = declared.find(mod_id);
-    return it == declared.end() ? CompSet{} : it->second;
+    return it == declared.end() ? none : it->second;
 }
 
 bool CharacterRecognition::IbAnchorNoteAndAsk(
     uint64_t ib_va, uint64_t ib_bytes, int mod_id, int comp_idx, bool content_proven)
 {
     if (!ib_va || mod_id < 0 || comp_idx < 0 || mod_id >= (int)Mods().Count()) return false;
-    const CompSet declared = ModDeclaredComps(mod_id);
+    const CompSet& declared = ModDeclaredComps(mod_id);
     if (declared.empty()) return false;
     const uint64_t ns_hash = Mods().At(mod_id).ns_hash;
     if (!ns_hash) return false;

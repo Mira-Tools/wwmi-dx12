@@ -52,30 +52,27 @@ unsigned Crc32c(unsigned seed, const void* data, size_t n)
 }
 
 namespace {
-template <class Key, class Wrap> struct SlotWrappers {
+// The wrappers the slots of a stage are published through. Under the engine lock, as everything here.
+template <class Wrap> struct SlotWrappers {
     struct Slot {
         Wrap* current = nullptr;
         std::vector<Wrap*> retired;
     };
-    std::mutex mtx;
-    std::map<Key, Slot> slots;
-    Wrap* Get(const Key& k)
+    std::vector<Slot> slots; // by slot and stage, and by copy behind all of these
+    Slot& At(int stage, unsigned slot, unsigned copy = 0)
     {
-        std::lock_guard<std::mutex> l(mtx);
-        Slot& s = slots[k];
+        constexpr size_t kStages = 6, kSlots = 128;
+        const size_t i = (copy * kSlots + slot) * kStages + (size_t)stage;
+        if (i >= slots.size()) slots.resize(i + 1);
+        return slots[i];
+    }
+    Wrap* Get(Slot& s)
+    {
         if (!s.current) s.current = new Wrap();
         return s.current;
     }
-    Wrap* Find(const Key& k)
+    Wrap* Unheld(Slot& s, const void* bound, size_t* moved_to)
     {
-        std::lock_guard<std::mutex> l(mtx);
-        auto it = slots.find(k);
-        return it == slots.end() ? nullptr : it->second.current;
-    }
-    Wrap* Unheld(const Key& k, const void* bound, size_t* moved_to)
-    {
-        std::lock_guard<std::mutex> l(mtx);
-        Slot& s = slots[k];
         auto unheld = [&](Wrap* w) { return w->RefCount() <= (bound == (const void*)w ? 2 : 1); };
         *moved_to = 0;
         if (!s.current) s.current = new Wrap();
@@ -92,8 +89,6 @@ template <class Key, class Wrap> struct SlotWrappers {
         return s.current;
     }
 };
-using StageSlot = std::pair<int, unsigned>;
-using StageSlotCopy = std::tuple<int, unsigned, unsigned>;
 
 void ForgetOverrideCandidates(ResourceHandleInfo& info)
 {
@@ -212,8 +207,8 @@ void PushGameVertexBuffer(unsigned slot, ID3D12Resource* res, unsigned long long
     MigotoPort::PipeState& st = MigotoPort::State();
     g_ctx.mSlotCache.OnVertexBufferChanged(slot);
 
-    static auto* slots = new SlotWrappers<unsigned, MigotoPort::WrapBuffer>();
-    MigotoPort::WrapBuffer* w = slots->Get(slot);
+    static auto* slots = new SlotWrappers<MigotoPort::WrapBuffer>();
+    MigotoPort::WrapBuffer* w = slots->Get(slots->At(0, slot));
     if (w->dx12 != res) w->heap_type = (D3D12_HEAP_TYPE)0;
     w->foreign = true;
     w->dx12 = res;
@@ -304,8 +299,8 @@ void PushGameConstantBufferRecord(
     if (si < 0) return;
     MigotoPort::PipeState& st = MigotoPort::State();
 
-    static auto* slots = new SlotWrappers<StageSlot, MigotoPort::WrapBuffer>();
-    MigotoPort::WrapBuffer* w = slots->Get({ si, slot });
+    static auto* slots = new SlotWrappers<MigotoPort::WrapBuffer>();
+    MigotoPort::WrapBuffer* w = slots->Get(slots->At(si, slot));
     if (!res) {
         // Forget the record, and only the record: a slot the ini has since bound keeps its buffer.
         if (st.cb[si][slot] == (ID3D11Buffer*)w) {
@@ -345,11 +340,11 @@ void PushGameConstantBuffer(char stage, unsigned slot, ID3D12Resource* res, unsi
         return;
     }
 
-    static auto* slots = new SlotWrappers<StageSlotCopy, MigotoPort::WrapBuffer>();
+    static auto* slots = new SlotWrappers<MigotoPort::WrapBuffer>();
     size_t moved_to = 0;
     MigotoPort::WrapBuffer* w = one_object
-        ? slots->Get({ si, slot, copy })
-        : slots->Unheld({ si, slot, copy }, MigotoPort::State().cb[si][slot], &moved_to);
+        ? slots->Get(slots->At(si, slot, copy))
+        : slots->Unheld(slots->At(si, slot, copy), MigotoPort::State().cb[si][slot], &moved_to);
     if (moved_to && logger::enabled(1)) {
         static std::mutex m;
         static std::set<size_t> seen;
@@ -506,8 +501,8 @@ unsigned GameBufferHashSearch(unsigned byte_width, unsigned ini_stride, bool* ou
 }
 
 namespace {
-SlotWrappers<unsigned, MigotoPort::WrapBuffer> g_gameuav_res; // slot -> stable wrapper
-SlotWrappers<unsigned, MigotoPort::WrapUAV> g_gameuav_view;
+SlotWrappers<MigotoPort::WrapBuffer> g_gameuav_res; // slot -> stable wrapper
+SlotWrappers<MigotoPort::WrapUAV> g_gameuav_view;
 }
 
 int PushGameComputeUav(unsigned slot, ID3D12Resource* res, unsigned byte_width, unsigned long long gpu_va)
@@ -523,14 +518,14 @@ int PushGameComputeUav(unsigned slot, ID3D12Resource* res, unsigned byte_width, 
         if (ID3D11DeviceContext1* octx = g_ctx.GetPassThroughOrigContext1())
             octx->CSGetUnorderedAccessViews(slot, 1, &cur);
         if (cur) {
-            const bool ours = (ID3D11UnorderedAccessView*)g_gameuav_view.Find(slot) == cur;
+            const bool ours = (ID3D11UnorderedAccessView*)g_gameuav_view.At(0, slot).current == cur;
             cur->Release();
             if (!ours) result = kPushUavOverMod;
         }
     }
 
     if (!res) byte_width = 0; // clearing the slot: ignore whatever the caller passed
-    MigotoPort::WrapBuffer* w = g_gameuav_res.Get(slot);
+    MigotoPort::WrapBuffer* w = g_gameuav_res.Get(g_gameuav_res.At(0, slot));
     MigotoPort::BindSlot(w->dx12, res);
     if (res) {
         w->desc = GameComputeUavBufferDesc(byte_width);
@@ -541,7 +536,7 @@ int PushGameComputeUav(unsigned slot, ID3D12Resource* res, unsigned byte_width, 
     // Register the hash for a resource we did not create -- their CreateBuffer does this at creation time.
     if (res) RegisterGameBuffer(w, GameComputeUavBufferHash(byte_width));
 
-    MigotoPort::WrapUAV* v = g_gameuav_view.Get(slot);
+    MigotoPort::WrapUAV* v = g_gameuav_view.Get(g_gameuav_view.At(0, slot));
     v->res = res ? (ID3D11Resource*)w : nullptr;
     v->wres = res ? (MigotoPort::WrapResource*)w : nullptr;
     v->desc.Format = DXGI_FORMAT_R32_UINT;
@@ -590,12 +585,12 @@ D3D11_TEXTURE2D_DESC GameTexture2DDesc(ID3D12Resource* res)
     return d;
 }
 
-SlotWrappers<StageSlot, MigotoPort::WrapTexture2D> g_gametex_res;
-SlotWrappers<StageSlot, MigotoPort::WrapSRV> g_gametex_view;
+SlotWrappers<MigotoPort::WrapTexture2D> g_gametex_res;
+SlotWrappers<MigotoPort::WrapSRV> g_gametex_view;
 
 ID3D11ShaderResourceView* PublishedTextureView(int si, unsigned slot)
 {
-    return (ID3D11ShaderResourceView*)g_gametex_view.Find({ si, slot });
+    return (ID3D11ShaderResourceView*)g_gametex_view.At(si, slot).current;
 }
 
 } // namespace
@@ -631,14 +626,14 @@ int PushGameTexture(char stage, unsigned slot, ID3D12Resource* res, unsigned con
     }
 
     // The per-slot caches live at file scope (see above) so the guard and this step share them.
-    MigotoPort::WrapTexture2D* w = g_gametex_res.Get({ si, slot });
+    MigotoPort::WrapTexture2D* w = g_gametex_res.Get(g_gametex_res.At(si, slot));
     w->foreign = true; // the game's texture: its state is what the game's barriers say (Transition)
     MigotoPort::BindSlot(w->dx12, res);
     if (res) w->desc = GameTexture2DDesc(res);
 
     if (res) RegisterGameTexture2D(w, content_hash);
 
-    MigotoPort::WrapSRV* v = g_gametex_view.Get({ si, slot });
+    MigotoPort::WrapSRV* v = g_gametex_view.Get(g_gametex_view.At(si, slot));
     v->res = res ? (ID3D11Resource*)w : nullptr;
     v->wres = res ? (MigotoPort::WrapResource*)w : nullptr; // our side of the same object
     v->desc.Format = view_format ? (DXGI_FORMAT)view_format : EnsureNotTypeless(w->desc.Format);
@@ -655,8 +650,8 @@ int PushGameTexture(char stage, unsigned slot, ID3D12Resource* res, unsigned con
 }
 
 namespace {
-SlotWrappers<StageSlot, MigotoPort::WrapBuffer> g_gamebufsrv_res;
-SlotWrappers<StageSlot, MigotoPort::WrapSRV> g_gamebufsrv_view;
+SlotWrappers<MigotoPort::WrapBuffer> g_gamebufsrv_res;
+SlotWrappers<MigotoPort::WrapSRV> g_gamebufsrv_view;
 
 ID3D11ShaderResourceView* BoundShaderResource(char stage, unsigned slot)
 {
@@ -683,7 +678,7 @@ int PushGameBufferSrv(char stage, unsigned slot, ID3D12Resource* res, unsigned l
     if (si < 0 || slot >= (unsigned)MigotoPort::kMaxSRV) return kPushTexBadSlot;
     ID3D11ShaderResourceView* cur = BoundShaderResource(stage, slot);
     const bool held = cur != nullptr;
-    const bool ours = held && (ID3D11ShaderResourceView*)g_gamebufsrv_view.Find({ si, slot }) == cur;
+    const bool ours = held && (ID3D11ShaderResourceView*)g_gamebufsrv_view.At(si, slot).current == cur;
     if (cur) cur->Release();
     ResourceCopyTarget tgt;
     tgt.type = ResourceCopyTargetType::SHADER_RESOURCE;
@@ -693,7 +688,7 @@ int PushGameBufferSrv(char stage, unsigned slot, ID3D12Resource* res, unsigned l
         if (ours) SetViaTarget(tgt, nullptr, nullptr);
         return kPushTexPublished;
     }
-    MigotoPort::WrapBuffer* w = g_gamebufsrv_res.Get({ si, slot });
+    MigotoPort::WrapBuffer* w = g_gamebufsrv_res.Get(g_gamebufsrv_res.At(si, slot));
     if (w->dx12 != res) w->heap_type = (D3D12_HEAP_TYPE)0;
     w->foreign = true;
     MigotoPort::BindSlot(w->dx12, res);
@@ -706,7 +701,7 @@ int PushGameBufferSrv(char stage, unsigned slot, ID3D12Resource* res, unsigned l
     unsigned hash = GameBufferHashSearch(byte_width, 0, nullptr);
     if (!hash) hash = GameConstantBufferHash(byte_width);
     RegisterGameBuffer(w, hash);
-    MigotoPort::WrapSRV* v = g_gamebufsrv_view.Get({ si, slot });
+    MigotoPort::WrapSRV* v = g_gamebufsrv_view.Get(g_gamebufsrv_view.At(si, slot));
     v->res = (ID3D11Resource*)w;
     v->wres = (MigotoPort::WrapResource*)w;
     v->desc.Format = DXGI_FORMAT_R32_UINT;
