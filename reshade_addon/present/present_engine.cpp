@@ -19,6 +19,7 @@
 #include "../core/gpu_progress.h"
 #include "present_engine.h"
 #include "presence_tick.h"
+#include "../hud/wwmi_ui.h"
 #include "../migoto/frame_analysis_driver.h" // FrameAnalysisArm -- Numpad 2
 #include "../core/fnv.h" // Fnv1a32 -- KEYGATE logs each namespace once
 #include "../core/game_residency.h"
@@ -255,8 +256,7 @@ void EngineFrame::InstallKeyGate()
                 logger::write("KEYGATE: first key press from namespace '%ls'", ns ? ns : L"(null)");
         }
         if (!ns || !*ns) return true;
-        if (section && _wcsicmp(section, L"Key\\WWMIv1\\HideNotification") == 0) return true;
-        if (_wcsicmp(ns, L"WWMIv1") == 0 || _wcsicmp(ns, L"Debugger") == 0) return false;
+        if (!WwmiUi::KeyActs(ns, section)) return false;
         const int md = Mods().IdOfNs(ns);
         if (md < 0) return true; // unknown ns: fire, never swallow silently
         return Mods().OnScreen(md);

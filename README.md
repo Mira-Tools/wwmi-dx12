@@ -106,7 +106,6 @@ with a `wwmi-dx12` window showing "Active mods" above 0.
 
 ## Known Issues
 
-- WWMI's own hotkeys and guides are not available
 - After adding or changing a mod, press F10 (or restart the game)
 - Decensor and RabbitFX mods prepare shaders on first sight (one-time stutter, saved for next launch)
 
@@ -119,8 +118,12 @@ with a `wwmi-dx12` window showing "Active mods" above 0.
 
 - `[Home]` - ReShade, with the `wwmi-dx12` window
 - `[F6]` - turn the add-on off and on
+- `[F9]`, held - the game without mods (`show_original` in `d3dx.ini`, when it names one key)
 - `[F10]` - reload mods
-- Keys a mod defines work as in DX11; WWMI's own (`[F12]`, hunting mode) do nothing here.
+- `[Ctrl]+[Alt]+[F10]` - reset the mods' saved settings, then reload
+- `[F12]`, `[Ctrl]+[F12]` - WWMI's user guide and its guide for mod developers, with what applies here
+- `[Alt]+[F12]` - WWMI's 0.6.X Compatibility Mode; `[X]` - hide WWMI's messages
+- Keys a mod defines work as in DX11. Hunting mode is not here: its keys do nothing.
 
 ## The wwmi-dx12 window
 

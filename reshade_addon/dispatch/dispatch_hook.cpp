@@ -21,7 +21,7 @@ DispatchToggles g_dispatch_toggles;
 bool on_dispatch(command_list* cmd_list, uint32_t group_count_x, uint32_t group_count_y, uint32_t group_count_z)
 {
     PROF(PROF_Dispatch);
-    if (g_addon.disabled || !g_addon.is_dx12) return false;
+    if (g_addon.disabled || g_addon.original || !g_addon.is_dx12) return false;
     if (g_command_lists.Bypassed(cmd_list)) return false;
 #ifdef WWMI_DEBUG
     NoteGameCompute(cmd_list, "Dispatch");

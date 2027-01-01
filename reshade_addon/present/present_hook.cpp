@@ -24,7 +24,9 @@
 #include "../instrumentation/hot_path.h"
 #include "../instrumentation/perf_monitor.h"
 #include "../hud/uid_hide.h"
+#include "../hud/wwmi_ui.h"
 #include "../migoto/port_api.h"
+#include "../textures/tex_place.h"
 #include "../textures/tex_replace.h"
 #include "../textures/tex_budget.h"
 #include "../textures/tex_encode.h"
@@ -73,6 +75,17 @@ bool GameKeyDown(int vk)
 }
 
 } // namespace
+
+// The add-on goes on recording what the game binds, so the mods are back the moment the key is up.
+void FrameStepper::ShowOriginal(bool on)
+{
+    if (g_addon.original == on) return;
+    ModSetRef set_ref;
+    const bool swaps_were = g_tex_toggles.placement_swap && !g_tex_toggles.disable;
+    g_tex_toggles.disable = on;
+    g_tex_place.SwapsSwitched(swaps_were);
+    g_addon.original = on;
+}
 
 void FrameStepper::OnPresent(command_queue* queue, swapchain* sc)
 {
@@ -165,9 +178,15 @@ void FrameStepper::OnPresent(command_queue* queue, swapchain* sc)
     { // F6 (no modifiers) toggles A1. Polled before the bypass return below, so it also turns the addon back on.
         static bool s_f6 = false;
         const bool f6 = GameKeyDown(VK_F6);
-        if (f6 && !s_f6 && !g_addon.rt_blocked && !g_addon.faulted) SetAddonDisabled(!g_addon.disabled.load());
+        if (f6 && !s_f6 && !g_addon.rt_blocked && !g_addon.faulted) {
+            ShowOriginal(false);
+            SetAddonDisabled(!g_addon.disabled.load());
+            if (!g_addon.disabled) g_wwmi_ui.NoteAddonOn();
+        }
         s_f6 = f6;
     }
+    if (const int key = g_wwmi_ui.ShowOriginalKey(); key || g_addon.original)
+        ShowOriginal(key && !g_addon.disabled && GameKeyDown(key));
     VerboseTick();
     if (g_addon.disabled) {
         g_watchdogs.StallTick(GameFocused());

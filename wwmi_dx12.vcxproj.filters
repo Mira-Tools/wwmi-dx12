@@ -361,6 +361,9 @@
     <ClCompile Include="reshade_addon\mods\mod_buffers.cpp">
       <Filter>mods</Filter>
     </ClCompile>
+    <ClCompile Include="reshade_addon\hud\wwmi_ui.cpp">
+      <Filter>hud</Filter>
+    </ClCompile>
     <ClCompile Include="reshade_addon\ui\overlay.cpp">
       <Filter>ui</Filter>
     </ClCompile>

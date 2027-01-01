@@ -8,6 +8,7 @@
 
 struct Addon {
     std::atomic<bool> disabled{ false }; // every hot handler early-outs: A/B against vanilla
+    std::atomic<bool> original{ false }; // WWMI's show_original is held: no draw, dispatch or texture is a mod's
     std::atomic<bool> rt_blocked{ false }; // the game ray traces and this build has no RT module: off until restart
     std::atomic<bool> faulted{ false }; // a guarded handler faulted (crash_handler.cpp): off until restart
     std::wstring cso_dir; // where our compiled shaders live

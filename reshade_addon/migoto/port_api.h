@@ -513,7 +513,10 @@ struct BufferResourceInfo {
 };
 bool GetBufferResource(const wchar_t* fq_name, BufferResourceInfo* out);
 size_t BufferInitialData(const wchar_t* fq_name, void* out, size_t cap);
-bool UploadBufferResource(const wchar_t* fq_name, const void* data, size_t bytes);
+// A text buffer [Resource] holds this from its next use on, whatever its ini gave it.
+bool SetBufferText(const wchar_t* fq_name, const char* text);
+float EngineTime(); // the ini's `time`
+int KeyOf(const wchar_t* name); // the virtual key an ini names, or <= 0
 
 void* AcquireBufferObject(const wchar_t* fq_name);
 // Those of these [Resource]s that hold what their file filled them with, as before their first load: the next use

@@ -8,6 +8,7 @@
 #include "dx12_pipeline.h"
 #include "command_observer.h"
 #include "selection_watch.h"
+#include "vkeys.h"
 #include <DDSTextureLoader.h>
 #include "../core/log.h"
 
@@ -276,27 +277,45 @@ size_t BufferInitialData(const wchar_t* fq_name, void* out, size_t cap)
     return n;
 }
 
-bool UploadBufferResource(const wchar_t* fq_name, const void* data, size_t bytes)
+bool SetBufferText(const wchar_t* fq_name, const char* text)
 {
     std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
-    if (!g_loaded || !fq_name || !data || !bytes) return false;
-    auto it = customResources.find(fq_name);
+    if (!g_loaded || !fq_name || !text || !*text) return false;
+    const auto it = customResources.find(fq_name);
     if (it == customResources.end()) return false;
-    MigotoPort::WrapResource* wr = MigotoPort::AsWrapResource(it->second.resource);
-    if (!wr || !wr->dx12 || wr->dim != D3D11_RESOURCE_DIMENSION_BUFFER) return false;
-    D3D12_HEAP_PROPERTIES hp{};
-    D3D12_HEAP_FLAGS hf{};
-    if (SUCCEEDED(wr->dx12->GetHeapProperties(&hp, &hf)) && hp.Type == D3D12_HEAP_TYPE_UPLOAD) {
-        void* p = nullptr;
-        const D3D12_RANGE none{ 0, 0 };
-        if (FAILED(wr->dx12->Map(0, &none, &p)) || !p) return false;
-        memcpy(p, data, bytes);
-        const D3D12_RANGE wrote{ 0, bytes };
-        wr->dx12->Unmap(0, &wrote);
-        return true;
-    }
-    MigotoPort::QueueUpload(it->second.resource, data, bytes);
+    CustomResource& r = it->second;
+    if (r.override_type != CustomResourceType::BUFFER || r.written_by_command_list || r.pool || r.pool_index != -2)
+        return false;
+    const size_t n = strlen(text);
+    void* const copy = malloc(n);
+    if (!copy) return false;
+    memcpy(copy, text, n);
+    free(r.initial_data);
+    r.initial_data = copy;
+    r.initial_data_size = n;
+    r.filename.clear();
+    r.override_format = DXGI_FORMAT_R8_UINT;
+    r.override_byte_width = -1;
+    r.override_stride = -1;
+    r.override_array = (int)n;
+    if (r.resource) r.resource->Release();
+    if (r.view) r.view->Release();
+    r.resource = nullptr;
+    r.view = nullptr;
+    r.is_null = true;
+    r.substantiated = false;
     return true;
+}
+
+int KeyOf(const wchar_t* name)
+{
+    return ParseVKey(name);
+}
+
+float EngineTime()
+{
+    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    return G->gTime;
 }
 
 void* AcquireBufferObject(const wchar_t* fq_name)

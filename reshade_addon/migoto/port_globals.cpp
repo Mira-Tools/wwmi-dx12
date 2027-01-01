@@ -141,6 +141,8 @@ void ParseHuntingSection()
     logger::write("PORT: [Hunting] analyse_options = 0x%08x (from d3dx.ini)",
         (unsigned)G->def_analyse_options);
     G->config_reloadable = RegisterIniKeyBinding(L"Hunting", L"reload_config", FlagConfigReload, NULL, 0, NULL);
+    // theirs too: the mods' saved settings dropped, then the reload
+    RegisterIniKeyBinding(L"Hunting", L"wipe_user_config", FlagConfigReload, NULL, 0, (void*)true);
 }
 
 // CleanupShaderMaps drops a released shader from their hunting maps. We keep no such maps.
