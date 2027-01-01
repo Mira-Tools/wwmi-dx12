@@ -354,7 +354,7 @@ void DeferTexture(CustomResource* r)
     if (r->override_bind_flags != CustomResourceBindFlags::INVALID) bind = (D3D11_BIND_FLAG)r->override_bind_flags;
     D3D11_RESOURCE_MISC_FLAG misc = r->misc_flags;
     if (r->override_misc_flags != ResourceMiscFlags::INVALID) misc = (D3D11_RESOURCE_MISC_FLAG)r->override_misc_flags;
-    if (!sink({ n->second, fn, (unsigned)bind, (unsigned)misc, DdsFlags(r->override_color_space) },
+    if (!sink({ *n->second, fn, (unsigned)bind, (unsigned)misc, DdsFlags(r->override_color_space) },
             g_defer_user.load(std::memory_order_acquire)))
         return;
     r->substantiated = true; // Substantiate's first act, so the draw loads nothing itself
@@ -406,7 +406,7 @@ void LoadDeferredNow(CustomResource* r)
     const auto n = names.find(r);
     logger::write(
         "TEXDEFER-NOW %ls: a copy or a compute bind read it before the background load had -- loaded now, as on DX11",
-        n != names.end() ? n->second.c_str() : r->filename.c_str());
+        n != names.end() ? n->second->c_str() : r->filename.c_str());
 }
 
 ID3D11Resource* LoadDeferredTexture(const DeferredTexture& t)

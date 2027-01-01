@@ -31,12 +31,13 @@ void UploadIniParams();
 void RebuildParseSnapshots();
 bool OverrideHashKnown(uint64_t h);
 bool TextureOverrideHashKnown(uint32_t h); // true before the first parse: unknown, ask the engine
-std::unordered_map<std::wstring, TextureOverride*>& SectionIndex();
+// By names and addresses that stay until the next parse.
+std::unordered_map<std::wstring_view, TextureOverride*>& SectionIndex();
 bool TextureOverrideAssignsThis(TextureOverride* to);
 void TextureOverrideReadVars(TextureOverride* to, std::vector<const float*>& vars);
-std::unordered_map<std::wstring, ExplicitCommandListSection*>& ExplicitIndex();
-std::unordered_map<const void*, std::wstring>& ExplicitNameIndex();
-std::unordered_map<const void*, std::wstring>& CustomResourceNameIndex();
+std::unordered_map<std::wstring_view, ExplicitCommandListSection*>& ExplicitIndex();
+std::unordered_map<const void*, const std::wstring*>& ExplicitNameIndex();
+std::unordered_map<const void*, const std::wstring*>& CustomResourceNameIndex();
 
 // Each extra copy drawn this frame gets its mod's [CommandListUpdateMergedSkeleton] run on its own state (port_skel_copies.cpp).
 void RunSkelCopyUpdates();

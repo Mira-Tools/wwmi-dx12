@@ -267,9 +267,13 @@ void PublishGameTexturesForDump(command_list* cmd_list, bool game_draw)
                 } else
                     src = "GAME (stamp record is not a live mod texture -- ignored)";
             } else if (rep_now)
+#ifdef WWMI_DEBUG
                 src = ri.miss_frame
                     ? "GAME -- NOT STAMPED: the placement's selection was EMPTY (see miss_f), the rule selects a replacement now"
                     : "GAME -- NOT STAMPED though the rule selects a replacement now (no placement miss recorded)";
+#else
+                src = "GAME -- NOT STAMPED though the rule selects a replacement now";
+#endif
             const int pushed_tex = PortApi::PushGameTexture(stage, r, res, hash);
             if (game_draw) pushed.tex[r] = true;
             char line[320];

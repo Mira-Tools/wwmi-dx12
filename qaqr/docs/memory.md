@@ -1,4 +1,4 @@
-# Memory: mod meshes, texture looks, the readback
+# Memory: mod meshes, texture looks, the readback, what is kept per descriptor and per command
 
 ## Mod meshes
 
@@ -22,6 +22,20 @@ The file is replaced while it is mapped, which NTFS allows. On a file system tha
 ## The readback
 
 Textures the add-on can only identify from a copy on the card use a buffer of 48 MB while the game loads. It goes after 30 seconds without use; the next one has 16 MB.
+
+## Per descriptor and per command
+
+Three kinds of records exist so often that their size counts. Look at the numbers again before adding a field:
+
+| Record | How many | Bytes |
+| --- | --- | --- |
+| `FlatHeapMap::Slot` | every descriptor of every CBV/SRV/UAV heap of the game, half a million in the shader-visible one | 24 |
+| `PagedViewMap::Rec` | every descriptor of a 4 KB page in which the game made a shader resource or unordered access view | 32 |
+| `ObservedCommand` | every command of every script, 31,000 in a library of a hundred Mods | 112 |
+
+Render target and depth views are not written down: no table of the game can point at one.
+
+`frame_bench.ps1 -Memory` shows who holds what, see [frame-bench.md](frame-bench.md).
 
 ## Textures and buffers that are given up
 

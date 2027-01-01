@@ -13,6 +13,7 @@
 #include "../mira/engine/match_port.h"
 #include "regex_fit.h"
 #include "dx11_text.h"
+#include <optional>
 #include <charconv>
 #include "regex_replace_fit.h"
 #include "../core/fold_case.h"
@@ -203,53 +204,49 @@ void RebuildParseSnapshots()
     RebuildShapeKeyIndex();
 }
 
-std::unordered_map<std::wstring, TextureOverride*>& SectionIndex()
+// Of one load, as it is first asked for. The keys of the last one are gone by then, and clearing a map may hash them to
+// find what to clear. So that map goes as a whole, which asks nothing of its keys.
+template <class Map, class Fill> Map& IndexOfLoad(Fill fill)
 {
-    static auto* m = new std::unordered_map<std::wstring, TextureOverride*>();
-    static unsigned built_for = 0;
+    static auto& m = *new std::optional<Map>();
+    static unsigned built_for = ~0u;
     if (built_for != g_generation) {
         built_for = g_generation;
-        m->clear();
+        fill(m.emplace());
+    }
+    return *m;
+}
+
+std::unordered_map<std::wstring_view, TextureOverride*>& SectionIndex()
+{
+    return IndexOfLoad<std::unordered_map<std::wstring_view, TextureOverride*>>([](auto& m) {
         for (auto& kv : G->mTextureOverrideMap)
-            for (TextureOverride& to : kv.second) m->emplace(to.ini_section, &to);
-    }
-    return *m;
+            for (TextureOverride& to : kv.second) m.emplace(to.ini_section, &to);
+    });
 }
 
-std::unordered_map<std::wstring, ExplicitCommandListSection*>& ExplicitIndex()
+std::unordered_map<std::wstring_view, ExplicitCommandListSection*>& ExplicitIndex()
 {
-    static auto* m = new std::unordered_map<std::wstring, ExplicitCommandListSection*>();
-    static unsigned built_for = 0;
-    if (built_for != g_generation) {
-        built_for = g_generation;
-        m->clear();
-        for (auto& kv : explicitCommandListSections) m->emplace(kv.first, &kv.second);
-    }
-    return *m;
+    return IndexOfLoad<std::unordered_map<std::wstring_view, ExplicitCommandListSection*>>([](auto& m) {
+        m.reserve(explicitCommandListSections.size());
+        for (auto& kv : explicitCommandListSections) m.emplace(kv.first, &kv.second);
+    });
 }
 
-std::unordered_map<const void*, std::wstring>& ExplicitNameIndex()
+std::unordered_map<const void*, const std::wstring*>& ExplicitNameIndex()
 {
-    static auto* m = new std::unordered_map<const void*, std::wstring>();
-    static unsigned built_for = 0;
-    if (built_for != g_generation) {
-        built_for = g_generation;
-        m->clear();
-        for (auto& kv : explicitCommandListSections) m->emplace((const void*)&kv.second, kv.first);
-    }
-    return *m;
+    return IndexOfLoad<std::unordered_map<const void*, const std::wstring*>>([](auto& m) {
+        m.reserve(explicitCommandListSections.size());
+        for (auto& kv : explicitCommandListSections) m.emplace(&kv.second, &kv.first);
+    });
 }
 
-std::unordered_map<const void*, std::wstring>& CustomResourceNameIndex()
+std::unordered_map<const void*, const std::wstring*>& CustomResourceNameIndex()
 {
-    static auto* m = new std::unordered_map<const void*, std::wstring>();
-    static unsigned built_for = 0;
-    if (built_for != g_generation) {
-        built_for = g_generation;
-        m->clear();
-        for (auto& kv : customResources) m->emplace((const void*)&kv.second, kv.first);
-    }
-    return *m;
+    return IndexOfLoad<std::unordered_map<const void*, const std::wstring*>>([](auto& m) {
+        m.reserve(customResources.size());
+        for (auto& kv : customResources) m.emplace(&kv.second, &kv.first);
+    });
 }
 
 bool HasSection(const wchar_t* fq_section)
@@ -1091,7 +1088,7 @@ void ForEachSectionLine(const wchar_t* fq_section, void (*cb)(const wchar_t* lin
     }
 }
 
-static void ForEachSectionName(const std::function<void(const std::wstring&)>& fn)
+static void ForEachSectionName(const std::function<void(std::wstring_view)>& fn)
 {
     for (auto& kv : SectionIndex()) fn(kv.first);
     for (auto& kv : ExplicitIndex()) fn(kv.first);
@@ -1191,9 +1188,9 @@ bool ResolveSection(const wchar_t* ns, const wchar_t* ns_hint2, const wchar_t* s
     std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
     const std::wstring sec = section;
 
-    auto ends_with = [](const std::wstring& hay, const std::wstring& needle) {
+    auto ends_with = [](std::wstring_view hay, std::wstring_view needle) {
         if (hay.size() < needle.size()) return false;
-        return _wcsnicmp(hay.c_str() + (hay.size() - needle.size()), needle.c_str(), needle.size()) == 0;
+        return _wcsnicmp(hay.data() + (hay.size() - needle.size()), needle.data(), needle.size()) == 0;
     };
 
     if (ns && *ns) {
@@ -1224,9 +1221,9 @@ bool ResolveSection(const wchar_t* ns, const wchar_t* ns_hint2, const wchar_t* s
         const std::wstring tail = std::wstring(1, L'\\') + sec;
         std::wstring hit_name;
         int matches = 0;
-        ForEachSectionName([&](const std::wstring& name) {
+        ForEachSectionName([&](std::wstring_view name) {
             if (!ends_with(name, tail)) return;
-            std::wstring lower = name;
+            std::wstring lower(name);
             for (auto& ch : lower) ch = LowerCase(ch);
             if (lower.find(hint) == std::wstring::npos) return;
             ++matches;

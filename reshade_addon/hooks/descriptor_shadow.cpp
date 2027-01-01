@@ -27,16 +27,15 @@ void DescriptorShadow::TrackView(device* device, resource res, resource_view vie
     ID3D12Resource* d3d12_res = reinterpret_cast<ID3D12Resource*>(res.handle);
     const D3D12_RESOURCE_DESC d = d3d12_res->GetDesc();
     if (d.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER) {
-        ResInfo info = { (uint32_t)d.Width, d3d12_res, d3d12_res->GetGPUVirtualAddress(), false, 0, view.handle };
-        info.is_buffer = true; // decided HERE, where the dimension is authoritative
-        views_.put(view.handle, info);
+        views_.put(view.handle,
+            { (uint32_t)d.Width, d3d12_res, d3d12_res->GetGPUVirtualAddress(), false, view.handle, true });
     } else if (d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D) {
         // Any texture an upload can name (TexInfo::hashable's test), not BC only: a mod may replace an R8 mask.
         const bool cand = !(d.Flags &
                               (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL |
                                   D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)) &&
             (uint64_t)d.Width * d.Height >= kTexHashFloorPx; // tex_identity.h
-        views_.put(view.handle, { 0, d3d12_res, 0, cand, 0, view.handle });
+        views_.put(view.handle, { 0, d3d12_res, 0, cand, view.handle });
     } else
         views_.forget(view.handle);
 }
@@ -309,10 +308,12 @@ void DescriptorShadow::SetSwapped(const HeapKey& key, ID3D12Resource* res)
     heaps_.set_swapped(key, res);
 }
 
+#ifdef WWMI_DEBUG
 void DescriptorShadow::SetMiss(const HeapKey& key, uint32_t frame)
 {
     heaps_.set_miss(key, frame);
 }
+#endif
 
 void DescriptorShadow::SetRetireHook(void (*hook)(uint64_t heap))
 {
@@ -331,12 +332,14 @@ void DescriptorShadow::UnwatchAll()
 }
 
 void on_init_resource_view(
-    device* device, resource res, resource_usage, const resource_view_desc& desc, resource_view view)
+    device* device, resource res, resource_usage usage, const resource_view_desc& desc, resource_view view)
 {
     PROF(PROF_InitView);
     g_hooks_stats.init_view_all.fetch_add(1, std::memory_order_relaxed);
     if (!g_addon.is_dx12 || view.handle == 0) return;
-    g_descriptors.ViewCreated(device, res, view);
+    // Targets lie in heaps of their own, which no shader reads and no table of the game points into.
+    if ((usage & (resource_usage::render_target | resource_usage::depth_stencil)) == resource_usage::undefined)
+        g_descriptors.ViewCreated(device, res, view);
     if (res.handle == 0) return;
 
     if (g_debug && desc.type == resource_view_type::texture_2d) {

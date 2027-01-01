@@ -109,7 +109,7 @@ private:
     void ChainAlias(uint32_t id, int depth, uint32_t mip, ChainWalk& walk);
 
     std::mutex mutex_; // WRITERS only (records, table writes, dirs); see tab_
-    std::atomic<EntryTab*> tab_{ TabNew(17) };
+    std::atomic<EntryTab*> tab_{ TabNew(12) };
     uint32_t tab_used_ = 0; // slots taken, tombstones included -- under mutex_
     std::atomic<uint32_t> tab_gen_{ 0 }; // bumped after each TabSet store: a reader's memo stands while it holds
     std::wstring cache_dir_; // OURS, outside the mod tree -- the only place we read or write

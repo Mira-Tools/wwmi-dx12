@@ -59,9 +59,9 @@ std::wstring Lower(const wchar_t* s)
     return out;
 }
 
-bool StartsWithI(const std::wstring& s, const std::wstring& prefix)
+bool StartsWithI(std::wstring_view s, std::wstring_view prefix)
 {
-    return s.size() >= prefix.size() && _wcsnicmp(s.c_str(), prefix.c_str(), prefix.size()) == 0;
+    return s.size() >= prefix.size() && _wcsnicmp(s.data(), prefix.data(), prefix.size()) == 0;
 }
 
 bool IsGate(const std::wstring& name)

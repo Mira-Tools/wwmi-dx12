@@ -120,7 +120,9 @@ bool TexPlacement::Swap(ID3D12Device* dev, uint64_t heap_handle, uint32_t slot, 
     }
     if (!g_mod_textures.EntryAt(sel, &rep_e) ||
         rep_e.srv.ptr == 0) { // TexSelector::Replacement's test: honors $var/key conditionals
+#ifdef WWMI_DEBUG
         g_descriptors.SetMiss({ heap_handle, slot }, g_frame_id);
+#endif
         ++g_tex_stats.global_miss;
         TexTiming::NoteNeeded(rule_hash);
         if (g_debug) {

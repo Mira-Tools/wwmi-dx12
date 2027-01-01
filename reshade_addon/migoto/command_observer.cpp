@@ -70,14 +70,6 @@ bool ClassifyCommand(const CommandListCommand* cmd, ::CommandListState* state, O
     return true;
 }
 
-bool StaticTargets(const CommandListCommand* cmd)
-{
-    const ResourceCopyOperation* c = known_cast<const ResourceCopyOperation*>(cmd);
-    return !c ||
-        (!c->dst.pool_dynamic_index_expression && !c->src.pool_dynamic_index_expression && !c->dst.slot_expression &&
-            !c->src.slot_expression);
-}
-
 const char* TargetName(ResourceCopyTargetType t)
 {
     switch (t) {
@@ -162,33 +154,33 @@ void CollectVars(const CommandListEvaluatable* e, bool& only)
 
 enum class OwnRunKind : uint8_t { None, If, Assign, Lookup };
 
+// One for every command of every Mod, tens of thousands of them: what it writes and reads, and little else.
 class ObservedCommand : public CommandListCommand {
 public:
     std::shared_ptr<CommandListCommand> inner;
-    OwnRunKind own_run = OwnRunKind::None;
-    bool only_vars = false; // ExpressionReads
+    union {
+        const float* sel_var = nullptr; // the variable it writes
+        CustomResource* sel_res; // ... or the resource, with `writes_res`
+    };
+    CustomResource* file = nullptr; // a file texture this copies
+    CommandObserver::CmdCost* cost = nullptr; // from its first timed run
     uint32_t vars = 0; // in g_expression_vars
     uint32_t var_count = 0;
-    bool RunOwn(CommandListState* state);
-    void NoteVarWrite(uint32_t before);
-    ObservedCmd cached; // classified once here, when the targets are static
-    bool relevant = false; // the typed observer hears of it at all
-    bool cached_ok = false; // `cached` stands; else classified per run with the state
-    const float* sel_var = nullptr;
-    float* assign_var = nullptr; // the variable an assignment the assign hook tags writes
-    int assign_tag = -1;
-    bool sel_always = false;
-    bool sel_watched = false;
     unsigned sel_watch_gen = 0;
-    CustomResource* sel_res = nullptr;
-    CustomResource* file_src = nullptr; // a file texture this copies somewhere a draw does not sample it
-    CustomResource* slot_src = nullptr; // ... or into a draw's slot
-    bool file_to_custom = false; // file_src goes into a custom resource, which can wait for the background load
-    ResourceCopyOperation* this_copy = nullptr;
-    bool is_run = false;
-    bool is_store = false;
-    bool sounds = false; // plays, stops or changes a sound, which happens once per frame of the game
-    CommandObserver::CmdCost* cost = nullptr; // from its first timed run
+    int16_t assign_tag = -1; // of an assignment the assign hook hears of
+    OwnRunKind own_run = OwnRunKind::None;
+    bool sel_watched = false;
+    bool only_vars : 1 = false; // ExpressionReads
+    bool relevant : 1 = false; // the typed observer hears of it at all
+    bool sel_always : 1 = false;
+    bool writes_res : 1 = false;
+    bool file_to_slot : 1 = false; // `file` goes into a draw's slot, not somewhere a draw does not sample it
+    bool file_to_custom : 1 = false; // ... but into a custom resource, which can wait for the background load
+    bool to_this : 1 = false; // the copy is `this = ...`
+    bool is_run : 1 = false;
+    bool is_store : 1 = false;
+    bool sounds : 1 = false; // plays, stops or changes a sound, which happens once per frame of the game
+
     explicit ObservedCommand(std::shared_ptr<CommandListCommand> c)
         : inner(std::move(c))
     {
@@ -205,8 +197,7 @@ public:
         if (VariableAssignment* va = known_cast<VariableAssignment*>(ic)) {
             if (va->var) {
                 sel_var = &va->var->fval;
-                assign_tag = g_command_observer.AssignTag(va->var->name);
-                if (assign_tag >= 0) assign_var = &va->var->fval;
+                assign_tag = (int16_t)g_command_observer.AssignTag(va->var->name);
             } else {
                 sel_always = true;
             }
@@ -219,36 +210,29 @@ public:
         } else if (known_cast<PoolVariableOperation*>(ic) || known_cast<CopyCommandListCommand*>(ic) ||
             known_cast<SlotRangeCopyOperation*>(ic) || known_cast<PoolRangeCopyOperation*>(ic)) {
             sel_always = true;
-        } else if (const ResourceCopyOperation* rc = known_cast<const ResourceCopyOperation*>(ic)) {
+        } else if (ResourceCopyOperation* rc = known_cast<ResourceCopyOperation*>(ic)) {
             sel_always = rc->dst.type == ResourceCopyTargetType::POOL || rc->dst.custom_resource_pool ||
                 rc->src.custom_resource_pool;
             if (!sel_always && rc->dst.type == ResourceCopyTargetType::CUSTOM_RESOURCE &&
-                !rc->dst.pool_dynamic_index_expression)
-                sel_res = const_cast<ResourceCopyTarget&>(rc->dst).GetCustomResource(nullptr);
-            if (rc->dst.type == ResourceCopyTargetType::THIS_RESOURCE)
-                this_copy = const_cast<ResourceCopyOperation*>(rc);
-            const bool draw_slot =
-                (rc->dst.type == ResourceCopyTargetType::SHADER_RESOURCE && rc->dst.shader_type != L'c') ||
-                rc->dst.type == ResourceCopyTargetType::THIS_RESOURCE;
+                !rc->dst.pool_dynamic_index_expression) {
+                sel_res = rc->dst.GetCustomResource(nullptr);
+                writes_res = sel_res != nullptr;
+            }
+            to_this = rc->dst.type == ResourceCopyTargetType::THIS_RESOURCE;
             if (rc->src.type == ResourceCopyTargetType::CUSTOM_RESOURCE && !rc->src.custom_resource_pool) {
-                CustomResource* src = const_cast<ResourceCopyTarget&>(rc->src).GetCustomResource(nullptr);
-                if (src && !src->filename.empty() && draw_slot)
-                    slot_src = src;
-                else if (src && !src->filename.empty()) {
-                    file_src = src;
+                CustomResource* const src = rc->src.GetCustomResource(nullptr);
+                if (src && !src->filename.empty()) {
+                    file = src;
+                    file_to_slot = to_this ||
+                        (rc->dst.type == ResourceCopyTargetType::SHADER_RESOURCE && rc->dst.shader_type != L'c');
                     file_to_custom = rc->dst.type == ResourceCopyTargetType::CUSTOM_RESOURCE;
                 }
             }
         }
-        relevant = ClassifyCommand(inner.get(), nullptr, cached);
-        cached_ok = relevant && StaticTargets(inner.get());
-        if (cached_ok) {
-            if (const ResourceCopyOperation* rc = known_cast<const ResourceCopyOperation*>(inner.get())) {
-                cached.dst_custom = const_cast<ResourceCopyTarget&>(rc->dst).GetCustomResource(nullptr);
-                cached.src_custom = const_cast<ResourceCopyTarget&>(rc->src).GetCustomResource(nullptr);
-            }
-        }
+        relevant = is_run || known_cast<RunLinkedCommandList*>(ic) || known_cast<ResourceCopyOperation*>(ic);
     }
+    bool RunOwn(CommandListState* state);
+    void NoteVarWrite(uint32_t before);
     void run(CommandListState* state) override;
     bool optimise(HackerDevice* device) override { return inner->optimise(device); }
     void seal() override
@@ -262,8 +246,9 @@ public:
         }
         if (e && e->evaluatable) {
             vars = (uint32_t)g_expression_vars.size();
-            only_vars = true;
-            CollectVars(e->evaluatable.get(), only_vars);
+            bool only = true;
+            CollectVars(e->evaluatable.get(), only);
+            only_vars = only;
             var_count = (uint32_t)g_expression_vars.size() - vars;
         }
         inner->seal();
@@ -564,7 +549,7 @@ void ObservedCommand::run(CommandListState* state)
         uint32_t before = 0;
         if (sel_var) memcpy(&before, sel_var, sizeof before);
         if (!RunOwn(state)) inner->run(state);
-        if (assign_var) g_command_observer.Assigned(assign_tag, assign_var);
+        if (assign_tag >= 0) g_command_observer.Assigned(assign_tag, const_cast<float*>(sel_var));
         t_running = outer;
         if (sel_always)
             g_selection_watch.BumpInputs();
@@ -583,47 +568,43 @@ void ObservedCommand::run(CommandListState* state)
     }
     if (t_observer) t_observer(inner->ini_line.c_str(), t_observer_user);
     if (t_typed && relevant) {
-        if (cached_ok) {
-            ObservedCmd o = cached;
-            o.post = state->post;
-            t_typed(o, t_typed_user);
-        } else {
-            ObservedCmd o;
-            o.post = state->post;
-            if (ClassifyCommand(inner.get(), state, o)) t_typed(o, t_typed_user);
-        }
+        ObservedCmd o;
+        o.post = state->post;
+        if (ClassifyCommand(inner.get(), state, o)) t_typed(o, t_typed_user);
     }
     const CommandListCommand* const outer = t_running;
     t_running = inner.get();
     uint32_t before = 0;
-    if (sel_var) memcpy(&before, sel_var, sizeof before);
-    ID3D11Resource* res_before = sel_res ? sel_res->resource : nullptr;
-    const bool null_before = sel_res && sel_res->is_null;
-    if (file_src) {
+    if (sel_var && !writes_res) memcpy(&before, sel_var, sizeof before);
+    ID3D11Resource* res_before = writes_res ? sel_res->resource : nullptr;
+    const bool null_before = writes_res && sel_res->is_null;
+    bool src_loading = false;
+    if (file && !file_to_slot) {
         const bool waits = file_to_custom && !t_load_copies_now;
-        if (waits && !file_src->substantiated) {
-            PortApi::DeferTexture(file_src);
-            if (file_src->substantiated)
-                logger::write("TEXDEFER-COPY %ls: a copy into a mod resource waits for the background load", file_src->filename.c_str());
+        if (waits && !file->substantiated) {
+            PortApi::DeferTexture(file);
+            if (file->substantiated)
+                logger::write("TEXDEFER-COPY %ls: a copy into a mod resource waits for the background load", file->filename.c_str());
         }
-        if (waits && !file_src->resource && PortApi::DeferredPending(file_src)) {
+        if (waits && !file->resource && PortApi::DeferredPending(file)) {
             t_bound_loading = true;
         } else {
-            PortApi::LoadDeferredNow(file_src);
-            NoteTextureUse(file_src->resource);
+            PortApi::LoadDeferredNow(file);
+            NoteTextureUse(file->resource);
         }
     }
-    bool src_loading = false;
-    if (slot_src) {
-        if (!slot_src->substantiated)
-            PortApi::DeferTexture(slot_src);
+    if (file_to_slot) {
+        if (!file->substantiated)
+            PortApi::DeferTexture(file);
         else
-            NoteTextureUse(slot_src->resource);
-        src_loading = !slot_src->resource && PortApi::DeferredPending(slot_src);
+            NoteTextureUse(file->resource);
+        src_loading = !file->resource && PortApi::DeferredPending(file);
         if (src_loading) t_bound_loading = true;
     }
-    if (this_copy) t_this_loading = src_loading ? slot_src : nullptr;
-    ResourceCopyOperation* const held = this_copy && state->resource && !state->this_target ? this_copy : nullptr;
+    if (to_this) t_this_loading = src_loading ? file : nullptr;
+    ResourceCopyOperation* const held = to_this && state->resource && !state->this_target
+        ? static_cast<ResourceCopyOperation*>(inner.get())
+        : nullptr;
     DeferredBinding bound;
     if (held) held->deferred = &bound;
     t_in_store = is_store;
@@ -638,11 +619,11 @@ void ObservedCommand::run(CommandListState* state)
         if (bound.resource) bound.resource->Release();
         if (bound.view) bound.view->Release();
     }
-    if (assign_var) g_command_observer.Assigned(assign_tag, assign_var);
+    if (assign_tag >= 0) g_command_observer.Assigned(assign_tag, const_cast<float*>(sel_var));
     t_running = outer;
     if (sel_always)
         g_selection_watch.BumpInputs();
-    else if (sel_res) {
+    else if (writes_res) {
         if ((sel_res->resource != res_before || sel_res->is_null != null_before) &&
             g_selection_watch.ResWatched(sel_res))
             g_selection_watch.BumpInputs();

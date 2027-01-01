@@ -36,6 +36,8 @@ The engine turns every expression into steps after its optimiser is done with it
 
 ## Names
 
+The indexes from a name to a section and back (`SectionIndex`, `ExplicitNameIndex`, `CustomResourceNameIndex`) point at the names in the engine's maps instead of copying them. They are of one load and built when something first asks.
+
 `LowerCase` in `core/fold_case.h` is to be used for names instead of `towlower`, which looks the locale up for every character.
 
 ## Measuring

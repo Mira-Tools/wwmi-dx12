@@ -55,7 +55,7 @@ struct Table {
         const uint64_t view = At(views.Get(), slot).ptr;
         const uint64_t heap = reinterpret_cast<uint64_t>(table.Get());
         g_descriptors.views_.init(gpu.device.Get());
-        g_descriptors.views_.put(view, { 0, res, 0, true, 0, view });
+        g_descriptors.views_.put(view, { 0, res, 0, true, view });
         FlatHeapMap::set_at(FlatHeapMap::at(g_descriptors.heaps_.enter(heap), slot), view,
             g_descriptors.views_.current_seq(), g_frame_id, 1, nullptr);
         const ModSetStepScope set_scope;

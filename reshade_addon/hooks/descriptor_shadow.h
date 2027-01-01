@@ -15,7 +15,6 @@ struct ResInfo {
     ID3D12Resource* res;
     uint64_t cached_va;
     bool tex_cand;
-    uint32_t view_off;
     uint64_t view_handle;
     bool is_buffer;
     uint32_t wrote_frame = 0; // g_frame_id when this slot was last written
@@ -41,9 +40,16 @@ struct PagedViewMap {
     static constexpr uint64_t kPage = 4096;
     struct Rec {
         std::atomic<uint64_t> key;
-        std::atomic<uint32_t> seq;
-        ResInfo val;
-    }; // seq: the map's seq at the last put / forget
+        std::atomic<ID3D12Resource*> res;
+        uint64_t va; // a buffer's; 0 for a texture
+        uint32_t size; // a buffer's; for a texture, whether an upload can name it
+        std::atomic<uint32_t> seq; // the map's seq at the last put / forget
+        void tell(uint64_t view, ID3D12Resource* of, ResInfo& out) const
+        {
+            const bool buffer = va != 0;
+            out = { buffer ? size : 0, of, va, !buffer && size, view, buffer };
+        }
+    };
     struct Dir {
         std::atomic<uint64_t> page;
         std::atomic<Rec*> recs;
@@ -52,7 +58,7 @@ struct PagedViewMap {
         uint32_t cap;
         Dir* d;
     };
-    std::atomic<DirTab*> dirt{ new DirTab{ 1u << 16, new Dir[1u << 16]() } };
+    std::atomic<DirTab*> dirt{ new DirTab{ 1u << 12, new Dir[1u << 12]() } };
     std::mutex add;
     uint32_t used = 0; // under add
     std::atomic<uint32_t> shift{ 0 }; // log2(granularity); 0 = not initialised
@@ -60,9 +66,7 @@ struct PagedViewMap {
     void init(ID3D12Device* dev)
     {
         if (shift.load(std::memory_order_acquire) || !dev) return;
-        UINT g = dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-        g = (std::min)(g, dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV));
-        g = (std::min)(g, dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV));
+        const UINT g = dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         uint32_t s = 1;
         while ((1u << (s + 1)) <= g && s < 11) ++s; // floor(log2 g), at least 2 bytes
         shift.store(s, std::memory_order_release);
@@ -135,7 +139,7 @@ struct PagedViewMap {
         if (!r) return nullptr;
         if (r->key.load(std::memory_order_acquire) != key) return nullptr;
         if (at_seq && (int32_t)(r->seq.load(std::memory_order_acquire) - at_seq) > 0) return nullptr;
-        *res = std::atomic_ref<ID3D12Resource*>(r->val.res).load(std::memory_order_acquire);
+        *res = r->res.load(std::memory_order_acquire);
         return *res ? r : nullptr;
     }
     static bool still_live(const Rec* r, uint64_t key, uint32_t at_seq)
@@ -149,8 +153,7 @@ struct PagedViewMap {
         ID3D12Resource* res = nullptr;
         Rec* r = live_rec(key, at_seq, &res);
         if (!r) return false;
-        out = r->val;
-        out.res = res; // torn non-res fields tolerated
+        r->tell(key, res, out); // torn non-res fields tolerated
         return still_live(r, key, at_seq);
     }
     // find_seq's resource alone, without copying the record.
@@ -171,26 +174,19 @@ struct PagedViewMap {
     {
         Rec* r = rec_of(key, true);
         if (!r) return;
-        std::atomic_ref<ID3D12Resource*>(r->val.res).store(nullptr, std::memory_order_release); // unpublish first
+        r->res.store(nullptr, std::memory_order_release); // unpublish first
         r->key.store(key, std::memory_order_release);
-        ResInfo& e = r->val;
-        e.size = v.size;
-        e.cached_va = v.cached_va;
-        e.tex_cand = v.tex_cand;
-        e.view_off = v.view_off;
-        e.view_handle = v.view_handle;
-        e.is_buffer = v.is_buffer;
-        e.wrote_frame = v.wrote_frame;
-        e.wrote_src = v.wrote_src;
+        r->va = v.is_buffer ? v.cached_va : 0;
+        r->size = v.is_buffer ? v.size : (uint32_t)v.tex_cand;
         r->seq.store(next_seq(), std::memory_order_release);
-        std::atomic_ref<ID3D12Resource*>(e.res).store(v.res, std::memory_order_release); // publish res LAST
+        r->res.store(v.res, std::memory_order_release); // publish LAST
     }
     void forget(uint64_t key)
     {
         Rec* r = rec_of(key, false);
         if (!r) return;
         if (r->key.load(std::memory_order_acquire) != key) return;
-        std::atomic_ref<ID3D12Resource*>(r->val.res).store(nullptr, std::memory_order_release);
+        r->res.store(nullptr, std::memory_order_release);
         r->seq.store(next_seq(), std::memory_order_release);
     }
 };
@@ -204,9 +200,12 @@ struct FlatHeapMap {
         std::atomic<uint64_t> src{ 0 }; // the CPU handle the view this slot holds was created at
         std::atomic<ID3D12Resource*> swapped{ nullptr }; // the mod texture stamped over this slot's descriptor
         std::atomic<uint32_t> seq{ 0 }; // the view map's seq when written; 0 = empty
+        uint32_t when = 0; // g_frame_id when written, and ResInfo::wrote_src in the lowest bits: a heap has half a million
+#ifdef WWMI_DEBUG
         uint32_t miss_frame = 0;
-        uint32_t frame = 0; // g_frame_id when written
-        uint8_t src_kind = 0; // ResInfo::wrote_src
+#endif
+        uint32_t frame() const { return when >> 2; }
+        uint8_t src_kind() const { return when & 3; }
     };
     static constexpr uint32_t kMarkShift = 6; // a mark bit per block of 64 slots
     struct Entry {
@@ -399,9 +398,11 @@ struct FlatHeapMap {
         if (!p) return false;
         if (!views.find_seq(h, seq, out)) return false;
         out.swapped = p->swapped.load(std::memory_order_acquire);
+#ifdef WWMI_DEBUG
         out.miss_frame = p->miss_frame;
-        out.wrote_frame = p->frame;
-        out.wrote_src = p->src_kind;
+#endif
+        out.wrote_frame = p->frame();
+        out.wrote_src = p->src_kind();
         return unchanged(p, seq, h);
     }
     // find_in's resource alone.
@@ -426,8 +427,8 @@ struct FlatHeapMap {
         const Slot* p = written(e, offset, &seq, &h);
         if (!p) return false;
         *swapped = p->swapped.load(std::memory_order_acquire);
-        *wrote_frame = p->frame;
-        *wrote_src = p->src_kind;
+        *wrote_frame = p->frame();
+        *wrote_src = p->src_kind();
         return unchanged(p, seq, h);
     }
     // The slot holds the view created at `src` (its own handle for a view made or placed here), as of `seq`.
@@ -436,9 +437,10 @@ struct FlatHeapMap {
         if (!p) return;
         p->seq.store(0, std::memory_order_release); // unpublish first
         p->src.store(src, std::memory_order_relaxed);
-        p->frame = frame;
-        p->src_kind = kind;
+        p->when = frame << 2 | kind;
+#ifdef WWMI_DEBUG
         p->miss_frame = 0;
+#endif
         p->swapped.store(swapped, std::memory_order_relaxed);
         p->seq.store(seq, std::memory_order_release); // publish LAST
     }
@@ -458,7 +460,9 @@ struct FlatHeapMap {
         Entry* e = entry_of(k.heap);
         Slot* p = at(e, k.offset);
         if (!p) return;
+#ifdef WWMI_DEBUG
         p->miss_frame = 0; // a stamp supersedes an earlier miss on the slot
+#endif
         p->swapped.store(r, std::memory_order_release);
         if (r) mark(e, k.offset);
     }
@@ -495,12 +499,12 @@ struct FlatHeapMap {
             return false;
         });
     }
+#ifdef WWMI_DEBUG
     void set_miss(const HeapKey& k, uint32_t frame)
     {
-        Slot* p = slot(k.heap, k.offset, false);
-        if (!p) return;
-        p->miss_frame = frame;
+        if (Slot* p = slot(k.heap, k.offset, false)) p->miss_frame = frame;
     }
+#endif
     // Every slot forgotten; the arrays stay (a reader may be inside one).
     void clear_all()
     {
@@ -594,7 +598,9 @@ public:
     bool SlotOfCpu(uint64_t cpu, HeapKey* out);
     bool ShaderVisible(uint64_t heap);
     void SetSwapped(const HeapKey& key, ID3D12Resource* res);
+#ifdef WWMI_DEBUG
     void SetMiss(const HeapKey& key, uint32_t frame);
+#endif
     void SetRetireHook(void (*hook)(uint64_t heap));
     template <class F> void ForEachHeap(F f) { heaps_.for_each_heap(f); }
     template <class F> void ForEachStamped(F f) { heaps_.for_each_stamped(f); }

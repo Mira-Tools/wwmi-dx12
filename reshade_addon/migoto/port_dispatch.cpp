@@ -562,10 +562,10 @@ void TypedTrampoline(const MigotoPort::ObservedCmd& in, void*)
 {
     if (!g_typed_cb) return;
     PROF(PL_PS_Observe);
-    auto key_of = [](std::unordered_map<const void*, std::wstring>& idx, const void* p) -> const wchar_t* {
+    auto key_of = [](std::unordered_map<const void*, const std::wstring*>& idx, const void* p) -> const wchar_t* {
         if (!p) return nullptr;
         auto it = idx.find(p);
-        return (it == idx.end() || it->second.empty()) ? nullptr : it->second.c_str();
+        return (it == idx.end() || it->second->empty()) ? nullptr : it->second->c_str();
     };
     ObservedCommand o;
     if (in.kind == MigotoPort::ObservedCmd::Kind::RunList)
